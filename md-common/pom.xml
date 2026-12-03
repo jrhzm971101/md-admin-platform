@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.md.admin</groupId>
+        <artifactId>md-admin-platform</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>md-common</artifactId>
+    <name>md-common</name>
+    <description>公共基础模块聚合</description>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>md-common-core</module>
+        <module>md-common-web</module>
+        <module>md-iam-api</module>
+    </modules>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.md.admin</groupId>
+                <artifactId>md-common-core</artifactId>
+                <version></version>
+            </dependency>
+            <dependency>
+                <groupId>com.md.admin</groupId>
+                <artifactId>md-common-web</artifactId>
+                <version></version>
+            </dependency>
+            <dependency>
+                <groupId>com.md.admin</groupId>
+                <artifactId>md-iam-api</artifactId>
+                <version></version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+</project>

@@ -1,0 +1,138 @@
+# md-iam：账号 / 第三方身份 / 平台成员 / JWT 签发。
+#
+# 只开 ClusterIP：外部一律经 md-gateway，避免绕过网关的鉴权、限流、票据校验。
+# 镜像名沿用 agent-platform 的约定 = 模块目录名 + 版本（md-agent-bootstrap:v0.8）。
+#
+# 部署顺序：00-md-platform-secret.yaml -> 本文件 -> 20-md-gateway.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-iam
+  labels:
+    app: md-iam
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: md-iam
+  template:
+    metadata:
+      labels:
+        app: md-iam
+    spec:
+      containers:
+        - name: md-iam
+          image: md-iam:v0.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9090
+              protocol: TCP
+              name: http
+          env:
+            # ===== JWT =====
+            # 签发者。iam 签，gateway 与 data-platform 都验，
+            # 三处的 MD_IAM_ISSUER 必须一字不差；不一致 = 所有票验不过 = 全站 401。
+            - name: MD_IAM_ISSUER
+              value: http://md-iam:9090
+            # iam 自己也用同一套 starter 验票，所以也要有公钥地址。
+            - name: MD_IAM_PUBLIC_JWKS
+              value: http://md-iam:9090/auth/jwks
+            # 签名私钥落盘点。**必须挂持久卷**：容器内的 ./data 随 Pod 一起消失，
+            # 重启就换密钥 = 已发出的令牌全部失效，表现是"用户莫名其妙全体掉线"。
+            # 首次启动自动生成，之后复用这个文件，不需要手工准备。
+            - name: MD_IAM_JWT_KEY_FILE
+              value: /opt/md-iam/keys/md-iam-jwt.pem
+            # 网关拉"作废票 + 权限版本"快照用的共享密钥，必须与 md-gateway.yaml 里的一致。
+            - name: MD_IAM_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: md-platform-secret
+                  key: iam-internal-token
+            - name: MD_IAM_BOOTSTRAP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: md-platform-secret
+                  key: iam-bootstrap-password
+            # ===== MySQL =====
+            # mysql 是集群里那个 Service（NodePort 30306 转发的就是它，Pod 内直连 3306）。
+            # 库要提前建好：md_iam。MySQL 在集群外的话，这里换成实际地址和端口。
+            - name: MYSQL_HOST
+              value: mysql
+            - name: MYSQL_PORT
+              value: "3306"
+            - name: MYSQL_USERNAME
+              value: root
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: md-platform-secret
+                  key: mysql-password
+            - name: MD_IAM_DB
+              value: md_iam
+            # ===== Nacos =====
+            # 地址写 Service 名即可：Nacos 客户端会用 8848+1000=9848 走 gRPC，
+            # 集群里那个 nacos Service 正好把 8848 和 9848 都开着。
+            # 前提是**和 nacos 在同一个 namespace**；跨 namespace 要写
+            # nacos.<namespace>.svc.cluster.local:8848。
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+            # 填 Nacos 上的**命名空间 ID**，不是界面上显示的名字；留空 = public。
+            # - name: NACOS_NAMESPACE
+            #   value: ""
+            #
+            # 环境选择：只有这一行。prod = 由 bootstrap.yml 里 on-profile: prod 那一段打开 Nacos;
+            # 去掉这行(或改成 local)= 不连 Nacos，全部读 jar 里的本地配置。
+            # prod 下 Nacos 做两件事：
+            #   1) 注册自己（nacos-discovery）
+            #   2) 拉 md-iam.yaml 覆盖 jar 内的 application.yml（nacos-config）
+            # 两件都不会让服务起不来：注册靠 prod 段的 fail-fast=false，
+            # 拉配置靠 spring.config.import 前面的 optional:（拉不到、连不上都只报错继续跑）。
+            #
+            # ⚠️ 本文件里的 env 优先级**高于** Nacos 上的配置（已实测）。
+            #    要把某个值交给 Nacos 管，必须先删掉这里对应的那行 env，否则改了 Nacos 没反应。
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+            # 临时要让某个 Pod 不连 Nacos(例如 Nacos 正在迁移)，不改镜像加这行即可：
+            # - name: SPRING_PROFILES_ACTIVE
+            #   value: local
+          # md-iam 没有引 actuator，/actuator/health 是 404。不能写 httpGet 探针：
+          # k8s 把非 2xx/3xx 当失败，会直接 CrashLoopBackOff。
+          startupProbe:
+            tcpSocket:
+              port: 9090
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            tcpSocket:
+              port: 9090
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 9090
+            periodSeconds: 20
+          volumeMounts:
+            - name: iam-keys
+              mountPath: /opt/md-iam/keys
+      restartPolicy: Always
+      volumes:
+        # hostPath：和 agent-platform 的 workspace 一个写法，单机部署够用。
+        # 换成多节点或想让密钥跟着 Pod 走，改成 PVC。
+        - name: iam-keys
+          hostPath:
+            path: /opt/jinran/data/md-iam/keys
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-iam
+spec:
+  selector:
+    app: md-iam
+  ports:
+    - protocol: TCP
+      port: 9090
+      targetPort: 9090
+      name: http
+  # ClusterIP：这个名字同时被网关的路由 URI（http://md-iam:9090）引用，不要改。
+  type: ClusterIP

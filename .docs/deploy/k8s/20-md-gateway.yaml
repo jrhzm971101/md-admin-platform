@@ -1,0 +1,115 @@
+# md-gateway：唯一对外入口。
+#
+# 路由表本身在 md-gateway/src/main/resources/application.yml 的 md.gateway.routes，
+# 这里只覆盖每条路由的 uri —— 路由**清单**只有一份（加一条路由只改代码里的配置，
+# 不会出现"k8s 这边抄了一份、漏掉一条"的静默偏差）。
+#
+# 为什么用 Service DNS 而不是 application.yml 默认的 lb://：
+# lb:// 需要 DiscoveryClient，而 Nacos discovery 默认关；k8s 里 Service 名直接可解析，
+# 少一个中间件。四个 URI 的 host 必须与下面各 Service 的 name 逐字一致。
+#
+# 部署顺序：00-md-platform-secret.yaml -> 10-md-iam.yaml -> 本文件 -> 30-data-platform.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-gateway
+  labels:
+    app: md-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: md-gateway
+  template:
+    metadata:
+      labels:
+        app: md-gateway
+    spec:
+      containers:
+        - name: md-gateway
+          image: md-gateway:v0.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+              name: http
+          env:
+            # ===== 验票 =====
+            # 必须与 10-md-iam.yaml 的 MD_IAM_ISSUER 一字不差。
+            - name: MD_IAM_ISSUER
+              value: http://md-iam:9090
+            - name: MD_IAM_PUBLIC_JWKS
+              value: http://md-iam:9090/auth/jwks
+            # 拉"作废票 + 权限版本"快照的地址与密钥（密钥必须与 iam 一致）。
+            - name: MD_IAM_BASE_URL
+              value: http://md-iam:9090
+            - name: MD_IAM_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: md-platform-secret
+                  key: iam-internal-token
+            # ===== 路由 uri =====
+            # host:port 必须等于下面各 Service 的 name:port。
+            - name: MD_GATEWAY_IAM_URI
+              value: http://md-iam:9090
+            # 注意：agent-platform 的 Service 是 md-agent-platform（与它的
+            # spring.application.name 同名），而 application.yml 里那条路由的默认值是
+            # lb://agent-platform，两者并不一致 —— 所以这里按 Service 名写。
+            - name: MD_GATEWAY_AGENT_URI
+              value: http://md-agent-platform:9091
+            - name: MD_GATEWAY_DATA_URI
+              value: http://data-platform:9092
+            # admin-platform 还没部署，这条路由现在会返回 503；等它上线后改这里的地址即可。
+            - name: MD_GATEWAY_ADMIN_URI
+              value: http://md-admin-platform:9130
+            # ===== Nacos =====
+            # 地址能写 Service 名（客户端用 8848+1000=9848 走 gRPC，nacos Service 两个端口都开着），
+            # 前提是同一个 namespace。
+            #
+            # 环境选择：只有这一行。prod = 由 bootstrap.yml 里 on-profile: prod 那一段打开 Nacos，
+            # 做两件事：注册自己 + 拉 md-gateway.yaml 覆盖 jar 内的 application.yml。
+            # 去掉这行 = 不连 Nacos；四条路由 uri 已经被本文件覆盖成 Service DNS，
+            # 所以不连注册中心也照样能路由 —— 这是"网关不依赖中间件"的底气。
+            # fail-fast=false 已写进 bootstrap.yml 的 prod 段：Nacos 挂了只报 ERROR，
+            # 不会让唯一入口起不来；拉配置那条同理，import 前面有 optional:。
+            #
+            # ⚠️ 本文件里的 env（含下面四条 MD_GATEWAY_*_URI）优先级**高于** Nacos 上的配置（已实测）。
+            #    想只在 Nacos 上改路由、不改这个文件，就得先把对应的 env 删掉。
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+          # 同上：md-gateway 没有引 actuator（实测 /actuator/health 是 404），只能探端口。
+          startupProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 20
+      restartPolicy: Always
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-gateway
+spec:
+  selector:
+    app: md-gateway
+  ports:
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
+      # 30909 = 原来 agent-platform 那个 http NodePort，按"统一入口"的约定挪给网关。
+      # 应用本文件前必须先把 agent-platform 换成 ClusterIP，否则端口被占、Service 建不出来。
+      nodePort: 30848
+      name: http
+  # 全集群只有这一个 NodePort。入口 nginx 的 /api/ /auth/ /user/ /iam/
+  # /data-platform/ /agent-platform/ /admin-platform/ 都指到这里。
+  type: NodePort

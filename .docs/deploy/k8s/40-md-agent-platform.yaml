@@ -1,0 +1,86 @@
+# md-agent-platform（在原有文件基础上改了 Service 与 env/端口）。
+#
+# 改动一：NodePort -> ClusterIP，并去掉两个 nodePort。
+#   30909（http）按"统一入口"的约定交给 md-gateway；
+#   30999（xxl-http）不再对外暴露。
+#
+# 改动二：端口 9090 -> 9091（统一端口约定：网关 8080 / iam 9090 / agent 9091 / data 9092），
+#   并加上 SPRING_PROFILES_ACTIVE=prod 与 NACOS_SERVER_ADDR。
+#   ⚠️ 这个端口是**应用侧**的默认值（bootstrap.yml 的 ${SERVER_PORT:9091}）。
+#      换新镜像时，集群里那份旧 Deployment 的 containerPort 还是 9090 —— 必须一起改，
+#      否则 Service 把 9091 转到 Pod 的 9090，表现是全部请求 connection refused。
+#      不确定的话先看镜像里的端口：`SERVER_PORT` 可以直接把应用拉回 9090，不用重新打包。
+#
+# 注意：如果 xxl-job admin 在集群外、并且需要主动触发执行器，9999 就必须保持可达，
+# 那时把 30999 单独留成 NodePort，或改成走网关加一条 /xxl/** 路由。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-agent-platform
+  labels:
+    app: md-agent-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: md-agent-platform
+  template:
+    metadata:
+      name: md-agent-platform
+      labels:
+        app: md-agent-platform
+    spec:
+      containers:
+        - name: md-agent-platform
+          image: md-agent-bootstrap:v0.8
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9091
+              protocol: TCP
+              name: http
+            - containerPort: 9999
+              protocol: TCP
+              name: xxl-http
+          env:
+            # 环境选择：prod = 由 bootstrap.yml 里 on-profile: prod 那一段打开 Nacos 配置中心(本服务没引
+            # nacos-discovery，所以不会注册自己，只拉配置)。
+            # ⚠️ 拉一次就意味着：Nacos 上 md-agent-platform.yaml 会覆盖本地 application.yml。
+            #    在那边还没有这份配置、或者还没核对过内容之前，建议先别设这个变量。
+            #    另外本文件里的 env 优先级**高于** Nacos 上的配置（已实测）：要把某个值交给
+            #    Nacos 管，必须先删掉这里对应的那行 env。
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+            - name: NACOS_NAMESPACE
+              value: agent_namespace
+          volumeMounts:
+            - name: host-workspace-volume
+              mountPath: /opt/md-agent-platform/workspace
+      restartPolicy: Always
+      volumes:
+        - name: host-workspace-volume
+          hostPath:
+            # 宿主机路径
+            path: /opt/jinran/data/md-agent-platform/workspace
+            # 自动创建目录（不存在则自动创建）
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-agent-platform
+spec:
+  selector:
+    app: md-agent-platform
+  ports:
+    - protocol: TCP
+      port: 9091          # Service 集群内部暴露的端口；网关路由 URI 用 http://md-agent-platform:9091
+      targetPort: 9091
+      name: http
+    - protocol: TCP
+      port: 9999
+      targetPort: 9999
+      name: xxl-http
+  # 不再对外暴露：智能体平台的接口走网关的 /agent-platform/** 进来。
+  type: ClusterIP

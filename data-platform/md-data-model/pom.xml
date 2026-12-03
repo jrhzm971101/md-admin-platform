@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.md.dataplatform</groupId>
+        <artifactId>md-data-platform</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>md-data-model</artifactId>
+    <name>md-data-model</name>
+    <description>Md-Data-Platform 模型层 - DTO/POJO/VO</description>
+    <packaging>jar</packaging>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-annotations</artifactId>
+        </dependency>
+
+        <!--
+            持久化实体的 MyBatis-Plus 注解（@TableName / @TableId / @TableField）。
+
+            只引 mybatis-plus-annotation 这一个纯注解包，**不引** starter/core：
+            本模块的定位是「不依赖运行期框架的模型层」，引注解是为了让实体就近声明表名与主键，
+            而不是把 ORM 运行时拖进来。字段与列的对应（下划线转驼峰）由 server 侧的 MyBatis 配置负责。
+        -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-annotation</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+    </dependencies>
+</project>

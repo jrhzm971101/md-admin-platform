@@ -1,0 +1,82 @@
+# 启动期定位配置：服务名 / 端口 / Nacos 坐标 / 环境选择。
+#
+# 一个文件写完所有环境：多文档(YAML 的 ---) + spring.config.activate.on-profile，
+# 每个环境**自成一段**，段内把该环境的 Nacos 坐标写全，不另开 bootstrap-{profile}.yml。
+# (写法与 lms-backend 的 bootstrap.yaml 一致)
+#
+# 为什么不写成"基线段 + 各环境只写差异项"：那样单看一段看不出这个环境到底连哪台 Nacos，
+# 得回到上面把两段在脑子里合起来推；排查时最容易看错的就是这种"要脑内合并"的配置。
+# 代价是地址抄了几份，所以每段下面都标了它是哪台，改的时候一眼能看出要改几处。
+#
+# 只认下面两个 profile。以后加环境(test/uat)必须**整段照抄一份**再改地址。
+# 写一个没有对应段的 profile 会落到 SCA 的默认值(尝试连 127.0.0.1:8848)，
+# 而 fail-fast 默认是 true，服务会直接起不来 —— 这是故意的：与其静默半开，不如起不来。
+spring:
+  application:
+    name: md-iam
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+server:
+  port: ${SERVER_PORT:9090}
+
+---
+# local：本地开发/单机调试。Nacos 全关，读 jar 内的本地配置，不依赖任何中间件。
+spring:
+  config:
+    activate:
+      on-profile: local
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+
+---
+# prod：走 Nacos。k8s 里 SPRING_PROFILES_ACTIVE=prod，见 .docs/deploy/k8s/10-md-iam.yaml。
+spring:
+  config:
+    activate:
+      on-profile: prod
+    # 从 Nacos 拉哪个 dataId。四个服务写法统一：<spring.application.name>.yaml。
+    #
+    # dataId 必须带扩展名。实测（nacos-config 2025.0.0.0）：请求的 dataId 就是 nacos: 后面
+    # 那串原文，扩展名只被拿去决定怎么解析内容，**不会自动补**：
+    #   写 nacos:md-iam      -> 去 Nacos 找名为「md-iam」的配置（界面上一般没有这种 dataId）
+    #   写 nacos:md-iam.yaml -> 找「md-iam.yaml」，与 file-extension: yaml 的约定一致 ✓
+    #
+    # optional: = 拉不到（或 Nacos 不可达）不报错，安静降级用 jar 内的 application.yml。
+    # 去掉 optional: 就变成硬依赖：Nacos 上没有这份配置 / 连不上，服务直接启动失败。
+    # 现在留 optional: 是**过渡期**的选择 —— Nacos 上这四个 dataId 目前还是空的，
+    # 一上来就改硬依赖会让下一次部署整体起不来。等配置都建好、线上只认 Nacos 了，
+    # 把 optional: 去掉即可（这是唯一要改的地方）。
+    # 后果说清楚：带 optional: 时，Nacos 上的改动在"连不上 Nacos"的 Pod 上不会生效，
+    # 表现是"改了配置没反应"，日志里会有 get data from Nacos error + 这句才看得出来。
+    import: "optional:nacos:${spring.application.name}.yaml"
+  cloud:
+    nacos:
+      discovery:
+        enabled: true
+        # 默认值 = 集群内的 Service 名（k8s 清单里也是它），env 依然可以覆盖。
+        # 本地想用 prod 起一次、又没有集群 DNS 时：
+        #   NACOS_SERVER_ADDR=106.53.145.158:30848（dev 那台的 NodePort）
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        # fail-fast=false 是有意的。默认 true 的代价实测很硬：Nacos 没起来或地址写错，
+        # 应用直接启动失败退出，Pod 进 CrashLoopBackOff；Nacos 一重启，跟着挂一片。
+        # 本服务的注册信息目前没有消费方（网关路由走 k8s Service DNS），
+        # 拿"整体起不来"换"注册表里少一条"不划算。要严格些就把这行删掉。
+        fail-fast: false
+      config:
+        enabled: true
+        # 拉配置的地址与上面 discovery 是两项配置，必须一起写：
+        # 只改一处会出现"注册到了新地址、配置还在拉老地址"，表现是服务在注册表里但配置没生效。
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
+        # ⚠️ 打开之后，Nacos 上 md-iam.yaml 的优先级**高于**本地 application.yml。
+        #    改代码里的配置却不生效时，先去 Nacos 看一眼有没有同名配置。
+        #    数据库地址、JWT 签发者这些正是最该放 Nacos 的（换环境不用重新打包镜像）。

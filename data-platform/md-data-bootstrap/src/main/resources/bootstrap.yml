@@ -1,0 +1,74 @@
+# 启动期定位配置：服务名 / 端口 / Nacos 坐标 / 环境选择。
+# 一个文件写完所有环境：多文档 + on-profile，每个环境自成一段、段内写全坐标，
+# 不另开 bootstrap-{profile}.yml。业务运行配置（数据源、鉴权、平台参数）留在 application.yml。
+# 写法与 md-iam / md-gateway / lms-backend 的 bootstrap.yaml 一致。
+spring:
+  application:
+    name: data-platform
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+server:
+  port: ${SERVER_PORT:9092}
+  servlet:
+    # 服务名前缀：本服务的所有接口都挂在 /data-platform 下。
+    #
+    # 为什么要有这一段：入口只能暴露一个端口，所以前端页面和后端接口共用一个域名，
+    # 必须靠路径把"谁的接口"分清楚。约定是「一个后端服务占一个与它同名的一级路径」，
+    # 于是网关和入口 nginx 都只认服务名，不用给每个平台各记一套前缀规则；
+    # 前端也只需要一个 BASE（VITE_API_BASE=/data-platform）。
+    #
+    # 注意：加了前缀之后，/data/** 这一段就空出来了，正好留给数据平台的**页面**
+    # （md-data-hub 部署在 /data/）。这两件事以前是撞在一起的。
+    # 关掉它（置空）也能跑，但那样就退回"接口和页面抢路径"的老问题。
+    context-path: ${SERVER_CONTEXT_PATH:/data-platform}
+
+---
+# local：本地开发/单机调试。Nacos 全关，读 jar 内的本地配置，java -jar 直接能起。
+spring:
+  config:
+    activate:
+      on-profile: local
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+---
+# prod：走 Nacos。k8s 里 SPRING_PROFILES_ACTIVE=prod，见 .docs/deploy/k8s/30-data-platform.yaml。
+spring:
+  config:
+    activate:
+      on-profile: prod
+    # 拉哪个 dataId。optional: = 拉不到不报错，安静降级用本地 application.yml。
+    #
+    # dataId 必须带扩展名。实测（nacos-config 2025.0.0.0）：请求的 dataId 就是 nacos: 后面
+    # 那串原文，扩展名只被拿去决定怎么解析内容，**不会自动补**：
+    #   写 nacos:data-platform      -> 去 Nacos 找名为「data-platform」的配置（界面上一般没有这种 dataId）
+    #   写 nacos:data-platform.yaml -> 找「data-platform.yaml」，与 file-extension: yaml 的约定一致 ✓
+    import: "optional:nacos:${spring.application.name}.yaml"
+  cloud:
+    nacos:
+      discovery:
+        enabled: true
+        # 默认值 = 集群内的 Service 名，env 依然可以覆盖。
+        # 本地想用 prod 起一次、又没有集群 DNS 时：
+        #   NACOS_SERVER_ADDR=106.53.145.158:30848（dev 那台的 NodePort）
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        # fail-fast=false：Nacos 不可达时只报 ERROR、不阻止启动。
+        # 本服务的注册信息没有消费方（网关路由走 k8s Service DNS），
+        # 拿"整体起不来"换"注册表里少一条"不划算。要严格些就删掉这行。
+        fail-fast: false
+      config:
+        enabled: true
+        # 拉配置的地址与上面 discovery 是两项配置，必须一起写：
+        # 只改一处会出现"注册到了新地址、配置还在拉老地址"，表现是服务在注册表里但配置没生效。
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
+        # ⚠️ 打开之后，Nacos 上 data-platform.yaml 的优先级**高于**本地 application.yml。
+        #    改代码里的配置却不生效时，先去 Nacos 看一眼有没有同名配置。

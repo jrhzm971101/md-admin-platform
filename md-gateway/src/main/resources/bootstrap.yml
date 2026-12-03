@@ -1,0 +1,70 @@
+# 启动期定位配置：服务名 / 端口 / Nacos 坐标 / 环境选择。
+# 一个文件写完所有环境：多文档 + on-profile，每个环境自成一段、段内写全坐标，
+# 不另开 bootstrap-{profile}.yml。业务运行配置（路由表、验票、限流）留在 application.yml，
+# 但 prod 下 Nacos 上的 md-gateway.yaml 会覆盖它 —— 见 prod 段。
+# 写法与 md-iam / data-platform / md-agent-platform 一致。
+spring:
+  application:
+    name: md-gateway
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+server:
+  port: ${SERVER_PORT:8080}
+
+---
+# local：本地开发。Nacos 全关，全部读本地文件。
+spring:
+  config:
+    activate:
+      on-profile: local
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+      config:
+        enabled: false
+
+---
+# prod：走 Nacos。k8s 里 SPRING_PROFILES_ACTIVE=prod，见 .docs/deploy/k8s/20-md-gateway.yaml。
+spring:
+  config:
+    activate:
+      on-profile: prod
+    # 从 Nacos 拉哪个 dataId。四个服务写法统一：<spring.application.name>.yaml。
+    #
+    # dataId 必须带扩展名。实测（nacos-config 2025.0.0.0）：请求的 dataId 就是 nacos: 后面
+    # 那串原文，扩展名只被拿去决定怎么解析内容，**不会自动补**。
+    #
+    # optional: = 拉不到（或 Nacos 不可达）不报错，安静降级用 jar 内的 application.yml，
+    # 也就是本地那四条路由。去掉 optional: 就变成硬依赖：Nacos 连不上 / 没有这份配置，
+    # **唯一的对外入口直接起不来**，全站不可用 —— 这个取舍比其它三个服务尖锐得多，
+    # 所以这里留 optional:（与另外三个服务一致的过渡写法）。
+    #
+    # ⚠️ 覆盖是**整段替换**，不是合并：Nacos 上 md-gateway.yaml 里只要写了 md.gateway.routes，
+    #    这一段列表就整体以 Nacos 为准，本地那四条**不会**参与合并。想在 Nacos 上只改一条
+    #    路由的 uri，必须把四条**都**写进去 —— 最稳的做法是在 Nacos 上放
+    #    md.gateway.routes / permit-all / platform-prefixes 的完整一份。
+    import: "optional:nacos:${spring.application.name}.yaml"
+  cloud:
+    nacos:
+      discovery:
+        enabled: true
+        # 默认值 = 集群内的 Service 名，env 依然可以覆盖。
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        # 网关是唯一入口，**它起不来等于全站不可用**；而路由解析走 k8s Service DNS，
+        # 不依赖注册中心。所以这里绝不能接受"注册失败就退出"。要严格些就删掉这行。
+        fail-fast: false
+      config:
+        enabled: true
+        # 拉配置的地址与上面 discovery 是两项配置，必须一起写：
+        # 只改一处会出现"注册到了新地址、配置还在拉老地址"，表现是服务在注册表里但配置没生效。
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
+        # ⚠️ 打开之后，Nacos 上 md-gateway.yaml 的优先级**高于**本地 application.yml。
+        #    路由表改在 Nacos 上是"不用重新打包镜像就能加一条路由"的正路；
+        #    但排障时要记得：代码里的 routes 可能已经不是线上生效的那一份。

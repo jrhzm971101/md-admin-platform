@@ -1,0 +1,87 @@
+# md-admin-platform
+
+内部自用平台主仓(maven mono-repo)。多套内部平台共用一套用户鉴权与一个网关,可整体部署(一对多),也可单平台独立部署(一对一,同一套二进制换部署配置)。
+
+## 目录结构
+
+```
+md-admin-platform/
+├── pom.xml                                    聚合根 com.md.admin:md-admin-platform
+├── md-common-core/                            共享基础(统一 Result/异常/工具)
+├── md-security-spring-boot-starter/           引它即变 resource-server(@CurrentUser/@PreAuthorize)
+├── md-iam/                                    统一用户鉴权(runnable):账号+身份+登录+RS256 JWT+/auth/jwks
+├── md-gateway/                                统一网关(runnable):前缀路由 + JWT 校验 + 白名单
+├── agent-platform/                            业务平台①(已并入 Md-Agent-Platform 后端与前端)
+├── data-platform/                             业务平台②(骨架就绪:md-data-bootstrap/server/model)
+├── admin-platform/                            业务平台③(待开发)
+└── .docs/
+    ├── ARCHITECTURE.md                        架构与约定
+    ├── deploy/k8s/                            四个服务的 Deployment/Service 清单
+    └── db/md_iam.sql                          md-iam 中心库 DDL
+```
+
+## 构建 / 运行
+
+```bash
+mvn -DskipTests install     # 整仓构建
+java -jar md-iam/target/md-iam-0.0.1-SNAPSHOT.jar        # 统一鉴权(默认 9090)
+java -jar md-gateway/target/md-gateway-0.0.1-SNAPSHOT.jar # 统一网关(默认 8080)
+```
+
+Agent 平台可按模块构建：
+
+```bash
+mvn -pl agent-platform/md-agent-bootstrap -am -DskipTests package
+cd agent-platform/agent-contro-plane
+npm ci && npm run build
+```
+
+## 端口与服务名
+
+| 服务 | spring.application.name | 端口 | 备注 |
+|---|---|---|---|
+| md-gateway | md-gateway | 8080 | 唯一对外入口 |
+| md-iam | md-iam | 9090 | 签发/校验 JWT |
+| agent-platform | md-agent-platform | 9091 | |
+| data-platform | data-platform | 9092 | context-path `/data-platform` |
+
+端口、服务名、Nacos 坐标都只写在各自的 `src/main/resources/bootstrap.yml` 一处,
+可以用 `SERVER_PORT` 覆盖;业务配置在 `application.yml`。
+
+## 配置来源:四个服务统一走 Nacos
+
+| 环境 | 配置从哪来 |
+|---|---|
+| local | jar 里的 `application.yml`。Nacos 全关,只认本地文件 |
+| prod | Nacos 上的 `<服务名>.yaml`（`md-iam.yaml` / `md-gateway.yaml` / `data-platform.yaml` / `md-agent-platform.yaml`） |
+
+dataId 就是 `spring.application.name`,四个服务一个写法,由 bootstrap.yml 的 prod 段驱动:
+`spring.config.import: optional:nacos:${spring.application.name}.yaml`。
+
+> 真实 `application.yml`、本地 `.env.local`、JWT 私钥和 K8s Secret 不进入 Git。
+> 本地运行时请从 Nacos、环境变量或部署环境注入配置；示例值参考现有的
+> `application.example.yml`、模块配置说明与 `.docs/deploy/k8s/`。
+
+## 环境选择(local / prod)
+
+每个服务的 `bootstrap.yml` 里都是 `spring.profiles.active: ${SPRING_PROFILES_ACTIVE:local}`:
+
+- **不设 `SPRING_PROFILES_ACTIVE`(即 local)**:不连 Nacos,全部读本地配置文件,
+  `java -jar` 直接能起,不依赖任何中间件。
+- **`SPRING_PROFILES_ACTIVE=prod`**:由 bootstrap.yml 里 `on-profile: prod` 那一段打开 Nacos,
+  做两件事:注册自己 + 拉 `<服务名>.yaml` 覆盖本地 `application.yml`。
+  k8s 清单里就是这么设的(见 `.docs/deploy/k8s/`)。
+
+⚠️ **k8s 清单里的 `env` 优先级高于 Nacos 上的配置**(已实测)。要把某个值交给 Nacos 管,
+得先把清单里对应的那行 env 删掉;只改 Nacos 而 env 还在,是不会有任何反应的。
+
+**一个 bootstrap.yml 写完所有环境**:多文档(YAML 的 `---`)+ `spring.config.activate.on-profile`
+给每个环境一段,段内把该环境的 Nacos 坐标写全 —— 单看一段就知道它连哪台,不用把两段合起来推。
+业务配置不按环境分叉 —— 分叉越多,"本地跑通了、线上不是这套"的风险越大。
+
+## 角色约定
+
+`SUPER_ADMIN`(跨平台)/ `ADMIN` / `VIEWER`。用户与“能进哪些平台、平台内角色”见 `user_platform`;
+资源级授权落各业务平台自身(方法级 `@PreAuthorize`),md-iam 只做认证与平台成员判定。
+
+> 企微/飞书 bot 收发长连接**不经过 md-gateway**,由业务平台直连/内网处理。

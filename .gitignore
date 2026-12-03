@@ -1,0 +1,74 @@
+# Java / Maven
+**/target/
+*.class
+*.jar
+*.war
+*.ear
+!.mvn/wrapper/maven-wrapper.jar
+hs_err_pid*
+replay_pid*
+
+# Node.js / frontend
+**/node_modules/
+**/dist/
+**/dist-ssr/
+**/.vite/
+**/coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime data and logs
+logs/
+**/logs/
+workspace/
+**/workspace/
+**/.workspace/
+*.log
+*.hprof
+
+# IDE / OS
+.idea/
+**/.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+.classpath
+.project
+.settings/
+.DS_Store
+Thumbs.db
+
+# Local agent/tool settings
+.claude/
+**/.claude/
+
+# Secrets and local configuration
+**/application.yml
+**/application-*.yml
+!**/application.example.yml
+!**/application-*.example.yml
+**/*secret*.yaml
+**/*secret*.yml
+!**/*secret.example.yaml
+!**/*secret.example.yml
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
+/md-iam/data/
+*.local
+.env
+.env.*
+!.env.deploy
+!.env.example
+**/local-permit.yml
+
+# Test and temporary output
+**/.cache/
+**/.pytest_cache/
+**/.mypy_cache/
+*.tmp
+*.temp
