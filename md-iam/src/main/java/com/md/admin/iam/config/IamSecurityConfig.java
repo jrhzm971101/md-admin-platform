@@ -14,12 +14,12 @@ import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.web.cors.reactive.CorsConfigurationSource;
+import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 import org.springframework.web.cors.CorsConfiguration;
-import org.springframework.web.cors.CorsConfigurationSource;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.time.Duration;
 
@@ -38,8 +38,10 @@ public class IamSecurityConfig {
      * 同时校验 exp 与 iss，再加一条"票号是否已被登出作废"。
      */
     @Bean
-    public JwtDecoder jwtDecoder(JwtKeyStore keyStore, TokenRevocationService revocationService) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withPublicKey(keyStore.publicKey()).build();
+    public ReactiveJwtDecoder reactiveJwtDecoder(
+            JwtKeyStore keyStore, TokenRevocationService revocationService) {
+        NimbusReactiveJwtDecoder decoder =
+                NimbusReactiveJwtDecoder.withPublicKey(keyStore.publicKey()).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(keyStore.issuer()),
                 revokedTokenValidator(revocationService)));

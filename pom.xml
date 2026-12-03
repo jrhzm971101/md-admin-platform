@@ -9,11 +9,10 @@
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>md-admin-platform</name>
-    <description>内部自用平台主仓：统一用户鉴权(md-iam) + 统一网关(md-gateway) + 多套业务平台(agent/data/admin)</description>
+    <description>内部自用平台主仓：统一用户鉴权(md-iam) + 统一网关(md-gateway) + 多套 WebFlux 业务平台(agent/data/personnel)</description>
 
     <modules>
         <module>md-common</module>
-        <module>md-security-spring-boot-starter</module>
         <module>md-security-webflux-spring-boot-starter</module>
         <module>md-iam</module>
         <module>md-gateway</module>
@@ -73,11 +72,6 @@
             </dependency>
             <dependency>
                 <groupId>com.md.admin</groupId>
-                <artifactId>md-security-spring-boot-starter</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.md.admin</groupId>
                 <artifactId>md-security-webflux-spring-boot-starter</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -104,6 +98,38 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>ban-servlet-mvc-stack</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <message>
+                                        后端统一使用 Spring WebFlux；禁止引入 Spring MVC、Servlet 容器或 Servlet API。
+                                    </message>
+                                    <excludes>
+                                        <exclude>org.springframework.boot:spring-boot-starter-web</exclude>
+                                        <exclude>org.springframework.boot:spring-boot-starter-tomcat</exclude>
+                                        <exclude>org.springframework:spring-webmvc</exclude>
+                                        <exclude>org.apache.tomcat.embed:tomcat-embed-core</exclude>
+                                        <exclude>jakarta.servlet:jakarta.servlet-api</exclude>
+                                        <exclude>javax.servlet:javax.servlet-api</exclude>
+                                    </excludes>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
     </build>
 
     <repositories>

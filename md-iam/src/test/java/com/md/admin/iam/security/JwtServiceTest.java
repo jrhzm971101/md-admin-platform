@@ -32,6 +32,8 @@ class JwtServiceTest {
     private TokenSubject subject(int permissionVersion) {
         return new TokenSubject("1", "zhangsan", "张三", "USER",
                 List.of("agent", "data"), Map.of("agent", "VIEWER", "data", "ADMIN"),
+                Map.of("agent", List.of("AGENT_USER"), "data", List.of("DATA_ADMIN")),
+                Map.of("agent", List.of("agent:use"), "data", List.of("data:read", "data:manage")),
                 permissionVersion, "local");
     }
 
@@ -63,6 +65,10 @@ class JwtServiceTest {
         Jwt jwt = NimbusJwtDecoder.withPublicKey(keyStore.publicKey()).build().decode(token);
 
         assertEquals(Map.of("agent", "VIEWER", "data", "ADMIN"), jwt.getClaim("platform_roles"));
+        assertEquals(Map.of("agent", List.of("AGENT_USER"), "data", List.of("DATA_ADMIN")),
+                jwt.getClaim("platform_role_codes"));
+        assertEquals(Map.of("agent", List.of("agent:use"), "data", List.of("data:read", "data:manage")),
+                jwt.getClaim("platform_permissions"));
     }
 
     /** pv 是"权限变更后旧票立刻失效"的抓手，必须真的写进票里。 */

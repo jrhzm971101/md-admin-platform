@@ -18,7 +18,6 @@
 
     <modules>
         <module>md-common-core</module>
-        <module>md-common-web</module>
         <module>md-iam-api</module>
     </modules>
 
@@ -27,11 +26,6 @@
             <dependency>
                 <groupId>com.md.admin</groupId>
                 <artifactId>md-common-core</artifactId>
-                <version></version>
-            </dependency>
-            <dependency>
-                <groupId>com.md.admin</groupId>
-                <artifactId>md-common-web</artifactId>
                 <version></version>
             </dependency>
             <dependency>

@@ -14,7 +14,7 @@ spring:
   #    （见 md-agent-server/pom.xml，与官方 agentscope-service 同一技术栈），
   #    而 server.servlet.context-path 是 Servlet 专用的 —— 在 WebFlux 服务里配它
   #    既不生效也不报错，接口照样挂在 /api/** 下，前端则会因为发了带前缀的请求而满屏 404。
-  #    和 data-platform 那条 context-path 是同一件事的两种写法（它是 Servlet 服务）。
+  #    data-platform 与 personnel-platform 也使用同一个属性。
   #
   # 也可以被环境变量 SERVER_CONTEXT_PATH 覆盖（与 data-platform 同名，方便统一注入）。
   # 想回到"接口根就是 /api"（例如前端不带前缀）时把它设成空值启动即可。

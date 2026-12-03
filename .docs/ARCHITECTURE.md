@@ -4,16 +4,17 @@
 
 - 一套代码支持 **一对多**(一套 md-iam + md-gateway 服务多个业务平台)与 **一对一**(单平台自带 md-iam/gateway=隔离部署)。拓扑由部署配置(Nacos namespace + docker-compose 服务清单)决定,不改代码。
 - 中心账号 + 平台成员角色;业务平台各自库、各自资源级授权。
+- 后端统一使用 **Spring WebFlux**,不保留 Spring MVC、Tomcat Servlet 容器或 Servlet API 依赖。
 
 ## 运行时拓扑(同机 docker-compose 为例)
 
 ```
-浏览器 ──> nginx(前端静态资源; /data/ /agent/ /admin/ 是**页面**段)
+浏览器 ──> nginx(前端静态资源; /data/ /agent/ /personnel/ 是**页面**段)
         └─> md-gateway(后端唯一入口)
             ├──/api/auth/** /auth/** /user/** /iam/** ──> md-iam   登录/回调/jwks/me/用户与成员管理
             ├──/agent-platform/** ──> agent-platform
             ├──/data-platform/**  ──> data-platform
-            └──/admin-platform/** ──> admin-platform
+            └──/personnel-platform/** ──> personnel-platform
 ```
 
 - 各服务独立 JVM/端口/`spring.application.name`;Nacos 只在 prod 环境启用(local 全本地配置,见下)。
@@ -37,7 +38,7 @@
 2. 登录(本地密码 + 扫码 SSO)统一签发 **RS256 JWT**,私钥只在 iam,公钥 `/auth/jwks`。
 3. **不引入 OAuth2 授权服务器**(Spring Authorization Server):md-iam 只做自签 RS256 JWT 的签发方。登录方式(密码/企微/飞书)只决定"如何得到 platform_user",令牌形态与校验方式完全一致。
 4. **md-gateway(粗准入)**:验 JWT → 按路径前缀解析平台编码 → 校验 JWT 的 `platforms` claim(成员平台清单,SUPER_ADMIN 全局放行)→ 透传原 `Authorization`。成员来源在签发时写入,网关不逐请求回查 md-iam。
-5. **业务平台(细授权)**:引 `md-security-spring-boot-starter`,再验 JWT + 方法级 `@PreAuthorize`。角色取自 JWT 的
+5. **业务平台(细授权)**:引 `md-security-webflux-spring-boot-starter`,再验 JWT + 响应式方法级 `@PreAuthorize`。角色取自 JWT 的
    `platform_roles` claim(如 `{"data":"ADMIN"}`),starter 只把**本平台那一项**映射成 `ROLE_<角色>`
    (本平台编码由 `md.security.platform-code` 指定),`/api/auth/me` 也原样返回 `platformRoles`。
    - 为什么不逐请求回查库:授权信息在签发时就写进票里,库只在对账/后台展示时读 —— 否则网关和每个平台都变成 iam 的同步依赖。
@@ -98,6 +99,13 @@
   (账号维度 5 次锁定不受影响)。覆盖成真实对端地址后,链路上只有 nginx 写的那一个值,不可伪造。
   - 反过来的做法(**不要**用):关掉网关的 for-append。那样 XFF 会变成 nginx Pod 的地址,全站共用一个限流桶。
 
+### WebFlux 约束
+
+- 所有 HTTP 接口返回 `Mono` / `Flux`,流式场景直接返回 SSE。
+- JDBC、文件下载、OkHttp、Nacos 等阻塞调用必须切到 `Schedulers.boundedElastic()`,不能占用 event loop。
+- 分页查询不要引入 Servlet 的 `PageReq` / `WebUtils`;公共响应模型只保留与传输技术无关的结构。
+- 根 POM 的 Maven Enforcer 会阻止重新引入 `spring-boot-starter-web`、`spring-webmvc`、Tomcat Core 和 Servlet API。
+
 ## 部署(k8s)
 
 清单在 `.docs/deploy/k8s/`。约定:**只有 md-gateway 一个 NodePort**(30909,接手 agent-platform 原来那个),
@@ -130,10 +138,10 @@ iam / data-platform / agent-platform 全是 ClusterIP。
 | 模块 | 类型 | 职责 |
 |---|---|---|
 | md-common-core | lib | 统一 Result/ResultCode/BizException/工具 |
-| md-security-spring-boot-starter | lib | resource-server 自动配置、@CurrentUser、SecurityUtils |
+| md-security-webflux-spring-boot-starter | lib | WebFlux resource-server、JWT claims、@CurrentUser |
 | md-iam | runnable | 账号/身份/平台成员 CRUD、登录/SSO、RS256 JWT、/auth/jwks、/api/auth/me |
 | md-gateway | runnable | 前缀路由、JWT 校验、白名单、CORS/限流 |
-| agent/data/personnel-platform | 业务 | 各自库;需拆微服务时在平台内长出子模块 |
+| agent/data/personnel-platform | 业务 | 各自库;统一采用 bootstrap/server/model 三层结构 |
 
 ## 工程约定
 
@@ -146,6 +154,7 @@ iam / data-platform / agent-platform 全是 ClusterIP。
   环境由 `SPRING_PROFILES_ACTIVE` 选:不设(=local)全部读本地文件、不连 Nacos;`prod` 打开 Nacos
   (每环境 namespace,每应用 dataId)。密钥/JWT key 入 env/Nacos。
 - 库:md_iam 一中心库;每个业务平台各自库,跨服务不共享表,Feign 内网调用。
+- md-iam 数据访问统一使用 MyBatis-Plus；RBAC 联表查询集中在 Mapper，业务服务不直接使用 `JdbcTemplate`。
 - 每个业务平台建 `ARCHITECTURE.md` 记录:拆了哪些服务、路由前缀、归属库。
 
 ## 端口/服务名
@@ -156,7 +165,7 @@ iam / data-platform / agent-platform 全是 ClusterIP。
 | md-iam | md-iam | 9090 | 签发/校验 JWT |
 | agent-platform | md-agent-platform | 9091 | 现 Md-Agent-Platform,原 9090 |
 | data-platform | data-platform | 9092 | context-path `/data-platform` |
-| admin-platform | admin-platform | 9130 | 还没建 |
+| personnel-platform | personnel-platform | 9130 | context-path `/personnel-platform` |
 
 端口都写成 `${SERVER_PORT:默认值}`,只出现在各自的 bootstrap.yml 里,清单里用同名环境变量覆盖。
 
@@ -164,7 +173,7 @@ iam / data-platform / agent-platform 全是 ClusterIP。
 
 1. 本骨架:md-common-core → security starter → md-iam → md-gateway(可整仓编译)
 2. 并入 agent-platform(现 Md-Agent-Platform 根 pom 加 `<parent>`,内部不动)
-3. 数据/行政平台按同模板建(data-platform 骨架已就绪:md-data-bootstrap/server/model)
+3. 数据/人事平台按同模板建(data/personnel 均已建立 bootstrap/server/model 骨架)
 4. 接企微/飞书扫码登录。
 5. 补交付物:docker-compose / k8s 清单、Dockerfile(iam 与 gateway 目前都没有)、探针(两侧都还没引 actuator)。
 6. 路由表已经从代码挪进配置(`md.gateway.routes`),真正搬去 Nacos Config 时只需把这段 YAML 换地方
@@ -177,9 +186,8 @@ iam / data-platform / agent-platform 全是 ClusterIP。
 - **md_iam 里的 RBAC 四张表是空壳**:`iam_role` / `iam_permission` / `user_role` / `role_permission`
   代码里没有任何引用、数据也全是 0 行。当前授权只用到 `platform_user.role` + `user_platform.role`。
   要么真接进 RBAC,要么从库里清掉 —— 别留着造成"已经有权限系统"的假象。
-- **md-common-web 是死模块且是陷阱**:它的 `BaseGlobalExceptionHandler` 把业务异常返回 **HTTP 200** + body 里的 code,
-  而 iam / data-platform 各自写了正确的 handler。前端靠 `response.status === 401` 决定要不要换票,
-  引错 handler 会让 401 变 200 ⇒ **静默不再换票**。别再引它。
+- **md-common-web 与 MVC security starter 已删除**。后端统一 WebFlux;如需要公共异常处理,应提供响应式实现,
+  不能把 Servlet 版本重新引回 classpath。
 - **三个新服务都还没有 Dockerfile**(k8s 清单已有,见 `.docs/deploy/k8s/`);iam / gateway 也没引 actuator,
   所以探针只能探 TCP 端口。要加 actuator 就把两个服务一起加,否则探针写法会不一致。
 - **`/iam/**` 与 `/user/**` 是历史前缀**:`/iam/**` 现在没有对应接口(死路由),`/user/**` 指向 iam 的用户接口。

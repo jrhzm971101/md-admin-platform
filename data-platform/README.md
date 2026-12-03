@@ -105,7 +105,8 @@ curl -H "X-Project: MTN-Uganda" "http://localhost:5275/api/indicators?project=MT
 
 ## 依赖与约定
 
-- 公共能力引 `md-common-core`（统一 `R`/`ResultCode`/`BizException`）+ `md-security-spring-boot-starter`
+- 公共能力引 `md-common-core`（统一 `R`/`ResultCode`/`BizException`）+
+  `md-security-webflux-spring-boot-starter`
   （resource-server 自动配置，验 md-iam JWT、`@CurrentUser`）；版本由根 pom 的 `dependencyManagement` 统一给。
 - 自建库 `md-data-platform`，跨服务不共享表；持久化用 **MyBatis-Plus 3.5.14**（实体注解在 `md-data-model`，
   starter 在 `md-data-server`）。手写 SQL 集中在 `server/mapper`，`server/repository` 是数据访问门面。

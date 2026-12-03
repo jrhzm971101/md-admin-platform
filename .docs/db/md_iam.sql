@@ -6,7 +6,7 @@
 -- 接入平台表，存储所有子平台信息
 CREATE TABLE IF NOT EXISTS platform (
     id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    code          VARCHAR(32)  NOT NULL COMMENT '平台唯一编码：agent/data/admin',
+    code          VARCHAR(32)  NOT NULL COMMENT '平台唯一编码：agent/data/personnel',
     name          VARCHAR(64)  NOT NULL COMMENT '平台名称',
     icon          VARCHAR(255) DEFAULT NULL COMMENT '平台图标',
     -- 页面路径与接口前缀是两件事，必须分两列放：
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS platform (
 -- 三个平台的编码（code）就是 JWT 里的 platforms claim，也是网关 platform-prefixes 的值，
 -- 改名会让门户卡片、网关准入、user_platform 三处同时错位，不要动。
 INSERT INTO platform (code, name, home_path, api_prefix, status, sort) VALUES
-('admin', '行政管理平台', '/admin/', '/admin-platform/**', 1, 1),
+('personnel', '人事平台', '/personnel/', '/personnel-platform/**', 1, 1),
 ('agent', 'Agent智能平台', '/agent/', '/agent-platform/**', 1, 2),
 ('data', '数据平台', '/data/', '/data-platform/**', 1, 3)
 ON DUPLICATE KEY UPDATE name = VALUES(name), home_path = VALUES(home_path),
@@ -86,8 +86,11 @@ CREATE TABLE IF NOT EXISTS iam_role (
     platform  VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT '所属平台，system为全局角色',
     code      VARCHAR(64) NOT NULL COMMENT '角色编码',
     name      VARCHAR(64) NOT NULL COMMENT '角色名称',
+    description VARCHAR(255) DEFAULT NULL COMMENT '角色说明',
+    built_in  TINYINT     NOT NULL DEFAULT 0 COMMENT '1=内置角色，不允许删除',
     status    TINYINT     NOT NULL DEFAULT 1,
     created_at DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_platform_code (platform, code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色表（预留）';
@@ -100,7 +103,10 @@ CREATE TABLE IF NOT EXISTS iam_permission (
     type      VARCHAR(16)  NOT NULL COMMENT '类型：menu/button/api',
     parent_id BIGINT       DEFAULT 0,
     sort      INT          DEFAULT 0,
+    status    TINYINT      NOT NULL DEFAULT 1,
+    built_in  TINYINT      NOT NULL DEFAULT 0 COMMENT '1=代码注册的内置权限',
     created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_platform_code (platform, code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='权限表（预留）';
@@ -109,6 +115,7 @@ CREATE TABLE IF NOT EXISTS user_role (
     id        BIGINT NOT NULL AUTO_INCREMENT,
     user_id   BIGINT NOT NULL,
     role_id   BIGINT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_user_role (user_id, role_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户角色关联（预留）';
@@ -117,9 +124,73 @@ CREATE TABLE IF NOT EXISTS role_permission (
     id            BIGINT NOT NULL AUTO_INCREMENT,
     role_id       BIGINT NOT NULL,
     permission_id BIGINT NOT NULL,
+    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uk_role_permission (role_id, permission_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='角色权限关联（预留）';
+
+-- ============================================================
+-- RBAC 内置角色与权限
+-- ============================================================
+
+INSERT INTO iam_role (platform, code, name, description, built_in, status) VALUES
+('agent', 'AGENT_USER', 'Agent 用户', '使用被授权的 Agent 和工具', 1, 1),
+('agent', 'AGENT_OPERATOR', 'Agent 维护员', '维护 Agent、工具组和权限规则', 1, 1),
+('agent', 'AGENT_APPROVER', 'Agent 审批员', '审批被授权的 Agent 工具调用', 1, 1),
+('agent', 'AGENT_ADMIN', 'Agent 管理员', '维护 Agent 平台全部能力', 1, 1),
+('data', 'DATA_VIEWER', '数据查看员', '查看数据平台指标', 1, 1),
+('data', 'DATA_OPERATOR', '数据维护员', '维护数据指标和同步配置', 1, 1),
+('data', 'DATA_ADMIN', '数据平台管理员', '维护数据平台成员与角色', 1, 1),
+('personnel', 'PERSONNEL_USER', '人事平台用户', '查看授权的人事信息', 1, 1),
+('personnel', 'PERSONNEL_ADMIN', '人事平台管理员', '维护全局用户、平台成员和审计', 1, 1)
+ON DUPLICATE KEY UPDATE
+    name = VALUES(name),
+    description = VALUES(description),
+    built_in = VALUES(built_in);
+
+INSERT INTO iam_permission (platform, code, name, type, sort, built_in, status) VALUES
+('agent', 'agent:use', '使用 Agent', 'api', 10, 1, 1),
+('agent', 'agent:manage', '维护 Agent', 'api', 20, 1, 1),
+('agent', 'tool_group:manage', '维护工具组', 'api', 30, 1, 1),
+('agent', 'permission_rule:manage', '维护权限规则', 'api', 40, 1, 1),
+('agent', 'approval:review', '处理工具审批', 'api', 50, 1, 1),
+('agent', 'approval:manage', '维护审批策略', 'api', 60, 1, 1),
+('agent', 'access:member:read', '查看 Agent 平台成员', 'api', 70, 1, 1),
+('agent', 'access:role:manage', '维护 Agent 平台角色', 'api', 80, 1, 1),
+('agent', 'access:resource_grant:manage', '维护 Agent 资源授权', 'api', 90, 1, 1),
+('data', 'data:read', '查看数据平台', 'api', 10, 1, 1),
+('data', 'data:manage', '维护数据平台', 'api', 20, 1, 1),
+('data', 'access:member:read', '查看 Data 平台成员', 'api', 30, 1, 1),
+('data', 'access:role:manage', '维护 Data 平台角色', 'api', 40, 1, 1),
+('personnel', 'personnel:read', '查看人事平台', 'api', 10, 1, 1),
+('personnel', 'user:read', '查看全局用户', 'api', 20, 1, 1),
+('personnel', 'user:manage', '维护全局用户', 'api', 30, 1, 1),
+('personnel', 'platform_member:manage', '维护平台成员', 'api', 40, 1, 1),
+('personnel', 'access:role:manage', '维护人事平台角色', 'api', 50, 1, 1),
+('personnel', 'audit:read', '查看平台审计', 'api', 60, 1, 1)
+ON DUPLICATE KEY UPDATE
+    name = VALUES(name),
+    type = VALUES(type),
+    sort = VALUES(sort),
+    built_in = VALUES(built_in);
+
+INSERT IGNORE INTO role_permission (role_id, permission_id)
+SELECT r.id, p.id
+FROM iam_role r
+JOIN iam_permission p ON p.platform = r.platform
+WHERE (r.platform = 'agent' AND r.code = 'AGENT_USER' AND p.code = 'agent:use')
+   OR (r.platform = 'agent' AND r.code = 'AGENT_OPERATOR'
+       AND p.code IN ('agent:use', 'agent:manage', 'tool_group:manage', 'permission_rule:manage'))
+   OR (r.platform = 'agent' AND r.code = 'AGENT_APPROVER'
+       AND p.code IN ('agent:use', 'approval:review'))
+   OR (r.platform = 'agent' AND r.code = 'AGENT_ADMIN')
+   OR (r.platform = 'data' AND r.code = 'DATA_VIEWER' AND p.code = 'data:read')
+   OR (r.platform = 'data' AND r.code = 'DATA_OPERATOR'
+       AND p.code IN ('data:read', 'data:manage'))
+   OR (r.platform = 'data' AND r.code = 'DATA_ADMIN')
+   OR (r.platform = 'personnel' AND r.code = 'PERSONNEL_USER'
+       AND p.code IN ('personnel:read', 'user:read'))
+   OR (r.platform = 'personnel' AND r.code = 'PERSONNEL_ADMIN');
 
 -- ============================================================
 -- 令牌生命周期：刷新票 + 访问票黑名单

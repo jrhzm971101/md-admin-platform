@@ -19,11 +19,14 @@ import java.util.Map;
 public class LoginService {
 
     private final UserService userService;
+    private final RbacService rbacService;
     private final JwtService jwtService;
     private final JwtKeyStore keyStore;
 
-    public LoginService(UserService userService, JwtService jwtService, JwtKeyStore keyStore) {
+    public LoginService(UserService userService, RbacService rbacService,
+                        JwtService jwtService, JwtKeyStore keyStore) {
         this.userService = userService;
+        this.rbacService = rbacService;
         this.jwtService = jwtService;
         this.keyStore = keyStore;
     }
@@ -35,10 +38,14 @@ public class LoginService {
         // 一次查询拿到"能进哪些平台 + 每个平台内的角色"，避免两个方法各查一次库，
         // 也避免"两次查询之间成员关系变了"导致 platforms 与 platform_roles 对不上。
         Map<String, String> platformRoles = userService.platformRolesOf(user.id());
+        Map<String, List<String>> platformRoleCodes = rbacService.roleCodesByPlatform(user.id());
+        Map<String, List<String>> platformPermissions = rbacService.permissionCodesByPlatform(user.id());
         List<String> platforms = List.copyOf(platformRoles.keySet());
         TokenSubject subject = new TokenSubject(
                 String.valueOf(user.id()), user.username(), user.displayName(),
-                user.role(), platforms, platformRoles, user.permissionVersion(), authProvider);
+                user.role(), platforms, platformRoles,
+                platformRoleCodes, platformPermissions,
+                user.permissionVersion(), authProvider);
         return new IssuedAccess(jwtService.issue(subject), keyStore.ttlSeconds(), platforms);
     }
 }

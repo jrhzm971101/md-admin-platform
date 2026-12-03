@@ -51,11 +51,11 @@ kubectl apply -f 40-md-agent-platform.yaml
 |---|---|---|
 | `/` | 入口 nginx 的静态资源 | 门户首页 |
 | `/data/` | 入口 nginx 的静态资源 | data-platform 前端（md-data-hub） |
-| `/agent/`、`/admin/` | 占位页 | 另外两个平台的前端 |
+| `/agent/`、`/personnel/` | 占位页 | 另外两个平台的前端 |
 | `/api/auth/**`、`/auth/**`、`/user/**`、`/iam/**` | 网关 -> md-iam | 登录 / 刷新 / 登出 / 用户与成员 |
 | `/data-platform/**` | 网关 -> data-platform | **接口**前缀（与页面 `/data/` 是两回事） |
 | `/agent-platform/**` | 网关 -> md-agent-platform | 同上 |
-| `/admin-platform/**` | 网关 -> md-admin-platform | 还没部署，现在返回 503 |
+| `/personnel-platform/**` | 网关 -> personnel-platform | 还没部署，现在返回 503 |
 
 ## 集群内地址一律写 Service 名
 
@@ -287,7 +287,7 @@ Spring 的占位符语法是 `${名字:默认值}`，**一个冒号**。两条�
 
 ## 还没做完的
 
-- `md-admin-platform` 这个服务还不存在，`/admin-platform/**` 目前 503。
+- `personnel-platform` 这个服务还不存在，`/personnel-platform/**` 目前 503。
 - agent-platform 还没接 `md-security-spring-boot-starter`：网关会校验平台准入并转发，
   但它自己没有 `@PreAuthorize` 的细粒度授权。而且它的接口都在根路径，网关转过去的
   `/agent-platform/xxx` 需要它自己有对应 controller。

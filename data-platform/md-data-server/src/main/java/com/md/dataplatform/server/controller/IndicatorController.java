@@ -1,7 +1,7 @@
 package com.md.dataplatform.server.controller;
 
-import com.md.admin.security.web.CurrentUser;
-import com.md.admin.security.web.CurrentUserArgumentResolver.CurrentUserView;
+import com.md.admin.security.webflux.web.CurrentUser;
+import com.md.admin.security.webflux.web.CurrentUserView;
 import com.md.dataplatform.model.req.IndicatorSaveReq;
 import com.md.dataplatform.model.rsp.IndicatorCheckRsp;
 import com.md.dataplatform.model.rsp.IndicatorDetailRsp;
@@ -18,9 +18,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 指标字典库接口。
@@ -52,31 +55,35 @@ public class IndicatorController {
 
     /** 指标列表，按站点过滤。 */
     @GetMapping
-    public List<IndicatorRsp> list(@RequestParam(required = false) String project,
-                                   @RequestHeader(name = "X-Project", required = false) String headerProject) {
-        return indicatorService.list(ProjectScope.resolve(project, headerProject));
+    public Mono<List<IndicatorRsp>> list(
+            @RequestParam(required = false) String project,
+            @RequestHeader(name = "X-Project", required = false) String headerProject) {
+        return blocking(() -> indicatorService.list(ProjectScope.resolve(project, headerProject)));
     }
 
     /** 指标详情：口径、血缘、近 7 天走势、最近自检。 */
     @GetMapping("/{id}")
-    public IndicatorDetailRsp detail(@PathVariable long id,
-                                     @RequestHeader(name = "X-Project", required = false) String headerProject) {
-        return indicatorService.detail(id, ProjectScope.resolve(null, headerProject));
+    public Mono<IndicatorDetailRsp> detail(
+            @PathVariable long id,
+            @RequestHeader(name = "X-Project", required = false) String headerProject) {
+        return blocking(() -> indicatorService.detail(id, ProjectScope.resolve(null, headerProject)));
     }
 
     /** 新增指标。落库即草稿 + 暂停。 */
     @PostMapping
-    public IndicatorRsp create(@RequestBody IndicatorSaveReq req,
-                               @RequestHeader(name = "X-Project", required = false) String headerProject) {
-        return indicatorService.create(req, headerProject);
+    public Mono<IndicatorRsp> create(
+            @RequestBody IndicatorSaveReq req,
+            @RequestHeader(name = "X-Project", required = false) String headerProject) {
+        return blocking(() -> indicatorService.create(req, headerProject));
     }
 
     /** 编辑指标。被启用规则引用时，改口径字段会被拒绝（409）。 */
     @PutMapping("/{id}")
-    public IndicatorRsp update(@PathVariable long id,
-                               @RequestBody IndicatorSaveReq req,
-                               @RequestHeader(name = "X-Project", required = false) String headerProject) {
-        return indicatorService.update(id, req, headerProject);
+    public Mono<IndicatorRsp> update(
+            @PathVariable long id,
+            @RequestBody IndicatorSaveReq req,
+            @RequestHeader(name = "X-Project", required = false) String headerProject) {
+        return blocking(() -> indicatorService.update(id, req, headerProject));
     }
 
     /**
@@ -86,18 +93,27 @@ public class IndicatorController {
      * 它一定会 {@code response.json()}，204 或空体会让删除在「后端已经删成功」之后抛异常。
      */
     @DeleteMapping("/{id}")
-    public Map<String, Object> delete(@PathVariable long id,
-                                     @RequestHeader(name = "X-Project", required = false) String headerProject) {
-        indicatorService.delete(id, ProjectScope.resolve(null, headerProject));
-        return Map.of("id", id, "deleted", true);
+    public Mono<Map<String, Object>> delete(
+            @PathVariable long id,
+            @RequestHeader(name = "X-Project", required = false) String headerProject) {
+        return blocking(() -> {
+            indicatorService.delete(id, ProjectScope.resolve(null, headerProject));
+            return Map.of("id", id, "deleted", true);
+        });
     }
 
     /** 立即自检并返回结论（同时落一条自检日志）。 */
     @PostMapping("/{id}/check")
-    public IndicatorCheckRsp check(@PathVariable long id,
-                                   @RequestHeader(name = "X-Project", required = false) String headerProject,
-                                   @CurrentUser CurrentUserView user) {
-        return indicatorService.check(id, ProjectScope.resolve(null, headerProject),
-                user == null ? null : user.username());
+    public Mono<IndicatorCheckRsp> check(
+            @PathVariable long id,
+            @RequestHeader(name = "X-Project", required = false) String headerProject,
+            @CurrentUser CurrentUserView user) {
+        return blocking(() -> indicatorService.check(
+                id, ProjectScope.resolve(null, headerProject),
+                user == null ? null : user.username()));
+    }
+
+    private static <T> Mono<T> blocking(Supplier<T> work) {
+        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 }

@@ -17,9 +17,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 指标同步的运维接口。
@@ -49,10 +52,13 @@ public class MetricSyncController {
 
     /** 手工触发一次增量同步（排查用；日常由调度器驱动）。 */
     @PostMapping("/{projectCode}/{grain}/run")
-    public R<SyncOutcome> run(@PathVariable String projectCode, @PathVariable String grain) {
-        Grain parsed = requireGrain(grain);
-        logger.info("手工触发增量同步: {} {}", projectCode, parsed);
-        return R.ok(syncService.syncIncremental(projectCode, parsed));
+    public Mono<R<SyncOutcome>> run(
+            @PathVariable String projectCode, @PathVariable String grain) {
+        return blocking(() -> {
+            Grain parsed = requireGrain(grain);
+            logger.info("手工触发增量同步: {} {}", projectCode, parsed);
+            return R.ok(syncService.syncIncremental(projectCode, parsed));
+        });
     }
 
     /**
@@ -61,27 +67,31 @@ public class MetricSyncController {
      * <p>典型用途：口径变更后回填、怀疑某天数据被截断时重灌。
      */
     @PostMapping("/{projectCode}/{grain}/{statDate}/rebuild")
-    public R<SyncOutcome> rebuild(@PathVariable String projectCode,
-                                  @PathVariable String grain,
-                                  @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate statDate) {
-        Grain parsed = requireGrain(grain);
-        logger.info("手工触发按天重建: {} {} {}", projectCode, parsed, statDate);
-        return R.ok(syncService.rebuildDay(projectCode, parsed, statDate));
+    public Mono<R<SyncOutcome>> rebuild(
+            @PathVariable String projectCode,
+            @PathVariable String grain,
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate statDate) {
+        return blocking(() -> {
+            Grain parsed = requireGrain(grain);
+            logger.info("手工触发按天重建: {} {} {}", projectCode, parsed, statDate);
+            return R.ok(syncService.rebuildDay(projectCode, parsed, statDate));
+        });
     }
 
     /** 查看两条链路的游标与健康状态。 */
     @GetMapping("/cursors")
-    public R<List<MetricSyncCursor>> cursors() {
-        return R.ok(cursorRepository.findAll());
+    public Mono<R<List<MetricSyncCursor>>> cursors() {
+        return blocking(() -> R.ok(cursorRepository.findAll()));
     }
 
     /** 查看到齐闸门结论；告警评估前应当先看这里。 */
     @GetMapping("/coverage")
-    public R<List<MetricDayCoverage>> coverage(@RequestParam String projectCode,
-                                               @RequestParam String grain,
-                                               @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-                                               @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return R.ok(coverageService.list(projectCode, requireGrain(grain), from, to));
+    public Mono<R<List<MetricDayCoverage>>> coverage(
+            @RequestParam String projectCode,
+            @RequestParam String grain,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return blocking(() -> R.ok(coverageService.list(projectCode, requireGrain(grain), from, to)));
     }
 
     private static Grain requireGrain(String grain) {
@@ -90,5 +100,9 @@ public class MetricSyncController {
             throw new IllegalArgumentException("非法粒度: " + grain + "（期望 REALTIME/HOURLY/DAILY）");
         }
         return parsed;
+    }
+
+    private static <T> Mono<T> blocking(Supplier<T> work) {
+        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 }

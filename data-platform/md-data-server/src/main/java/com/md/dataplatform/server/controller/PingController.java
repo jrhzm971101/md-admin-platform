@@ -6,6 +6,10 @@ import com.md.dataplatform.server.service.PlatformInfoService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.util.function.Supplier;
 
 /**
  * 平台探活/自检入口。
@@ -24,7 +28,11 @@ public class PingController {
     }
 
     @GetMapping
-    public R<ServiceInfoRsp> ping() {
-        return R.ok(platformInfoService.info());
+    public Mono<R<ServiceInfoRsp>> ping() {
+        return blocking(() -> R.ok(platformInfoService.info()));
+    }
+
+    private static <T> Mono<T> blocking(Supplier<T> work) {
+        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 }

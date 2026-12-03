@@ -2,28 +2,24 @@ package com.md.dataplatform.server.web;
 
 import com.md.admin.common.core.exception.BizException;
 import com.md.dataplatform.model.rsp.ApiErrorRsp;
-import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.web.HttpRequestMethodNotSupportedException;
-import org.springframework.web.bind.MissingRequestHeaderException;
-import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import org.springframework.web.servlet.NoHandlerFoundException;
-import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
+import org.springframework.web.server.MethodNotAllowedException;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.ServerWebInputException;
+import reactor.core.publisher.Mono;
 
 /**
  * data-platform 全局异常处理。
  *
- * <p>为什么不用 md-common-web 的 BaseGlobalExceptionHandler：它把所有业务异常都返回
- * HTTP 200 + R{code,msg,data}，而前端 apiClient 的 apiResponse 只在 !response.ok 时抛错 ——
- * 200 的失败响应会被当成成功，页面拿到一个 data 为 null 的「成功结果」，比直接报错难查得多。
- * 因此这里刻意使用真实的状态码，并把原因放在 message 字段（readApiError 认这个字段）。
+ * <p>这里刻意使用真实 HTTP 状态码，并把原因放在 message 字段（readApiError 认这个字段），
+ * 避免 200 的失败响应被前端当成成功。
  *
  * <p>成功响应不受影响：R 包装的接口（/data/ping、/data/metric-sync）与裸 JSON 接口
  * （/api/indicators）都原样返回，只有出错时才走到这里。
@@ -35,7 +31,8 @@ public class DataPlatformExceptionHandler {
 
     /** 业务异常。BizException 的 code 就是期望的 HTTP 状态码；不在已知范围时按 400 处理。 */
     @ExceptionHandler(BizException.class)
-    public ResponseEntity<ApiErrorRsp> handleBiz(BizException e, HttpServletRequest request) {
+    public Mono<ResponseEntity<ApiErrorRsp>> handleBiz(
+            BizException e, ServerWebExchange exchange) {
         int code = e.getCode();
         HttpStatus status = switch (code) {
             case 400, 401, 403, 404, 405, 409, 429 -> HttpStatus.valueOf(code);
@@ -45,10 +42,12 @@ public class DataPlatformExceptionHandler {
         if (status.is5xxServerError()) {
             logger.error("业务异常被判为服务端错误: code={}, msg={}", code, e.getMessage(), e);
         } else {
-            logger.warn("业务异常: code={}, msg={}, path={}", code, e.getMessage(), request.getRequestURI());
+            logger.warn("业务异常: code={}, msg={}, path={}",
+                    code, e.getMessage(), exchange.getRequest().getPath().value());
         }
-        return ResponseEntity.status(status)
-                .body(new ApiErrorRsp(status.value(), e.getMessage(), request.getRequestURI()));
+        return Mono.just(ResponseEntity.status(status)
+                .body(new ApiErrorRsp(
+                        status.value(), e.getMessage(), exchange.getRequest().getPath().value())));
     }
 
     /**
@@ -58,21 +57,19 @@ public class DataPlatformExceptionHandler {
      * 不能混进「请求格式不正确」里。
      */
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiErrorRsp> handleBadArgument(IllegalArgumentException e,
-                                                         HttpServletRequest request) {
-        logger.warn("参数错误: {}, path={}", e.getMessage(), request.getRequestURI());
-        return badRequest(e.getMessage(), request);
+    public Mono<ResponseEntity<ApiErrorRsp>> handleBadArgument(
+            IllegalArgumentException e, ServerWebExchange exchange) {
+        logger.warn("参数错误: {}, path={}",
+                e.getMessage(), exchange.getRequest().getPath().value());
+        return Mono.just(badRequest(e.getMessage(), exchange));
     }
 
-    @ExceptionHandler({
-            HttpMessageNotReadableException.class,
-            MissingRequestHeaderException.class,
-            MissingServletRequestParameterException.class,
-            MethodArgumentTypeMismatchException.class
-    })
-    public ResponseEntity<ApiErrorRsp> handleMalformedRequest(Exception e, HttpServletRequest request) {
-        logger.warn("请求格式错误: {}, path={}", e.getMessage(), request.getRequestURI());
-        return badRequest("请求格式不正确：" + e.getMessage(), request);
+    @ExceptionHandler(ServerWebInputException.class)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleMalformedRequest(
+            ServerWebInputException e, ServerWebExchange exchange) {
+        logger.warn("请求格式错误: {}, path={}",
+                e.getMessage(), exchange.getRequest().getPath().value());
+        return Mono.just(badRequest("请求格式不正确：" + e.getMessage(), exchange));
     }
 
     /**
@@ -85,38 +82,55 @@ public class DataPlatformExceptionHandler {
      * <p>只记 debug：这类请求大多是扫描器或手抖，记 ERROR 会把真问题淹掉；
      * 状态码加上响应体里的 path 已经够定位了。
      */
-    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
-    public ResponseEntity<ApiErrorRsp> handleNotFound(Exception e, HttpServletRequest request) {
-        logger.debug("接口不存在: {}, path={}", e.getMessage(), request.getRequestURI());
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+    @ExceptionHandler(NoResourceFoundException.class)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleNotFound(
+            NoResourceFoundException e, ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        logger.debug("接口不存在: {}, path={}", e.getMessage(), path);
+        return Mono.just(ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(new ApiErrorRsp(HttpStatus.NOT_FOUND.value(),
-                        "接口不存在：" + request.getRequestURI(), request.getRequestURI()));
+                        "接口不存在：" + path, path)));
     }
 
     /**
      * 路径对、方法不对（例如对 {@code /api/indicators/{id}} 打 PATCH）。
      * 与 404 同一个根因：不单独接住就会被兜底吞成 500。
      */
-    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
-    public ResponseEntity<ApiErrorRsp> handleMethodNotSupported(HttpRequestMethodNotSupportedException e,
-                                                               HttpServletRequest request) {
-        logger.warn("请求方法不支持: {}, path={}", e.getMessage(), request.getRequestURI());
-        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+    @ExceptionHandler(MethodNotAllowedException.class)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleMethodNotSupported(
+            MethodNotAllowedException e, ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        logger.warn("请求方法不支持: {}, path={}", e.getMessage(), path);
+        return Mono.just(ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
                 .body(new ApiErrorRsp(HttpStatus.METHOD_NOT_ALLOWED.value(),
-                        "请求方法不支持：" + e.getMethod(), request.getRequestURI()));
+                        "请求方法不支持：" + exchange.getRequest().getMethod(), path)));
     }
 
     /** 兜底：不认识的异常一律 500。404 / 405 已在上面单独接住，不会落到这里。 */
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiErrorRsp> handleUnknown(Exception e, HttpServletRequest request) {
-        logger.error("未处理异常, path={}", request.getRequestURI(), e);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleUnknown(
+            Exception e, ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        logger.error("未处理异常, path={}", path, e);
+        return Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ApiErrorRsp(HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                        "系统异常，请查看服务端日志", request.getRequestURI()));
+                        "系统异常，请查看服务端日志", path)));
     }
 
-    private static ResponseEntity<ApiErrorRsp> badRequest(String message, HttpServletRequest request) {
+    @ExceptionHandler(ResponseStatusException.class)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleResponseStatus(
+            ResponseStatusException e, ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        int status = e.getStatusCode().value();
+        return Mono.just(ResponseEntity.status(status)
+                .body(new ApiErrorRsp(status, e.getReason(), path)));
+    }
+
+    private static ResponseEntity<ApiErrorRsp> badRequest(
+            String message, ServerWebExchange exchange) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(new ApiErrorRsp(HttpStatus.BAD_REQUEST.value(), message, request.getRequestURI()));
+                .body(new ApiErrorRsp(
+                        HttpStatus.BAD_REQUEST.value(), message,
+                        exchange.getRequest().getPath().value()));
     }
 }

@@ -1,0 +1,6 @@
+# Personnel Platform sample business configuration.
+# Copy to application.yml for local development; application.yml is ignored by Git.
+
+logging:
+  level:
+    com.md.personnelplatform: INFO

@@ -47,6 +47,10 @@ public class JwtService {
                     .claim("role", subject.role())
                     .claim("platforms", subject.platforms() == null ? List.of() : subject.platforms())
                     .claim("platform_roles", subject.platformRoles() == null ? Map.of() : subject.platformRoles())
+                    .claim("platform_role_codes",
+                            subject.platformRoleCodes() == null ? Map.of() : subject.platformRoleCodes())
+                    .claim("platform_permissions",
+                            subject.platformPermissions() == null ? Map.of() : subject.platformPermissions())
                     .claim("pv", subject.permissionVersion())
                     .claim("auth_provider", subject.authProvider())
                     .issueTime(new Date(now))

@@ -59,9 +59,9 @@ spec:
               value: http://md-agent-platform:9091
             - name: MD_GATEWAY_DATA_URI
               value: http://data-platform:9092
-            # admin-platform 还没部署，这条路由现在会返回 503；等它上线后改这里的地址即可。
-            - name: MD_GATEWAY_ADMIN_URI
-              value: http://md-admin-platform:9130
+            # personnel-platform 还没部署，这条路由现在会返回 503；等它上线后改这里的地址即可。
+            - name: MD_GATEWAY_PERSONNEL_URI
+              value: http://personnel-platform:9130
             # ===== Nacos =====
             # 地址能写 Service 名（客户端用 8848+1000=9848 走 gRPC，nacos Service 两个端口都开着），
             # 前提是同一个 namespace。
@@ -111,5 +111,5 @@ spec:
       nodePort: 30848
       name: http
   # 全集群只有这一个 NodePort。入口 nginx 的 /api/ /auth/ /user/ /iam/
-  # /data-platform/ /agent-platform/ /admin-platform/ 都指到这里。
+  # /data-platform/ /agent-platform/ /personnel-platform/ 都指到这里。
   type: NodePort

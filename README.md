@@ -8,9 +8,8 @@
 md-admin-platform/
 ├── pom.xml                                    聚合根 com.md.admin:md-admin-platform
 ├── md-common-core/                            共享基础(统一 Result/异常/工具)
-├── md-security-spring-boot-starter/           引它即变 resource-server(@CurrentUser/@PreAuthorize)
 ├── md-security-webflux-spring-boot-starter/   纯 WebFlux JWT resource-server(@CurrentUser/@PreAuthorize)
-├── md-iam/                                    统一用户鉴权(runnable):账号+身份+登录+RS256 JWT+/auth/jwks
+├── md-iam/                                    统一用户鉴权与 RBAC(runnable):MyBatis-Plus、账号、角色权限、RS256 JWT
 ├── md-gateway/                                统一网关(runnable):前缀路由 + JWT 校验 + 白名单
 ├── agent-platform/                            业务平台①(已并入 Md-Agent-Platform 后端与前端)
 ├── data-platform/                             业务平台②(骨架就绪:md-data-bootstrap/server/model)
@@ -24,10 +23,14 @@ md-admin-platform/
 ## 构建 / 运行
 
 ```bash
-mvn -DskipTests install     # 整仓构建
+mvn -DskipTests install     # 首次构建，同时安装内部 starter 到本地 Maven 仓库
 java -jar md-iam/target/md-iam-0.0.1-SNAPSHOT.jar        # 统一鉴权(默认 9090)
 java -jar md-gateway/target/md-gateway-0.0.1-SNAPSHOT.jar # 统一网关(默认 8080)
 ```
+
+单独在 `md-iam` 子目录执行 `mvn spring-boot:run` 前，必须先完成一次 `mvn -pl md-iam -am -DskipTests install`；
+否则 Maven 会尝试从公网仓库解析内部模块 `md-security-webflux-spring-boot-starter` 并失败。
+IntelliJ 直接运行 `IamApplication` 不需要这一步，但需要 Project SDK 为 JDK 21。
 
 Agent 平台可按模块构建：
 
@@ -45,6 +48,7 @@ npm ci && npm run build
 | md-iam | md-iam | 9090 | 签发/校验 JWT |
 | agent-platform | md-agent-platform | 9091 | |
 | data-platform | data-platform | 9092 | context-path `/data-platform` |
+| personnel-platform | personnel-platform | 9130 | context-path `/personnel-platform` |
 
 端口、服务名、Nacos 坐标都只写在各自的 `src/main/resources/bootstrap.yml` 一处,
 可以用 `SERVER_PORT` 覆盖;业务配置在 `application.yml`。
@@ -84,5 +88,11 @@ dataId 就是 `spring.application.name`,四个服务一个写法,由 bootstrap.y
 
 `SUPER_ADMIN`(跨平台)/ `ADMIN` / `VIEWER`。用户与“能进哪些平台、平台内角色”见 `user_platform`;
 资源级授权落各业务平台自身(方法级 `@PreAuthorize`),md-iam 只做认证与平台成员判定。
+
+完整的多角色、权限码、JWT claims、资源级授权和管理员审批设计见
+[`.docs/RBAC.md`](.docs/RBAC.md)。
+
+Personnel RBAC 管理页面位于现有统一门户 `md-portal-homepage` 的 `/personnel/` 路由，
+复用门户登录态，不单独部署第二套登录页。
 
 > 企微/飞书 bot 收发长连接**不经过 md-gateway**,由业务平台直连/内网处理。
