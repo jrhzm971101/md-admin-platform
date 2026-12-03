@@ -9,11 +9,12 @@ md-admin-platform/
 ├── pom.xml                                    聚合根 com.md.admin:md-admin-platform
 ├── md-common-core/                            共享基础(统一 Result/异常/工具)
 ├── md-security-spring-boot-starter/           引它即变 resource-server(@CurrentUser/@PreAuthorize)
+├── md-security-webflux-spring-boot-starter/   纯 WebFlux JWT resource-server(@CurrentUser/@PreAuthorize)
 ├── md-iam/                                    统一用户鉴权(runnable):账号+身份+登录+RS256 JWT+/auth/jwks
 ├── md-gateway/                                统一网关(runnable):前缀路由 + JWT 校验 + 白名单
 ├── agent-platform/                            业务平台①(已并入 Md-Agent-Platform 后端与前端)
 ├── data-platform/                             业务平台②(骨架就绪:md-data-bootstrap/server/model)
-├── admin-platform/                            业务平台③(待开发)
+├── personnel-platform/                        人事/管理平台③(待开发)
 └── .docs/
     ├── ARCHITECTURE.md                        架构与约定
     ├── deploy/k8s/                            四个服务的 Deployment/Service 清单

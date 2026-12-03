@@ -32,6 +32,22 @@ spring:
         namespace: ${NACOS_NS:md-agent-platform}
         fileExtension: yaml
 
+md:
+  security:
+    # 本地默认关闭，接入 md-iam 后通过 MD_SECURITY_ENABLED=true 开启。
+    enabled: ${MD_SECURITY_ENABLED:false}
+    jwks-uri: ${MD_IAM_PUBLIC_JWKS:http://localhost:9090/auth/jwks}
+    issuer: ${MD_IAM_ISSUER:http://localhost:9090}
+    role-claim: role
+    role-prefix: ROLE_
+    platform-code: agent
+    platform-role-claim: platform_roles
+    platform-role-codes-claim: platform_role_codes
+    platform-permission-claim: platform_permissions
+    permit-all:
+      - /actuator/health
+      - /error
+
   #    activate:
 ##            on-cloud-platform: kubernetes
 #      on-cloud-platform: none

@@ -14,11 +14,12 @@
     <modules>
         <module>md-common</module>
         <module>md-security-spring-boot-starter</module>
+        <module>md-security-webflux-spring-boot-starter</module>
         <module>md-iam</module>
         <module>md-gateway</module>
         <module>agent-platform</module>
         <module>data-platform</module>
-        <module>admin-platform</module>
+        <module>personnel-platform</module>
     </modules>
 
     <properties>
@@ -73,6 +74,11 @@
             <dependency>
                 <groupId>com.md.admin</groupId>
                 <artifactId>md-security-spring-boot-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.md.admin</groupId>
+                <artifactId>md-security-webflux-spring-boot-starter</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

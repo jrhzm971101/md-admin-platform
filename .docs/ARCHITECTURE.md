@@ -133,7 +133,7 @@ iam / data-platform / agent-platform 全是 ClusterIP。
 | md-security-spring-boot-starter | lib | resource-server 自动配置、@CurrentUser、SecurityUtils |
 | md-iam | runnable | 账号/身份/平台成员 CRUD、登录/SSO、RS256 JWT、/auth/jwks、/api/auth/me |
 | md-gateway | runnable | 前缀路由、JWT 校验、白名单、CORS/限流 |
-| agent/data/admin-platform | 业务 | 各自库;需拆微服务时在平台内长出子模块 |
+| agent/data/personnel-platform | 业务 | 各自库;需拆微服务时在平台内长出子模块 |
 
 ## 工程约定
 

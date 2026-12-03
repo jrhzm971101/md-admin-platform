@@ -10,8 +10,8 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>admin-platform</artifactId>
+    <artifactId>personnel-platform</artifactId>
     <packaging>pom</packaging>
-    <name>admin-platform</name>
-    <description>行政/管理平台（业务③）。占位：先单服务，需时再拆</description>
+    <name>personnel-platform</name>
+    <description>人事/管理平台（业务③）。占位：先单服务，需时再拆</description>
 </project>
