@@ -51,7 +51,8 @@ kubectl apply -f 40-md-agent-platform.yaml
 |---|---|---|
 | `/` | 入口 nginx 的静态资源 | 门户首页 |
 | `/data/` | 入口 nginx 的静态资源 | data-platform 前端（md-data-hub） |
-| `/agent/`、`/personnel/` | 占位页 | 另外两个平台的前端 |
+| `/agent/` | 入口 nginx 的静态资源 | Agent 前端（agent-contro-plane） |
+| `/personnel/` | 入口 nginx 的静态资源 | Personnel 用户、角色与权限前端 |
 | `/api/auth/**`、`/auth/**`、`/user/**`、`/iam/**` | 网关 -> md-iam | 登录 / 刷新 / 登出 / 用户与成员 |
 | `/data-platform/**` | 网关 -> data-platform | **接口**前缀（与页面 `/data/` 是两回事） |
 | `/agent-platform/**` | 网关 -> md-agent-platform | 同上 |

@@ -11,9 +11,9 @@ md-admin-platform/
 ├── md-security-webflux-spring-boot-starter/   纯 WebFlux JWT resource-server(@CurrentUser/@PreAuthorize)
 ├── md-iam/                                    统一用户鉴权与 RBAC(runnable):MyBatis-Plus、账号、角色权限、RS256 JWT
 ├── md-gateway/                                统一网关(runnable):前缀路由 + JWT 校验 + 白名单
-├── agent-platform/                            业务平台①(已并入 Md-Agent-Platform 后端与前端)
+├── agent-platform/                            业务平台①后端
 ├── data-platform/                             业务平台②(骨架就绪:md-data-bootstrap/server/model)
-├── personnel-platform/                        人事/管理平台③(待开发)
+├── personnel-platform/                        人事/管理平台③:用户、成员、角色、权限
 └── .docs/
     ├── ARCHITECTURE.md                        架构与约定
     ├── deploy/k8s/                            四个服务的 Deployment/Service 清单
@@ -32,12 +32,20 @@ java -jar md-gateway/target/md-gateway-0.0.1-SNAPSHOT.jar # 统一网关(默认 
 否则 Maven 会尝试从公网仓库解析内部模块 `md-security-webflux-spring-boot-starter` 并失败。
 IntelliJ 直接运行 `IamApplication` 不需要这一步，但需要 Project SDK 为 JDK 21。
 
-Agent 平台可按模块构建：
+## 前端仓库
+
+四个 SPA 统一维护在独立仓库目录：
+
+```text
+..\md-platform-frontends
+```
+
+包括门户、Agent、数据和 Personnel 前端。本后端仓库不再保存前端源码或 Node 构建配置。
+
+Agent 平台后端可按模块构建：
 
 ```bash
 mvn -pl agent-platform/md-agent-bootstrap -am -DskipTests package
-cd agent-platform/agent-contro-plane
-npm ci && npm run build
 ```
 
 ## 端口与服务名
@@ -92,7 +100,7 @@ dataId 就是 `spring.application.name`,四个服务一个写法,由 bootstrap.y
 完整的多角色、权限码、JWT claims、资源级授权和管理员审批设计见
 [`.docs/RBAC.md`](.docs/RBAC.md)。
 
-Personnel RBAC 管理页面位于现有统一门户 `md-portal-homepage` 的 `/personnel/` 路由，
-复用门户登录态，不单独部署第二套登录页。
+Personnel RBAC 页面位于独立前端仓库的 `personnel-web`，部署路径为 `/personnel/`，
+复用门户登录态，不单独提供登录页。
 
 > 企微/飞书 bot 收发长连接**不经过 md-gateway**,由业务平台直连/内网处理。

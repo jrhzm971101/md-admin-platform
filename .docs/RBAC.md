@@ -3,7 +3,7 @@
 > 状态：MVP 已实现（Personnel 管理端 + IAM 管理 API）
 > 更新日期：2026-12-03
 > 适用范围：`md-iam`、`md-security-webflux-spring-boot-starter`、各业务平台、
-> `md-portal-homepage` 的 `/personnel/` 管理页
+> 独立前端仓库 `md-platform-frontends/personnel-web` 的 `/personnel/` 管理页
 
 ## 1. 目标与边界
 
@@ -25,7 +25,8 @@ MVP 不建设用户组、组织树、数据权限表达式和角色继承。用�
 - Personnel 是全局用户与平台成员的唯一维护入口。
 - 每个子平台可以维护自己的角色、权限目录和成员角色。
 - Agent/Data 的业务接口仍需逐步补充权限码注解；RBAC 数据与管理 API 已就绪。
-- 前端页面在现有 `md-portal-homepage` 内复用统一登录态，不再单独建设登录页。
+- Personnel 页面位于独立前端仓库 `md-platform-frontends/personnel-web`，复用门户登录态，
+  不单独建设登录页；门户只保留登录和平台导航。
 
 ## 2. 授权层级
 
@@ -488,7 +489,7 @@ md_approval_decision
 
 ## 12. 管理端页面
 
-现有门户 `md-portal-homepage` 新增：
+独立 Personnel 前端 `md-platform-frontends/personnel-web` 提供：
 
 - `/personnel/users`：用户 CRUD、密码重置、平台成员和角色分配。
 - `/personnel/roles`：当前平台角色 CRUD 与权限组合。
