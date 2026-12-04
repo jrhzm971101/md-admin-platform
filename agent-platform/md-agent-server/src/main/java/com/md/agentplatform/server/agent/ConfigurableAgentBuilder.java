@@ -6,6 +6,7 @@ import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
@@ -223,9 +224,10 @@ public class ConfigurableAgentBuilder {
     private Agent buildReact(AgentDefinition def) {
         validateTools(def);
         CompiledAgentPermission permission = permissionCompiler.compile(def);
+        var model = modelFactory.resolve(def.getModelRef());
         ReActAgent.Builder builder = ReActAgent.builder()
                 .name(def.getName())
-                .model(modelFactory.resolve(def.getModelRef()))
+                .model(model)
                 .toolkit(buildToolkit(def, permission))
                 .permissionContext(permission.context());
 
@@ -242,6 +244,7 @@ public class ConfigurableAgentBuilder {
         applyStateStore(builder, def);
         applyTuning(builder, def);
         applyTrace(builder);
+        builder.middleware(new ReactContextGuardMiddleware(model, def.getMaxContextTokens()));
         Agent agent = builder.build();
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
         return agent;
