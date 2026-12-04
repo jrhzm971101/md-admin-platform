@@ -13,11 +13,11 @@ import com.md.agentplatform.server.controlplane.store.entity.AgentRefEntity;
 import com.md.agentplatform.server.controlplane.store.entity.AgentSubAgentEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
-import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -102,7 +102,6 @@ public class AgentController {
 
     /** 列表的真正动作：一次全量行束读，全阻塞，只能被弹性线程调用。 */
     private List<AgentRow> listBlocking(Jwt jwt) {
-        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
         DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
         List<AgentRow> rows = new ArrayList<>();
         for (AgentDefinitionBundle bundle : store.loadAllAgentBundles()) {
@@ -122,7 +121,6 @@ public class AgentController {
     @GetMapping("/tools/available")
     public Mono<List<ToolMeta>> availableTools(@AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
-            authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             return agentManager.listAvailableTools().stream()
                     .filter(tool -> authorization.canAccess(
@@ -138,14 +136,10 @@ public class AgentController {
      * 而页面只能把后端给的那句话原样显示（见前端 readApiFailure 的解析口径）。
      */
     @GetMapping("/{name}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String name,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
+    public Mono<ResponseEntity<?>> detail(@PathVariable String name) {
         return blocking(() -> {
-            authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
             AgentDefinitionBundle bundle = store.loadAgentBundle(name);
-            if (bundle != null && !canAccess(jwt, bundle)) {
-                return ResponseEntity.status(403).body(Map.of("error", "没有 Agent 访问权限: " + name));
-            }
             return bundle == null
                     ? ResponseEntity.status(404).body(Map.of("error", "agent 不存在: " + name))
                     : ResponseEntity.ok(bundle);
@@ -153,12 +147,9 @@ public class AgentController {
     }
 
     @GetMapping("/{name}/versions")
-    public Mono<List<ResourceVersionInfo>> versions(@PathVariable String name,
-                                                     @AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            requireAgentAccess(jwt, name);
-            return store.listVersions(ResourceType.AGENT, name);
-        });
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
+    public Mono<List<ResourceVersionInfo>> versions(@PathVariable String name) {
+        return blocking(() -> store.listVersions(ResourceType.AGENT, name));
     }
 
     // ==================================================================================
@@ -167,10 +158,8 @@ public class AgentController {
 
     @PostMapping
     public Mono<ResponseEntity<?>> create(@RequestBody AgentDefinitionBundle body,
-                                          @RequestHeader(value = "X-Operator", required = false) String operator,
-                                          @AuthenticationPrincipal Jwt jwt) {
+                                          @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
             validator.validate(body);
             if (!store.createAgent(body, operator(operator))) {
                 return ResponseEntity.status(409)
@@ -181,12 +170,10 @@ public class AgentController {
     }
 
     @PutMapping("/{name}")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
     public Mono<ResponseEntity<?>> save(@PathVariable String name, @RequestBody AgentDefinitionBundle body,
-                                        @RequestHeader(value = "X-Operator", required = false) String operator,
-                                        @AuthenticationPrincipal Jwt jwt) {
+                                        @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
-            requireAgentAccess(jwt, name);
             if (body.getAgent() == null) {
                 body.setAgent(new AgentEntity());
             }
@@ -202,13 +189,9 @@ public class AgentController {
     }
 
     @DeleteMapping("/{name}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String name,
-                                          @AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
-            requireAgentAccess(jwt, name);
-            return deleteBlocking(name);
-        });
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
+    public Mono<ResponseEntity<?>> delete(@PathVariable String name) {
+        return blocking(() -> deleteBlocking(name));
     }
 
     /** 删除的真正动作：查两类引用 + 删行 + 摘掉运行时实例，全阻塞，只能被弹性线程调用。 */
@@ -243,13 +226,11 @@ public class AgentController {
     // ==================================================================================
 
     @PostMapping("/{name}/publish")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
     public Mono<ResponseEntity<?>> publish(@PathVariable String name,
                                            @RequestHeader(value = "X-Operator", required = false) String operator,
-                                           @RequestBody(required = false) PublishRequest body,
-                                           @AuthenticationPrincipal Jwt jwt) {
+                                           @RequestBody(required = false) PublishRequest body) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
-            requireAgentAccess(jwt, name);
             if (store.findAgent(name) == null) {
                 return ResponseEntity.status(404).body(Map.of("error", "agent 不存在: " + name));
             }
@@ -260,12 +241,10 @@ public class AgentController {
     }
 
     @PostMapping("/{name}/rollback")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
     public Mono<ResponseEntity<?>> rollback(@PathVariable String name, @RequestBody VersionRequest body,
-                                            @RequestHeader(value = "X-Operator", required = false) String operator,
-                                            @AuthenticationPrincipal Jwt jwt) {
+                                            @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
-            requireAgentAccess(jwt, name);
             if (store.findAgent(name) == null) {
                 return ResponseEntity.status(404).body(Map.of("error", "agent 不存在: " + name));
             }
@@ -282,22 +261,16 @@ public class AgentController {
      * 不必先去页面上假改一次再发布。
      */
     @PostMapping("/{name}/reload")
-    public Mono<ResponseEntity<?>> reload(@PathVariable String name,
-                                          @AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
-            requireAgentAccess(jwt, name);
-            return ResponseEntity.ok(Map.of("reloaded", agentManager.reload(name).getName()));
-        });
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
+    public Mono<ResponseEntity<?>> reload(@PathVariable String name) {
+        return blocking(() ->
+                ResponseEntity.ok(Map.of("reloaded", agentManager.reload(name).getName())));
     }
 
     /** 全量重载：导入完成后让库里新增/修改的 agent 立刻生效。 */
     @PostMapping("/reload-all")
-    public Mono<ResponseEntity<?>> reloadAll(@AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:manage");
-            return ResponseEntity.ok(Map.of("agentCount", agentManager.reloadAll()));
-        });
+    public Mono<ResponseEntity<?>> reloadAll() {
+        return blocking(() -> ResponseEntity.ok(Map.of("agentCount", agentManager.reloadAll())));
     }
 
     // ==================================================================================
@@ -342,27 +315,6 @@ public class AgentController {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private boolean canAccess(Jwt jwt, AgentDefinitionBundle bundle) {
-        AgentEntity agent = bundle == null ? null : bundle.getAgent();
-        return authorization.canAccess(
-                jwt,
-                DataRoleResourceType.AGENT,
-                bundle == null ? null : bundle.agentName(),
-                agent == null ? null : agent.getCreatedBy());
-    }
-
-    private void requireAgentAccess(Jwt jwt, String name) {
-        AgentEntity agent = store.findAgent(name);
-        if (agent == null) {
-            throw new ResourceAuthorizationException(
-                    "agent 不存在: " + name, "RESOURCE_NOT_FOUND", Map.of("agentName", name));
-        }
-        authorization.requireResource(
-                authorization.snapshot(jwt),
-                DataRoleResourceType.AGENT,
-                name,
-                agent.getCreatedBy());
-    }
 
     private static String operator(String raw) {
         return raw == null || raw.isBlank() ? "console" : raw.trim();

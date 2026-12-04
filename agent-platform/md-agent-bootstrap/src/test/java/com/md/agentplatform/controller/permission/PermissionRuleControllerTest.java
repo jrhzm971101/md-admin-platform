@@ -35,7 +35,7 @@ class PermissionRuleControllerTest {
         when(service.create(input, "admin")).thenReturn(true);
         when(service.find("git-ask")).thenReturn(saved);
 
-        assertNotNull(controller.create(input, "admin", null).block());
+        assertNotNull(controller.create(input, "admin").block());
 
         verify(reloadService).reloadAffected(saved.targets());
     }
@@ -50,7 +50,7 @@ class PermissionRuleControllerTest {
         when(service.find("git-ask")).thenReturn(before, after);
         when(service.update("git-ask", input, "admin")).thenReturn(true);
 
-        assertNotNull(controller.save("git-ask", input, "admin", null).block());
+        assertNotNull(controller.save("git-ask", input, "admin").block());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<PermissionRuleTargetRef>> targets =
@@ -69,7 +69,7 @@ class PermissionRuleControllerTest {
                 new PermissionRuleTargetRef("TOOL_GROUP", "git-tools"));
         when(service.find("git-ask")).thenReturn(removed);
 
-        assertNotNull(controller.delete("git-ask", null).block());
+        assertNotNull(controller.delete("git-ask").block());
 
         verify(service).delete("git-ask");
         verify(reloadService).reloadAffected(removed.targets());
@@ -80,7 +80,7 @@ class PermissionRuleControllerTest {
         PermissionRuleUpsert input = input("git-ask");
         when(service.create(input, "admin")).thenReturn(false);
 
-        assertNotNull(controller.create(input, "admin", null).block());
+        assertNotNull(controller.create(input, "admin").block());
 
         verify(reloadService, never()).reloadAffected(any());
     }

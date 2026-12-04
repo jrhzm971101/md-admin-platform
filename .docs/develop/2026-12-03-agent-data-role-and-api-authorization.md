@@ -71,6 +71,13 @@ role_key / resource_type / resource_key
 role_key / user_id / created_at_ms / created_by
 ```
 
+审计字段语义：
+
+- `created_by` / `updated_by` 以及工具审批人使用 JWT `preferred_username`；
+- `md_role_user.user_id` 使用 JWT `sub` 对应的数字 IAM 用户 ID；
+- 资源 owner 默认可见判断使用 `preferred_username == created_by`；
+- 数据角色授权查询使用数字 `user_id`。
+
 ## 2. 资源类型
 
 数据角色支持以下资源：
@@ -120,6 +127,52 @@ ownerId / defaultVisible / source
 ## 4. API 校验
 
 每次调用先满足平台操作权限，再判断资源范围。
+
+### 4.0 2026-12-04 注解化重构
+
+Controller 不再重复写资源校验。当前分为两个统一入口：
+
+- `PlatformPermissionWebFilter`：统一处理 URL 级别的平台操作权限；
+- `ResourceAccessAuthorizer`：作为 Spring Bean 被 `@PreAuthorize` 调用，校验具体资源范围。
+
+示例：
+
+```java
+@PreAuthorize(
+    "@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
+public Mono<ResponseEntity<?>> detail(@PathVariable String name) {
+    ...
+}
+```
+
+Agent 调用：
+
+```java
+@PreAuthorize("hasAuthority('agent:use') and " +
+    "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
+public ResponseEntity<?> chat(...) {
+    ...
+}
+```
+
+`authentication` 是 Spring Method Security 内置变量，不需要在 Controller 显式传 Jwt。
+`ResourceAccessAuthorizer` 内部完成：
+
+- `Jwt` 提取；
+- 资源类型与键校验；
+- 数据角色、资源创建人和 SUPER_ADMIN 判定；
+- Agent 关联资源递归校验。
+
+重构后 Controller 中不再出现：
+
+```java
+authorization.requirePermission(...)
+authorization.requireResource(...)
+requireAgentAccess(...)
+```
+
+列表接口仍需当前认证主体做数据范围过滤；聊天接口仍需 subject 作为记忆分区用户 ID。
+除这两类业务输入外，Controller 不再为权限校验显式接收 `Jwt`。
 
 ### 4.1 平台操作权限
 
@@ -234,8 +287,10 @@ tests     202 passed
 compile   通过
 package   通过
 ChatStreamServiceTest           19 passed
-ToolApprovalControllerTest       1 passed
+ToolApprovalControllerTest       2 passed
 PermissionRuleControllerTest     4 passed
+ResourceAccessAuthorizerTest                       2 passed
+DataRoleAccessServiceTest                          1 passed
 ```
 
 ### 真实普通用户资源范围

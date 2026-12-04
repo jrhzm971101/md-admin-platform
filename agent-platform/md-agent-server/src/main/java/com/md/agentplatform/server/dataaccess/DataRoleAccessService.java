@@ -82,14 +82,15 @@ public class DataRoleAccessService {
             return AccessSnapshot.superAdminSnapshot();
         }
         String userId = userId(jwt, null);
+        String username = username(jwt);
         if (userId == null || !userId.matches("\\d+")) {
-            return new AccessSnapshot(false, null, Set.of());
+            return new AccessSnapshot(false, null, username, Set.of());
         }
         Set<String> granted = new LinkedHashSet<>();
         for (DataRoleResourceEntity row : resourceMapper.findGrantedToUser(Long.parseLong(userId))) {
             granted.add(key(row.getResourceType(), row.getResourceKey()));
         }
-        return new AccessSnapshot(false, userId, granted);
+        return new AccessSnapshot(false, userId, username, granted);
     }
 
     public boolean hasPermission(Jwt jwt, String permission) {
@@ -134,7 +135,7 @@ public class DataRoleAccessService {
         if (key == null || key.isBlank()) {
             return true;
         }
-        if (access.userId() != null && access.userId().equals(ownerId)) {
+        if (access.username() != null && access.username().equals(ownerId)) {
             return true;
         }
         return access.granted().contains(key(type, key));
@@ -156,6 +157,14 @@ public class DataRoleAccessService {
         if (!canAccess(access, type, key, ownerId)) {
             throw ResourceAuthorizationException.resource(type, key);
         }
+    }
+
+    /** 注解式资源授权的统一入口：自动解析资源创建人。 */
+    public void requireResourceAccess(
+            Jwt jwt,
+            DataRoleResourceType type,
+            String key) {
+        requireResource(snapshot(jwt), type, key, ownerOf(type, key));
     }
 
     public String ownerOf(DataRoleResourceType type, String key) {
@@ -322,6 +331,7 @@ public class DataRoleAccessService {
     public record AccessSnapshot(
             boolean superAdmin,
             String userId,
+            String username,
             Set<String> granted) {
 
         public AccessSnapshot {
@@ -329,7 +339,11 @@ public class DataRoleAccessService {
         }
 
         private static AccessSnapshot superAdminSnapshot() {
-            return new AccessSnapshot(true, null, Set.of());
+            return new AccessSnapshot(true, null, null, Set.of());
         }
+    }
+
+    private static String username(Jwt jwt) {
+        return jwt == null ? null : jwt.getClaimAsString("preferred_username");
     }
 }

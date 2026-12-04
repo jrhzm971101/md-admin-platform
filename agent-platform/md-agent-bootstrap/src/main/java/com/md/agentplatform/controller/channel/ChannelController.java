@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -107,7 +108,6 @@ public class ChannelController {
      */
     @GetMapping
     public List<ChannelView> list(@AuthenticationPrincipal Jwt jwt) {
-        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
         DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
         Map<String, ChannelRuntimeStatus> runtime = channelRuntime.statuses().stream()
                 .collect(Collectors.toMap(ChannelRuntimeStatus::channelId, status -> status));
@@ -131,28 +131,24 @@ public class ChannelController {
      */
     @GetMapping("/types")
     public List<ChannelTypeDescriptor> types(@AuthenticationPrincipal Jwt jwt) {
-        authorization.requirePermission(jwt, "agent:manage");
         return typeRegistry.descriptors();
     }
 
     /** 详情：含绑定规则，敏感凭据<b>明文</b>（编辑表单要回填，理由见类注释第四节）。 */
     @GetMapping("/{channelId}")
-    public ResponseEntity<?> get(@PathVariable String channelId,
-                                 @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
+    public ResponseEntity<?> get(@PathVariable String channelId) {
         ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
-        if (bundle != null) requireAccess(jwt, channelId, bundle.channel().getCreatedBy());
         return bundle == null ? notFound(channelId) : ResponseEntity.ok(view(bundle, false));
     }
 
     /** 版本历史（不含快照正文）。 */
     @GetMapping("/{channelId}/versions")
-    public ResponseEntity<?> versions(@PathVariable String channelId,
-                                      @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
+    public ResponseEntity<?> versions(@PathVariable String channelId) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
-        requireAccess(jwt, channelId,
-                authorization.ownerOf(DataRoleResourceType.CHANNEL, channelId));
         return ResponseEntity.ok(store.listVersions(ResourceType.CHANNEL, channelId));
     }
 
@@ -168,9 +164,7 @@ public class ChannelController {
      */
     @PostMapping
     public ResponseEntity<?> create(@RequestBody ChannelUpsert body,
-                                    @RequestHeader(value = "X-Operator", required = false) String operator,
-                                    @AuthenticationPrincipal Jwt jwt) {
-        authorization.requirePermission(jwt, "agent:manage");
+                                    @RequestHeader(value = "X-Operator", required = false) String operator) {
         ChannelDefinitionBundle bundle = toBundle(body, null);
         if (bundle == null) {
             return badRequest(List.of("请求体缺少 channel 内容"));
@@ -192,10 +186,9 @@ public class ChannelController {
      * 而不是"保存"，否则运行时的注册键会在用户没意识到的情况下变掉。
      */
     @PutMapping("/{channelId}")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
     public ResponseEntity<?> save(@PathVariable String channelId, @RequestBody ChannelUpsert body,
-                                  @RequestHeader(value = "X-Operator", required = false) String operator,
-                                  @AuthenticationPrincipal Jwt jwt) {
-        requireManage(jwt, channelId);
+                                  @RequestHeader(value = "X-Operator", required = false) String operator) {
         ChannelDefinitionBundle bundle = toBundle(body, channelId);
         if (bundle == null) {
             return badRequest(List.of("请求体缺少 channel 内容"));
@@ -221,9 +214,8 @@ public class ChannelController {
      * "渠道不存在"的红字（那条错误文案是留给「重载一个已消失的渠道」这种异常路径的）。
      */
     @DeleteMapping("/{channelId}")
-    public ResponseEntity<?> delete(@PathVariable String channelId,
-                                    @AuthenticationPrincipal Jwt jwt) {
-        requireManage(jwt, channelId);
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
+    public ResponseEntity<?> delete(@PathVariable String channelId) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
@@ -244,11 +236,10 @@ public class ChannelController {
      * 中间隔着用户可能手工改了库 —— 所以不能省这一次）。
      */
     @PostMapping("/{channelId}/publish")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
     public ResponseEntity<?> publish(@PathVariable String channelId,
                                      @RequestBody(required = false) PublishRequest body,
-                                     @RequestHeader(value = "X-Operator", required = false) String operator,
-                                     @AuthenticationPrincipal Jwt jwt) {
-        requireManage(jwt, channelId);
+                                     @RequestHeader(value = "X-Operator", required = false) String operator) {
         ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
         if (bundle == null) {
             return notFound(channelId);
@@ -271,10 +262,9 @@ public class ChannelController {
      * 想真的切回去，再点一次「发布」。
      */
     @PostMapping("/{channelId}/rollback")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
     public ResponseEntity<?> rollback(@PathVariable String channelId, @RequestBody VersionRequest body,
-                                      @RequestHeader(value = "X-Operator", required = false) String operator,
-                                      @AuthenticationPrincipal Jwt jwt) {
-        requireManage(jwt, channelId);
+                                      @RequestHeader(value = "X-Operator", required = false) String operator) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
@@ -291,9 +281,8 @@ public class ChannelController {
      * （{@code applyOne} 在实例 {@code isAlive() == false} 时会重启，所以"点一下就好"）。
      */
     @PostMapping("/{channelId}/reload")
-    public ResponseEntity<?> reload(@PathVariable String channelId,
-                                    @AuthenticationPrincipal Jwt jwt) {
-        requireManage(jwt, channelId);
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
+    public ResponseEntity<?> reload(@PathVariable String channelId) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
@@ -309,7 +298,6 @@ public class ChannelController {
      */
     @PostMapping("/reload-all")
     public ResponseEntity<?> reloadAll(@AuthenticationPrincipal Jwt jwt) {
-        authorization.requirePermission(jwt, "agent:manage");
         ManagedGateway gateway = channelRuntime.applyAll();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("gateway", gateway);
@@ -407,16 +395,6 @@ public class ChannelController {
         return ResponseEntity.status(404).body(Map.of("error", "渠道不存在: " + channelId));
     }
 
-    private void requireAccess(Jwt jwt, String channelId, String ownerId) {
-        authorization.requireResource(
-                authorization.snapshot(jwt), DataRoleResourceType.CHANNEL, channelId, ownerId);
-    }
-
-    private void requireManage(Jwt jwt, String channelId) {
-        authorization.requirePermission(jwt, "agent:manage");
-        requireAccess(jwt, channelId,
-                authorization.ownerOf(DataRoleResourceType.CHANNEL, channelId));
-    }
 
     /** 审计字段的操作者；缺省 console（与 {@code ResourceController} 同一约定）。 */
     private static String operator(String raw) {

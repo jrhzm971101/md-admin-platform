@@ -1,4 +1,4 @@
-package com.md.agentplatform.config;
+package com.md.agentplatform.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
@@ -28,12 +28,12 @@ import java.util.Map;
  */
 @Component
 @Order(Ordered.LOWEST_PRECEDENCE - 1)
-public class AgentApiAuthorizationWebFilter implements WebFilter {
+public class PlatformPermissionWebFilter implements WebFilter {
 
     private final DataRoleAccessService authorization;
     private final ObjectMapper objectMapper;
 
-    public AgentApiAuthorizationWebFilter(
+    public PlatformPermissionWebFilter(
             DataRoleAccessService authorization,
             ObjectMapper objectMapper) {
         this.authorization = authorization;

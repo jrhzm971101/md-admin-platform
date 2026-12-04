@@ -5,6 +5,8 @@ import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.permission.AgentPermissionView;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
+import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,6 +37,7 @@ public class AgentPermissionController {
     }
 
     @GetMapping("/{agentName}/permissions")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<ResponseEntity<?>> preview(@PathVariable String agentName) {
         return Mono.fromCallable(() -> {
                     AgentDefinition definition = definitionResolver.resolve(agentName);

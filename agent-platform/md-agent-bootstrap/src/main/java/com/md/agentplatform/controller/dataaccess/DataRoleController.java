@@ -3,10 +3,7 @@ package com.md.agentplatform.controller.dataaccess;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
 import com.md.agentplatform.server.dataaccess.DataRoleAdminService;
 import com.md.agentplatform.server.dataaccess.DataRoleViews;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,36 +26,25 @@ import java.util.function.Supplier;
 public class DataRoleController {
 
     private final DataRoleAdminService service;
-    private final DataRoleAccessService authorization;
 
-    public DataRoleController(DataRoleAdminService service, DataRoleAccessService authorization) {
+    public DataRoleController(DataRoleAdminService service) {
         this.service = service;
-        this.authorization = authorization;
     }
 
     @GetMapping
-    public Mono<List<DataRoleViews.RoleView>> list(@AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            authorization.requirePermission(jwt, "access:resource_grant:manage");
-            return service.list();
-        });
+    public Mono<List<DataRoleViews.RoleView>> list() {
+        return blocking(service::list);
     }
 
     @GetMapping("/resources")
     public Mono<List<DataRoleViews.ResourceOption>> resources(
-            @RequestHeader(value = "X-Operator", required = false) String operator,
-            @AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            authorization.requirePermission(jwt, "access:resource_grant:manage");
-            return service.resourceOptions(operator);
-        });
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
+        return blocking(() -> service.resourceOptions(operator));
     }
 
     @GetMapping("/{roleKey}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String roleKey,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    public Mono<ResponseEntity<?>> detail(@PathVariable String roleKey) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "access:resource_grant:manage");
             DataRoleViews.RoleView role = service.find(roleKey);
             return role == null
                     ? ResponseEntity.status(404).body(Map.of("error", "数据角色不存在: " + roleKey))
@@ -69,10 +55,8 @@ public class DataRoleController {
     @PostMapping
     public Mono<ResponseEntity<?>> create(
             @RequestBody DataRoleViews.RoleUpsert body,
-            @RequestHeader(value = "X-Operator", required = false) String operator,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "access:resource_grant:manage");
             try {
                 if (!service.create(body, operator)) {
                     return ResponseEntity.status(409)
@@ -89,10 +73,8 @@ public class DataRoleController {
     public Mono<ResponseEntity<?>> update(
             @PathVariable String roleKey,
             @RequestBody DataRoleViews.RoleUpsert body,
-            @RequestHeader(value = "X-Operator", required = false) String operator,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "access:resource_grant:manage");
             try {
                 if (!service.update(roleKey, body, operator)) {
                     return ResponseEntity.status(404)
@@ -106,10 +88,8 @@ public class DataRoleController {
     }
 
     @DeleteMapping("/{roleKey}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String roleKey,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    public Mono<ResponseEntity<?>> delete(@PathVariable String roleKey) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "access:resource_grant:manage");
             try {
                 service.delete(roleKey);
                 return ResponseEntity.ok(Map.of("deleted", roleKey));

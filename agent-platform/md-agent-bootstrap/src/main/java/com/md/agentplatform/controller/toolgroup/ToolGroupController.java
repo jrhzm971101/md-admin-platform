@@ -7,6 +7,7 @@ import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -44,7 +45,6 @@ public class ToolGroupController {
     @GetMapping
     public Mono<List<ToolGroupViews.ToolGroupView>> list(@AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
-            authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             return service.list().stream()
                     .filter(group -> authorization.canAccess(
@@ -54,15 +54,10 @@ public class ToolGroupController {
     }
 
     @GetMapping("/{groupKey}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String groupKey,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'TOOL_GROUP', #groupKey)")
+    public Mono<ResponseEntity<?>> detail(@PathVariable String groupKey) {
         return blocking(() -> {
             ToolGroupViews.ToolGroupView view = service.find(groupKey);
-            if (view != null) {
-                authorization.requireResource(
-                        authorization.snapshot(jwt), DataRoleResourceType.TOOL_GROUP,
-                        groupKey, view.createdBy());
-            }
             return view == null
                     ? ResponseEntity.status(404).body(Map.of("error", "工具组不存在: " + groupKey))
                     : ResponseEntity.ok(view);
@@ -72,10 +67,8 @@ public class ToolGroupController {
     @PostMapping
     public Mono<ResponseEntity<?>> create(
             @RequestBody ToolGroupViews.ToolGroupUpsert body,
-            @RequestHeader(value = "X-Operator", required = false) String operator,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            authorization.requirePermission(jwt, "tool_group:manage");
             if (!service.create(body, operator)) {
                 return ResponseEntity.status(409)
                         .body(Map.of("error", "工具组已存在: " + body.groupKey()));
@@ -85,13 +78,12 @@ public class ToolGroupController {
     }
 
     @PutMapping("/{groupKey}")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'TOOL_GROUP', #groupKey)")
     public Mono<ResponseEntity<?>> save(
             @PathVariable String groupKey,
             @RequestBody ToolGroupViews.ToolGroupUpsert body,
-            @RequestHeader(value = "X-Operator", required = false) String operator,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
-            requireManage(jwt, groupKey);
             if (!service.update(groupKey, body, operator)) {
                 return ResponseEntity.status(404).body(Map.of("error", "工具组不存在: " + groupKey));
             }
@@ -100,10 +92,9 @@ public class ToolGroupController {
     }
 
     @DeleteMapping("/{groupKey}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String groupKey,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'TOOL_GROUP', #groupKey)")
+    public Mono<ResponseEntity<?>> delete(@PathVariable String groupKey) {
         return blocking(() -> {
-            requireManage(jwt, groupKey);
             if (service.find(groupKey) == null) {
                 return ResponseEntity.status(404).body(Map.of("error", "工具组不存在: " + groupKey));
             }
@@ -116,13 +107,4 @@ public class ToolGroupController {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private void requireManage(Jwt jwt, String groupKey) {
-        authorization.requirePermission(jwt, "tool_group:manage");
-        ToolGroupViews.ToolGroupView view = service.find(groupKey);
-        if (view != null) {
-            authorization.requireResource(
-                    authorization.snapshot(jwt), DataRoleResourceType.TOOL_GROUP,
-                    groupKey, view.createdBy());
-        }
-    }
 }

@@ -7,7 +7,6 @@ import com.md.agentplatform.server.chat.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -16,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -99,6 +99,8 @@ public class AgentChatController {
      * 所以文案要写成"用户看得懂的那一句原因"，而不是状态码的复述。
      */
     @PostMapping(value = "/{agentId}/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("hasAuthority('agent:use') and " +
+            "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
     public ResponseEntity<?> chat(
             @PathVariable("agentId") String agentId,
             @RequestBody ChatRequest request,
@@ -112,18 +114,6 @@ public class AgentChatController {
             return error(HttpStatus.NOT_FOUND,
                     "agent 不存在或未装配: " + agentId + "（到 Agent 列表确认它已发布，或点一次「重载」）");
         }
-        if (authorization != null) {
-            try {
-                authorization.requirePermission(jwt, "agent:use");
-                List<String> missing = authorization.missingAgentResources(jwt, agentId);
-                if (!missing.isEmpty()) {
-                    return error(HttpStatus.FORBIDDEN,
-                            "缺少 Agent 关联资源访问权限: " + String.join(", ", missing));
-                }
-            } catch (ResourceAuthorizationException e) {
-                return error(HttpStatus.FORBIDDEN, e.getMessage());
-            }
-        }
         String effectiveUser = authorization == null
                 ? request.userId()
                 : authorization.userId(jwt, request.userId());
@@ -132,6 +122,8 @@ public class AgentChatController {
 
     /** 提交当前用户确认，并恢复同一会话。 */
     @PostMapping(value = "/{agentId}/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("hasAuthority('agent:use') and " +
+            "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
     public ResponseEntity<?> confirm(
             @PathVariable("agentId") String agentId,
             @RequestBody ConfirmRequest request,
@@ -146,9 +138,6 @@ public class AgentChatController {
             return error(HttpStatus.NOT_FOUND, "agent 不存在或未装配: " + agentId);
         }
         try {
-            if (authorization != null) {
-                authorization.requirePermission(jwt, "agent:use");
-            }
             String effectiveUser = authorization == null
                     ? request.userId()
                     : authorization.userId(jwt, request.userId());
@@ -158,8 +147,6 @@ public class AgentChatController {
                     request.sessionId(),
                     effectiveUser,
                     request.decisions()));
-        } catch (ResourceAuthorizationException e) {
-            return error(HttpStatus.FORBIDDEN, e.getMessage());
         } catch (IllegalArgumentException e) {
             return error(HttpStatus.BAD_REQUEST, e.getMessage());
         }

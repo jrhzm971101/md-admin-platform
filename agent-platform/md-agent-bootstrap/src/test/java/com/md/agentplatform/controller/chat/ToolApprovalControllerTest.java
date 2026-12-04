@@ -13,6 +13,7 @@ import io.agentscope.core.message.ToolUseBlock;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.security.oauth2.jwt.Jwt;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -22,6 +23,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 普通用户发起 -> 挂起 -> 管理员审批 -> 以原身份继续。 */
 class ToolApprovalControllerTest {
@@ -69,9 +76,9 @@ class ToolApprovalControllerTest {
         AgentChatController chatController =
                 new AgentChatController(service, new ObjectMapper(), 60_000);
         ToolApprovalController approvalController =
-                new ToolApprovalController(service, chatController, false);
+                new ToolApprovalController(service, chatController);
 
-        ResponseEntity<?> pendingResponse = approvalController.list(null);
+        ResponseEntity<?> pendingResponse = approvalController.list();
         @SuppressWarnings("unchecked")
         List<ToolApprovalView> pending = (List<ToolApprovalView>) pendingResponse.getBody();
         assertEquals(1, pending.size());
@@ -93,5 +100,30 @@ class ToolApprovalControllerTest {
         assertTrue(resumed.stream().anyMatch(frame ->
                 frame.data() != null && frame.data().contains("审批后继续执行")));
         assertTrue(service.pendingApprovals().isEmpty());
+    }
+
+    @Test
+    void approvalActorUsesPreferredUsernameInsteadOfSubject() {
+        ChatStreamService service = mock(ChatStreamService.class);
+        AgentChatController chatController = mock(AgentChatController.class);
+        when(service.decideApproval(eq("confirmation-1"), anyList(), eq("alice")))
+                .thenReturn(Flux.empty());
+        when(chatController.streamFrames(any())).thenReturn(Flux.empty());
+        ToolApprovalController controller = new ToolApprovalController(service, chatController);
+        Jwt jwt = Jwt.withTokenValue("token")
+                .header("alg", "none")
+                .subject("5")
+                .claim("preferred_username", "alice")
+                .build();
+
+        controller.decide(
+                "confirmation-1",
+                new ToolApprovalController.ApprovalDecisionRequest(
+                        List.of(new ToolApprovalController.ToolDecision("call-1", true)),
+                        "approved"),
+                jwt,
+                "forged-operator");
+
+        verify(service).decideApproval(eq("confirmation-1"), anyList(), eq("alice"));
     }
 }

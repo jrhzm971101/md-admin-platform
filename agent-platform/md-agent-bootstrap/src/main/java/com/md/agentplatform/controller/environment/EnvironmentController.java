@@ -16,6 +16,7 @@ import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -96,7 +97,6 @@ public class EnvironmentController {
     @GetMapping("/environments")
     public Mono<List<EnvironmentRow>> list(@AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
-            authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             return admin.list().stream()
                     .filter(row -> authorization.canAccess(
@@ -106,10 +106,9 @@ public class EnvironmentController {
     }
 
     @GetMapping("/environments/{envCode}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String envCode,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'ENVIRONMENT', #envCode)")
+    public Mono<ResponseEntity<?>> detail(@PathVariable String envCode) {
         return blocking(() -> {
-            requireAccess(jwt, envCode);
             if (store.findEnvironment(envCode) == null) {
                 return notFound(envCode);
             }
@@ -119,9 +118,7 @@ public class EnvironmentController {
 
     @PostMapping("/environments")
     public Mono<ResponseEntity<?>> create(@RequestBody SaveRequest body,
-                                          @RequestHeader(value = "X-Operator", required = false) String operator,
-                                          @AuthenticationPrincipal Jwt jwt) {
-        authorization.requirePermission(jwt, "agent:manage");
+                                          @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> admin.create(body, operator(operator))
                 ? ResponseEntity.ok(Map.of("envCode", body.envCode().trim(), "created", true))
                 : conflict("env_code 已存在: " + body.envCode()));
@@ -129,20 +126,18 @@ public class EnvironmentController {
 
     /** 路径上的 envCode 是权威：body 里的 envCode 只用于展示（改名 = 删除 + 新建）。 */
     @PutMapping("/environments/{envCode}")
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'ENVIRONMENT', #envCode)")
     public Mono<ResponseEntity<?>> save(@PathVariable String envCode, @RequestBody SaveRequest body,
-                                        @RequestHeader(value = "X-Operator", required = false) String operator,
-                                        @AuthenticationPrincipal Jwt jwt) {
-        requireAccess(jwt, envCode);
+                                        @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> admin.save(envCode, body, operator(operator))
                 ? ResponseEntity.ok(Map.of("envCode", envCode, "saved", true))
                 : notFound(envCode));
     }
 
     @DeleteMapping("/environments/{envCode}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String envCode,
-                                          @AuthenticationPrincipal Jwt jwt) {
+    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'ENVIRONMENT', #envCode)")
+    public Mono<ResponseEntity<?>> delete(@PathVariable String envCode) {
         return blocking(() -> {
-            requireAccess(jwt, envCode);
             if (store.findEnvironment(envCode) == null) {
                 return notFound(envCode);
             }
@@ -278,8 +273,4 @@ public class EnvironmentController {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private void requireAccess(Jwt jwt, String envCode) {
-        authorization.requireResource(
-                authorization.snapshot(jwt), DataRoleResourceType.ENVIRONMENT, envCode, null);
-    }
 }
