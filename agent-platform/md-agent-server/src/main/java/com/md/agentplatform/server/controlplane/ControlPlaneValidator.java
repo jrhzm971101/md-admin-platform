@@ -7,6 +7,7 @@ import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentMemoryEntity;
 import com.md.agentplatform.model.agent.entity.AgentRefEntity;
 import com.md.agentplatform.model.agent.entity.AgentRuntimeEntity;
 import com.md.agentplatform.model.agent.entity.AgentSubAgentEntity;
@@ -161,6 +162,13 @@ public class ControlPlaneValidator {
     private void validateTypeFields(String name, AgentDefinition.Type type,
                                     AgentDefinitionBundle bundle, List<String> problems) {
         AgentWorkspaceEntity workspace = bundle.getWorkspace();
+        AgentRuntimeEntity runtime = bundle.getRuntime();
+        if (runtime != null && isNotBlank(runtime.getContextPolicyMode())) {
+            String mode = runtime.getContextPolicyMode().trim().toUpperCase();
+            if (!Set.of("OFF", "DEFAULT", "CUSTOM").contains(mode)) {
+                problems.add("context-policy-mode 只能是 OFF / DEFAULT / CUSTOM: " + runtime.getContextPolicyMode());
+            }
+        }
         if (type == AgentDefinition.Type.REACT) {
             // REACT 链不读工作区与记忆配置
             if (bundle.getMemory() != null) {
@@ -180,7 +188,6 @@ public class ControlPlaneValidator {
         } else {
             // HARNESS 链不读 REACT 独有的四项。这四项现在同住 md_agent_runtime
             //（2026-09-22 迁移的结果），所以判据也从两个域收敛到一个域 —— 少一处会漂移的地方。
-            AgentRuntimeEntity runtime = bundle.getRuntime();
             if (runtime != null) {
                 if (runtime.getDynamicSkillsEnabled() != null) {
                     problems.add("HARNESS agent 不应配置 dynamic-skills-enabled（REACT 专有）");
@@ -193,6 +200,14 @@ public class ControlPlaneValidator {
                 }
                 if (isNotBlank(runtime.getConflictPolicy())) {
                     problems.add("HARNESS agent 不应配置 conflict-policy（REACT 专有）");
+                }
+            }
+            AgentMemoryEntity memory = bundle.getMemory();
+            if (memory != null && isNotBlank(memory.getMemoryFlushMode())) {
+                String mode = memory.getMemoryFlushMode().trim().toUpperCase();
+                if (!Set.of("ALWAYS", "THROTTLED", "COMPACTION_ONLY").contains(mode)) {
+                    problems.add("memory-flush-mode 只能是 ALWAYS / THROTTLED / COMPACTION_ONLY: "
+                            + memory.getMemoryFlushMode());
                 }
             }
         }

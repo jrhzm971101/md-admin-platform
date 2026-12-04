@@ -100,6 +100,12 @@ public class AgentMemoryEntity {
     @TableField(value = "flush_trigger", typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> flushTrigger;
 
+    /** 简化记忆策略：ALWAYS | THROTTLED | COMPACTION_ONLY。 */
+    private String memoryFlushMode;
+
+    /** THROTTLED 模式的间隔；空则使用平台默认 10 分钟。 */
+    private Long memoryFlushIntervalMs;
+
     // ==================== 工具结果驱逐 ToolResultEvictionConfig ====================
 
     /** true = 关闭工具结果驱逐（对应 disableToolResultEviction()）。 */

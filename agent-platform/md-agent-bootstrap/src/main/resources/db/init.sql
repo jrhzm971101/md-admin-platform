@@ -258,6 +258,8 @@ CREATE TABLE IF NOT EXISTS `md_agent_runtime`
     `max_iters`                    INT                   DEFAULT NULL COMMENT '最大迭代轮次',
     `max_retries`                  INT                   DEFAULT NULL COMMENT '模型调用重试次数',
     `max_context_tokens`           INT                   DEFAULT NULL COMMENT 'HARNESS 最大上下文 token；NULL 表示框架默认',
+    `context_policy_mode`          VARCHAR(16)  NOT NULL DEFAULT 'DEFAULT' COMMENT 'OFF | DEFAULT | CUSTOM；REACT 控制轻量守卫，HARNESS 保留高级字段',
+    `auxiliary_model_ref`          VARCHAR(128)          DEFAULT NULL COMMENT '压缩/记忆归并等辅助 LLM 的统一模型；空则回落到功能自身配置或主模型',
     -- 行为开关（三态，见文件头第 2 条）
     `check_running`                TINYINT(1)            DEFAULT NULL COMMENT '运行前是否检查 agent 状态',
     `stop_on_reject`               TINYINT(1)            DEFAULT NULL COMMENT '模型拒绝调用时是否停止',
@@ -325,6 +327,8 @@ CREATE TABLE IF NOT EXISTS `md_agent_memory`
     `daily_file_retention_days` INT                   DEFAULT NULL COMMENT '日志文件保留天数',
     `session_retention_days`    INT                   DEFAULT NULL COMMENT '会话保留天数',
     `flush_trigger`             JSON                  DEFAULT NULL COMMENT 'FlushTrigger：{mode: ALWAYS|NEVER|THROTTLED, minGapMs}',
+    `memory_flush_mode`         VARCHAR(24)  NOT NULL DEFAULT 'THROTTLED' COMMENT '简化记忆模式：ALWAYS | THROTTLED | COMPACTION_ONLY；显式 flush_trigger 优先',
+    `memory_flush_interval_ms`  BIGINT                DEFAULT NULL COMMENT 'THROTTLED 间隔；空则默认 10 分钟',
     -- ===== 工具结果驱逐 ToolResultEvictionConfig =====
     `evict_disabled`            TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '对应 disableToolResultEviction()',
     `evict_max_result_chars`    INT                   DEFAULT NULL COMMENT '单条工具结果超过多少字符转存到磁盘',

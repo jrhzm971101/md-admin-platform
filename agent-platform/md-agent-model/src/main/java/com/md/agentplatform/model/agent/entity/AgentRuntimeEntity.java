@@ -58,6 +58,12 @@ public class AgentRuntimeEntity {
     /** HARNESS 最大上下文 token；NULL 表示框架默认。 */
     private Integer maxContextTokens;
 
+    /** 通用上下文保护策略：OFF | DEFAULT | CUSTOM。 */
+    private String contextPolicyMode;
+
+    /** 压缩、记忆归并等辅助 LLM 调用使用的模型；空则沿用各功能自己的配置或主模型。 */
+    private String auxiliaryModelRef;
+
     // ==================== 行为开关（三态） ====================
 
     private Boolean checkRunning;

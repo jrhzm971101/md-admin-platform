@@ -188,6 +188,12 @@ public class AgentDefinition {
     /** HARNESS 最大上下文 token 数。 */
     private Integer maxContextTokens;
 
+    /** 通用上下文保护策略；REACT 用它控制轻量 guard，HARNESS 保留高级压缩配置。 */
+    private ContextPolicyMode contextPolicyMode = ContextPolicyMode.DEFAULT;
+
+    /** 压缩、记忆归并等辅助调用的统一模型；空则沿用具体功能模型或主模型。 */
+    private String auxiliaryModelRef;
+
     /** HARNESS 是否开启 Agent 链路日志。 */
     private Boolean enableAgentTracingLog;
 
@@ -318,6 +324,12 @@ public class AgentDefinition {
 
     /** FlushTrigger：mode = ALWAYS | NEVER | THROTTLED，THROTTLED 时另需 minGapMs。 */
     private Map<String, Object> flushTrigger;
+
+    /** 简化记忆 Flush 模式；显式 flushTrigger 优先。 */
+    private MemoryFlushMode memoryFlushMode;
+
+    /** 简化 THROTTLED 模式间隔，毫秒。 */
+    private Long memoryFlushIntervalMs;
 
     // ==================== HARNESS 工具结果驱逐 ToolResultEvictionConfig ====================
 

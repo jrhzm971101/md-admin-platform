@@ -1,6 +1,8 @@
 package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.model.agent.model.AgentDefinition;
+import com.md.agentplatform.model.agent.model.ContextPolicyMode;
+import com.md.agentplatform.model.agent.model.MemoryFlushMode;
 
 import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
 import com.md.agentplatform.model.agent.model.ToolMeta;
@@ -244,7 +246,9 @@ public class ConfigurableAgentBuilder {
         applyStateStore(builder, def);
         applyTuning(builder, def);
         applyTrace(builder);
-        builder.middleware(new ReactContextGuardMiddleware(model, def.getMaxContextTokens()));
+        if (def.getContextPolicyMode() != ContextPolicyMode.OFF) {
+            builder.middleware(new ReactContextGuardMiddleware(model, def.getMaxContextTokens()));
+        }
         Agent agent = builder.build();
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
         return agent;
@@ -838,7 +842,7 @@ public class ConfigurableAgentBuilder {
 //        if (def.getSessionRetentionDays() != null) {
 //            cfg.sessionRetentionDays(def.getSessionRetentionDays());
 //        }
-        MemoryConfig.FlushTrigger trigger = buildFlushTrigger(def.getFlushTrigger());
+        MemoryConfig.FlushTrigger trigger = effectiveFlushTrigger(def);
         if (trigger != null) {
             cfg.flushTrigger(trigger);
         }
@@ -860,6 +864,34 @@ public class ConfigurableAgentBuilder {
                 yield MemoryConfig.FlushTrigger.throttled(Duration.ofMillis(gapMs == null ? 0L : gapMs));
             }
             default -> null;
+        };
+    }
+
+    /**
+     * 显式 flushTrigger 优先；否则使用简化字段。
+     *
+     * <p>COMPACTION_ONLY 映射为 FlushTrigger.never()：关闭每次调用结束的 Flush，
+     * 但压缩前的 Flush 由 CompactionConfig.flushBeforeCompact 独立控制。
+     */
+    static MemoryConfig.FlushTrigger effectiveFlushTrigger(AgentDefinition def) {
+        MemoryConfig.FlushTrigger explicit = buildFlushTrigger(def.getFlushTrigger());
+        if (explicit != null) {
+            return explicit;
+        }
+        MemoryFlushMode mode = def.getMemoryFlushMode();
+        if (mode == null) {
+            return null;
+        }
+        return switch (mode) {
+            case ALWAYS -> MemoryConfig.FlushTrigger.always();
+            case COMPACTION_ONLY -> MemoryConfig.FlushTrigger.never();
+            case THROTTLED -> {
+                long interval = def.getMemoryFlushIntervalMs() == null
+                        || def.getMemoryFlushIntervalMs() <= 0
+                        ? Duration.ofMinutes(10).toMillis()
+                        : def.getMemoryFlushIntervalMs();
+                yield MemoryConfig.FlushTrigger.throttled(Duration.ofMillis(interval));
+            }
         };
     }
 
@@ -906,7 +938,8 @@ public class ConfigurableAgentBuilder {
                 || notBlank(def.getConsolidationPrompt()) || def.getConsolidationMaxTokens() != null
                 || def.getConsolidationMinGapMs() != null || def.getDailyFileRetentionDays() != null
                 || def.getSessionRetentionDays() != null
-                || (def.getFlushTrigger() != null && !def.getFlushTrigger().isEmpty());
+                || (def.getFlushTrigger() != null && !def.getFlushTrigger().isEmpty())
+                || def.getMemoryFlushMode() != null || def.getMemoryFlushIntervalMs() != null;
     }
 
     /** 是否配了任何一项驱逐参数。 */

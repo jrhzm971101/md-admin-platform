@@ -7,6 +7,7 @@
 | `init.sql` | 全新环境初始化：33 张业务表 + 3 个运行时数据库 |
 | `runtime-execution-schema-2026-12-04.sql` | 既有库补建运行执行状态机与租约表；可重复执行 |
 | `runtime-confirmation-schema-2026-12-04.sql` | 既有库补建待审批工具调用工单表；可重复执行 |
+| `context-policy-config-upgrade-2026-12-04.sql` | 既有库补充上下文策略、辅助模型和简化记忆 Flush 字段；增量 DDL，不幂等 |
 | `seed.example.sql` | 可选种子数据：默认模型 + 示例渠道（含占位符） |
 
 ## 初始化步骤

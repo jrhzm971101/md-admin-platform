@@ -3,6 +3,8 @@ package com.md.agentplatform.server.agent;
 import com.md.agentplatform.model.agent.model.AgentDefinition;
 
 import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
+import com.md.agentplatform.model.agent.model.ContextPolicyMode;
+import com.md.agentplatform.model.agent.model.MemoryFlushMode;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.model.agent.entity.AgentMemoryEntity;
@@ -191,6 +193,8 @@ public class AgentDefinitionResolver {
         def.setMaxIters(rt.getMaxIters());
         def.setMaxRetries(rt.getMaxRetries());
         def.setMaxContextTokens(rt.getMaxContextTokens());
+        def.setContextPolicyMode(ContextPolicyMode.parseOrDefault(rt.getContextPolicyMode()));
+        def.setAuxiliaryModelRef(rt.getAuxiliaryModelRef());
         def.setCheckRunning(rt.getCheckRunning());
         def.setStopOnReject(rt.getStopOnReject());
         def.setEnableMetaTool(rt.getEnableMetaTool());
@@ -234,11 +238,11 @@ public class AgentDefinitionResolver {
         def.setSummaryPrompt(m.getSummaryPrompt());
         def.setFlushBeforeCompact(m.getFlushBeforeCompact());
         def.setOffloadBeforeCompact(m.getOffloadBeforeCompact());
-        def.setCompactionModelRef(m.getCompactionModelRef());
+        def.setCompactionModelRef(firstNonBlank(m.getCompactionModelRef(), def.getAuxiliaryModelRef()));
         def.setTruncateArgs(m.getTruncateArgs());
         def.setPrune(m.getPrune());
 
-        def.setMemoryModelRef(m.getMemoryModelRef());
+        def.setMemoryModelRef(firstNonBlank(m.getMemoryModelRef(), def.getAuxiliaryModelRef()));
         def.setFlushPrompt(m.getFlushPrompt());
         def.setConsolidationPrompt(m.getConsolidationPrompt());
         def.setConsolidationMaxTokens(m.getConsolidationMaxTokens());
@@ -246,6 +250,8 @@ public class AgentDefinitionResolver {
         def.setDailyFileRetentionDays(m.getDailyFileRetentionDays());
         def.setSessionRetentionDays(m.getSessionRetentionDays());
         def.setFlushTrigger(m.getFlushTrigger());
+        def.setMemoryFlushMode(MemoryFlushMode.parse(m.getMemoryFlushMode()));
+        def.setMemoryFlushIntervalMs(m.getMemoryFlushIntervalMs());
 
         def.setEvictDisabled(m.getEvictDisabled());
         def.setEvictMaxResultChars(m.getEvictMaxResultChars());
@@ -377,5 +383,9 @@ public class AgentDefinitionResolver {
     /** JSON 列读出来可能是 null，统一成空列表：装配侧的 {@code isEmpty()} 判断比 null 判断少一半分支。 */
     private static List<String> copyOf(List<String> src) {
         return src == null ? new ArrayList<>() : new ArrayList<>(src);
+    }
+
+    private static String firstNonBlank(String first, String fallback) {
+        return first != null && !first.isBlank() ? first : fallback;
     }
 }
