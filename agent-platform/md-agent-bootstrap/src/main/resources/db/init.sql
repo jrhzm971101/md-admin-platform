@@ -10,7 +10,7 @@
 --   2) 执行本脚本：
 --        mysql -h <host> -P <port> -u <user> -p md-agent-platform < init.sql
 --
--- 包含 31 张业务表：
+-- 包含 32 张业务表：
 --   控制面 11 张  md_agent / md_agent_ref / md_agent_runtime / md_agent_memory /
 --                 md_agent_workspace / md_agent_sub_agent / md_prompt / md_mcp_server /
 --                 md_skill_meta / md_resource_version / md_model
@@ -18,6 +18,7 @@
 --   权限规则 2 张  md_permission_rule / md_permission_rule_target
 --   渠道    3 张  md_channel / md_channel_binding / md_gateway
 --   链路    2 张  md_agent_run / md_agent_run_event
+--   运行时  1 张  md_agent_run_execution
 --   工作流  4 张  md_workflow / md_workflow_node_ref / md_workflow_run / md_workflow_run_node
 --   环境    6 张  md_environment / md_env_group / md_env_group_key /
 --                 md_env_group_instance / md_env_instance_config / md_env_instance_binding
@@ -859,6 +860,50 @@ CREATE TABLE IF NOT EXISTS `md_agent_run_event`
     KEY `idx_run_stage` (`run_id`, `stage_seq`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='agent 运行链路：阶段事件（只增不改）';
+
+-- -------------------------------------------------------------------------------------
+-- 运行时执行状态机与租约
+--
+-- md_agent_run 是异步观测数据；本表是同步执行控制面。两者以 run_id 一一对应，但不做外键。
+-- active_session_key 在活跃状态等于 session_hash，进入终态后置 NULL；唯一索引保证同一
+-- (agent, userId, sessionId) 最多只有一个活跃 run，同时允许同一会话保留多条终态历史。
+--
+-- 状态流转：
+--   RUNNING          -> WAITING_APPROVAL | CANCEL_REQUESTED | DONE | FAILED | ORPHANED
+--   WAITING_APPROVAL -> RUNNING | CANCEL_REQUESTED | DONE | FAILED
+--   CANCEL_REQUESTED -> CANCELLED | DONE | FAILED
+--   DONE / FAILED / CANCELLED / ORPHANED 为终态
+-- -------------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `md_agent_run_execution`
+(
+    `run_id`                 VARCHAR(128) NOT NULL COMMENT '运行 id；与 md_agent_run.run_id 对应，但不做外键',
+    `agent_name`             VARCHAR(255) NOT NULL COMMENT 'agent 名',
+    `user_id`                VARCHAR(255) NOT NULL COMMENT '发起人',
+    `session_id`             VARCHAR(255) NOT NULL COMMENT '会话 id',
+    `session_hash`           CHAR(64)     NOT NULL COMMENT 'agentName + userId + sessionId 的 SHA-256',
+    `active_session_key`     CHAR(64)              DEFAULT NULL COMMENT '活跃状态等于 session_hash；终态置 NULL',
+    `owner_instance`         VARCHAR(128) NOT NULL COMMENT '当前执行 owner 的实例标识',
+    `status`                 VARCHAR(32)  NOT NULL COMMENT 'RUNNING | WAITING_APPROVAL | CANCEL_REQUESTED | DONE | FAILED | CANCELLED | ORPHANED',
+    `definition_revision`    VARCHAR(128)          DEFAULT NULL COMMENT '本次运行使用的 Agent 定义版本或配置摘要',
+    `lease_expires_at_ms`    BIGINT                DEFAULT NULL COMMENT '租约截止时间；终态为 NULL',
+    `heartbeat_at_ms`        BIGINT                DEFAULT NULL COMMENT 'owner 最近一次心跳时刻',
+    `cancel_requested_at_ms` BIGINT                DEFAULT NULL COMMENT '取消请求接收时刻',
+    `cancel_requested_by`    VARCHAR(128)          DEFAULT NULL COMMENT '取消请求人',
+    `status_reason`          VARCHAR(512)          DEFAULT NULL COMMENT '状态变化原因',
+    `error_code`             VARCHAR(64)           DEFAULT NULL COMMENT '稳定的失败码',
+    `error_message`          TEXT                  DEFAULT NULL COMMENT '失败摘要',
+    `started_at_ms`          BIGINT       NOT NULL COMMENT '开始时刻（epoch millis）',
+    `ended_at_ms`            BIGINT                DEFAULT NULL COMMENT '终态时刻；活跃状态为 NULL',
+    `updated_at_ms`          BIGINT       NOT NULL COMMENT '最近状态变化时刻',
+    `version`                BIGINT       NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
+    PRIMARY KEY (`run_id`),
+    UNIQUE KEY `uk_active_session` (`active_session_key`),
+    KEY `idx_status_lease` (`status`, `lease_expires_at_ms`),
+    KEY `idx_session_started` (`session_hash`, `started_at_ms`),
+    KEY `idx_owner_status` (`owner_instance`, `status`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='agent run 执行状态机与租约';
 
 -- #####################################################################################
 -- 04. 工作流（Definition / Run）
