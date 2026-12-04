@@ -163,10 +163,16 @@ public class ControlPlaneValidator {
                                     AgentDefinitionBundle bundle, List<String> problems) {
         AgentWorkspaceEntity workspace = bundle.getWorkspace();
         AgentRuntimeEntity runtime = bundle.getRuntime();
-        if (runtime != null && isNotBlank(runtime.getContextPolicyMode())) {
-            String mode = runtime.getContextPolicyMode().trim().toUpperCase();
-            if (!Set.of("OFF", "DEFAULT", "CUSTOM").contains(mode)) {
-                problems.add("context-policy-mode 只能是 OFF / DEFAULT / CUSTOM: " + runtime.getContextPolicyMode());
+        if (runtime != null) {
+            if (runtime.getMaxContextTokens() != null && runtime.getMaxContextTokens() <= 0) {
+                problems.add("max-context-tokens 必须大于 0: " + runtime.getMaxContextTokens());
+            }
+            if (isNotBlank(runtime.getContextPolicyMode())) {
+                String mode = runtime.getContextPolicyMode().trim().toUpperCase();
+                if (!Set.of("OFF", "DEFAULT", "CUSTOM").contains(mode)) {
+                    problems.add("context-policy-mode 只能是 OFF / DEFAULT / CUSTOM: "
+                            + runtime.getContextPolicyMode());
+                }
             }
         }
         if (type == AgentDefinition.Type.REACT) {
@@ -208,6 +214,18 @@ public class ControlPlaneValidator {
                 if (!Set.of("ALWAYS", "THROTTLED", "COMPACTION_ONLY").contains(mode)) {
                     problems.add("memory-flush-mode 只能是 ALWAYS / THROTTLED / COMPACTION_ONLY: "
                             + memory.getMemoryFlushMode());
+                }
+            }
+            if (memory != null && memory.getMemoryFlushIntervalMs() != null) {
+                if (memory.getMemoryFlushIntervalMs() <= 0) {
+                    problems.add("memory-flush-interval-ms 必须大于 0: "
+                            + memory.getMemoryFlushIntervalMs());
+                }
+                String mode = memory.getMemoryFlushMode() == null
+                        ? ""
+                        : memory.getMemoryFlushMode().trim().toUpperCase();
+                if (!"THROTTLED".equals(mode)) {
+                    problems.add("memory-flush-interval-ms 只允许与 THROTTLED 模式一起使用");
                 }
             }
         }

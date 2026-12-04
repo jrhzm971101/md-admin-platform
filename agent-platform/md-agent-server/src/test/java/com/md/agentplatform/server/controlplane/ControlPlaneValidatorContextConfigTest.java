@@ -57,6 +57,36 @@ class ControlPlaneValidatorContextConfigTest {
         assertDoesNotThrow(() -> validator.validate(bundle));
     }
 
+    @Test
+    void rejectsInvalidContextBudgetAndFlushInterval() {
+        AgentDefinitionBundle bundle = harnessBundle();
+        AgentRuntimeEntity runtime = new AgentRuntimeEntity();
+        runtime.setMaxContextTokens(0);
+        bundle.setRuntime(runtime);
+        AgentMemoryEntity memory = new AgentMemoryEntity();
+        memory.setMemoryFlushMode("ALWAYS");
+        memory.setMemoryFlushIntervalMs(60_000L);
+        bundle.setMemory(memory);
+
+        ControlPlaneValidationException error = assertThrows(
+                ControlPlaneValidationException.class,
+                () -> validator.validate(bundle));
+
+        assertTrue(error.getMessage().contains("max-context-tokens"));
+        assertTrue(error.getMessage().contains("memory-flush-interval-ms"));
+    }
+
+    @Test
+    void acceptsPositiveThrottledInterval() {
+        AgentDefinitionBundle bundle = harnessBundle();
+        AgentMemoryEntity memory = new AgentMemoryEntity();
+        memory.setMemoryFlushMode("THROTTLED");
+        memory.setMemoryFlushIntervalMs(600_000L);
+        bundle.setMemory(memory);
+
+        assertDoesNotThrow(() -> validator.validate(bundle));
+    }
+
     private static AgentDefinitionBundle harnessBundle() {
         AgentEntity agent = new AgentEntity();
         agent.setAgentName("config-validation-test");

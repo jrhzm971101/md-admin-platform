@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -28,8 +29,9 @@ class AgentDefinitionResolverContextConfigTest {
         assertEquals(ContextPolicyMode.DEFAULT, definition.getContextPolicyMode(),
                 "存量行没有 context_policy_mode 时应按 DEFAULT 处理");
         assertEquals("aux-model", definition.getAuxiliaryModelRef());
-        assertEquals("aux-model", definition.getCompactionModelRef());
-        assertEquals("aux-model", definition.getMemoryModelRef());
+        assertNull(definition.getCompactionModelRef(),
+                "功能专属模型为空时保持空值，由 ContextPolicyResolver 统一回退");
+        assertNull(definition.getMemoryModelRef());
     }
 
     @Test

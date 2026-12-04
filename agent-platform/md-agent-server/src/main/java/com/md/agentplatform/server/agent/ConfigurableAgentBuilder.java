@@ -1,8 +1,6 @@
 package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.model.agent.model.AgentDefinition;
-import com.md.agentplatform.model.agent.model.ContextPolicyMode;
-import com.md.agentplatform.model.agent.model.MemoryFlushMode;
 
 import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
 import com.md.agentplatform.model.agent.model.ToolMeta;
@@ -225,6 +223,7 @@ public class ConfigurableAgentBuilder {
 
     private Agent buildReact(AgentDefinition def) {
         validateTools(def);
+        ContextPolicyResolver.EffectiveContextPolicy contextPolicy = ContextPolicyResolver.resolve(def);
         CompiledAgentPermission permission = permissionCompiler.compile(def);
         var model = modelFactory.resolve(def.getModelRef());
         ReActAgent.Builder builder = ReActAgent.builder()
@@ -246,8 +245,8 @@ public class ConfigurableAgentBuilder {
         applyStateStore(builder, def);
         applyTuning(builder, def);
         applyTrace(builder);
-        if (def.getContextPolicyMode() != ContextPolicyMode.OFF) {
-            builder.middleware(new ReactContextGuardMiddleware(model, def.getMaxContextTokens()));
+        if (contextPolicy.reactGuardEnabled()) {
+            builder.middleware(new ReactContextGuardMiddleware(model, contextPolicy.maxContextTokens()));
         }
         Agent agent = builder.build();
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
@@ -258,6 +257,7 @@ public class ConfigurableAgentBuilder {
 
     private Agent buildHarness(AgentDefinition def, Function<String, Agent> subAgentResolver) {
         validateTools(def);
+        ContextPolicyResolver.EffectiveContextPolicy contextPolicy = ContextPolicyResolver.resolve(def);
         CompiledAgentPermission permission = permissionCompiler.compile(def);
         HarnessAgent.Builder builder = HarnessAgent.builder()
                 .name(def.getName())
@@ -283,7 +283,7 @@ public class ConfigurableAgentBuilder {
             builder.skillRepository(repo);
         }
         applyStateStore(builder, def);
-        applyTuning(builder, def);
+        applyTuning(builder, def, contextPolicy);
         applyTrace(builder);
         for (String subAgentName : def.getSubAgents()) {
             builder.subagentFactory(subAgentName, subAgentResolver);
@@ -509,7 +509,10 @@ public class ConfigurableAgentBuilder {
         }
     }
 
-    private void applyTuning(HarnessAgent.Builder builder, AgentDefinition def) {
+    private void applyTuning(
+            HarnessAgent.Builder builder,
+            AgentDefinition def,
+            ContextPolicyResolver.EffectiveContextPolicy contextPolicy) {
         if (def.getMaxIters() != null) {
             builder.maxIters(def.getMaxIters());
         }
@@ -552,8 +555,8 @@ public class ConfigurableAgentBuilder {
         }
         // project-global-skills-dir 不再接线：技能内容的唯一来源是按 skill-names 从 MySQL 解析，
         // 文件目录只作为历史数据保留，不参与装配。
-        if (def.getMaxContextTokens() != null) {
-            builder.maxContextTokens(def.getMaxContextTokens());
+        if (contextPolicy.maxContextTokens() != null) {
+            builder.maxContextTokens(contextPolicy.maxContextTokens());
         }
         if (def.getEnableAgentTracingLog() != null) {
             builder.enableAgentTracingLog(def.getEnableAgentTracingLog());
@@ -582,7 +585,7 @@ public class ConfigurableAgentBuilder {
         applyAdditionalContextFiles(builder, def);
         applySkillManageTool(builder, def);
         applyDisableFlags(builder, def);
-        applyMemory(builder, def);
+        applyMemory(builder, def, contextPolicy);
     }
 
     private String resolveHarnessWorkspace(AgentDefinition def) {
@@ -684,10 +687,13 @@ public class ConfigurableAgentBuilder {
     }
 
     /** 上下文压缩 / 记忆 / 工具结果驱逐 —— 三块同属"上下文怎么收敛"，一起装配。 */
-    private void applyMemory(HarnessAgent.Builder builder, AgentDefinition def) {
-        applyCompaction(builder, def);
-        applyMemoryConfig(builder, def);
-        applyToolResultEviction(builder, def);
+    private void applyMemory(
+            HarnessAgent.Builder builder,
+            AgentDefinition def,
+            ContextPolicyResolver.EffectiveContextPolicy policy) {
+        applyCompaction(builder, def, policy);
+        applyMemoryConfig(builder, def, policy);
+        applyToolResultEviction(builder, def, policy);
     }
 
     /**
@@ -702,12 +708,15 @@ public class ConfigurableAgentBuilder {
      *   <li>有阈值 → 建 builder，只 set 显式配过的项（builder 未 set 的字段保持框架默认）。</li>
      * </ol>
      */
-    private void applyCompaction(HarnessAgent.Builder builder, AgentDefinition def) {
-        if (Boolean.TRUE.equals(def.getCompactionDisabled())) {
+    private void applyCompaction(
+            HarnessAgent.Builder builder,
+            AgentDefinition def,
+            ContextPolicyResolver.EffectiveContextPolicy policy) {
+        if (policy.compactionDisabled()) {
             builder.disableCompaction();
             return;
         }
-        if (!hasCompactionConfig(def)) {
+        if (!policy.compactionConfigured()) {
             return;
         }
         CompactionConfig.Builder cfg = CompactionConfig.builder();
@@ -744,8 +753,8 @@ public class ConfigurableAgentBuilder {
 //        if (def.getOffloadBeforeCompact() != null) {
 //            cfg.offloadBeforeCompact(def.getOffloadBeforeCompact());
 //        }
-        if (notBlank(def.getCompactionModelRef())) {
-            cfg.model(modelFactory.resolve(def.getCompactionModelRef()));
+        if (notBlank(policy.compactionModelRef())) {
+            cfg.model(modelFactory.resolve(policy.compactionModelRef()));
         }
         CompactionConfig.TruncateArgsConfig truncate = buildTruncateArgs(def.getTruncateArgs());
         if (truncate != null) {
@@ -816,13 +825,16 @@ public class ConfigurableAgentBuilder {
     }
 
     /** 记忆整理配置。与压缩同样的三种情形：没配就不传。 */
-    private void applyMemoryConfig(HarnessAgent.Builder builder, AgentDefinition def) {
-        if (!hasMemoryConfig(def)) {
+    private void applyMemoryConfig(
+            HarnessAgent.Builder builder,
+            AgentDefinition def,
+            ContextPolicyResolver.EffectiveContextPolicy policy) {
+        if (!policy.memoryConfigured()) {
             return;
         }
         MemoryConfig.Builder cfg = MemoryConfig.builder();
-        if (notBlank(def.getMemoryModelRef())) {
-            cfg.model(modelFactory.resolve(def.getMemoryModelRef()));
+        if (notBlank(policy.memoryModelRef())) {
+            cfg.model(modelFactory.resolve(policy.memoryModelRef()));
         }
         if (notBlank(def.getFlushPrompt())) {
             cfg.flushPrompt(def.getFlushPrompt());
@@ -842,66 +854,34 @@ public class ConfigurableAgentBuilder {
 //        if (def.getSessionRetentionDays() != null) {
 //            cfg.sessionRetentionDays(def.getSessionRetentionDays());
 //        }
-        MemoryConfig.FlushTrigger trigger = effectiveFlushTrigger(def);
+        MemoryConfig.FlushTrigger trigger = toFlushTrigger(policy.memoryFlush());
         if (trigger != null) {
             cfg.flushTrigger(trigger);
         }
         builder.memory(cfg.build());
     }
 
-    /** {@code flushTrigger}：{@code mode=ALWAYS|NEVER|THROTTLED}（THROTTLED 另需 minGapMs）。未知 mode 视作"没配"。 */
-    private static MemoryConfig.FlushTrigger buildFlushTrigger(Map<String, Object> raw) {
-        if (raw == null || raw.isEmpty()) {
+    private static MemoryConfig.FlushTrigger toFlushTrigger(ContextPolicyResolver.MemoryFlush flush) {
+        if (flush == null) {
             return null;
         }
-        Object modeValue = raw.get("mode");
-        String mode = modeValue == null ? "" : String.valueOf(modeValue).trim().toUpperCase();
-        return switch (mode) {
-            case "ALWAYS" -> MemoryConfig.FlushTrigger.always();
-            case "NEVER" -> MemoryConfig.FlushTrigger.never();
-            case "THROTTLED" -> {
-                Integer gapMs = intOf(raw, "minGapMs");
-                yield MemoryConfig.FlushTrigger.throttled(Duration.ofMillis(gapMs == null ? 0L : gapMs));
-            }
-            default -> null;
-        };
-    }
-
-    /**
-     * 显式 flushTrigger 优先；否则使用简化字段。
-     *
-     * <p>COMPACTION_ONLY 映射为 FlushTrigger.never()：关闭每次调用结束的 Flush，
-     * 但压缩前的 Flush 由 CompactionConfig.flushBeforeCompact 独立控制。
-     */
-    static MemoryConfig.FlushTrigger effectiveFlushTrigger(AgentDefinition def) {
-        MemoryConfig.FlushTrigger explicit = buildFlushTrigger(def.getFlushTrigger());
-        if (explicit != null) {
-            return explicit;
-        }
-        MemoryFlushMode mode = def.getMemoryFlushMode();
-        if (mode == null) {
-            return null;
-        }
-        return switch (mode) {
+        return switch (flush.mode()) {
             case ALWAYS -> MemoryConfig.FlushTrigger.always();
-            case COMPACTION_ONLY -> MemoryConfig.FlushTrigger.never();
-            case THROTTLED -> {
-                long interval = def.getMemoryFlushIntervalMs() == null
-                        || def.getMemoryFlushIntervalMs() <= 0
-                        ? Duration.ofMinutes(10).toMillis()
-                        : def.getMemoryFlushIntervalMs();
-                yield MemoryConfig.FlushTrigger.throttled(Duration.ofMillis(interval));
-            }
+            case NEVER -> MemoryConfig.FlushTrigger.never();
+            case THROTTLED -> MemoryConfig.FlushTrigger.throttled(Duration.ofMillis(flush.intervalMs()));
         };
     }
 
     /** 工具结果驱逐：大结果转存到磁盘、上下文只留预览。关掉与没配同样是两条路径。 */
-    private void applyToolResultEviction(HarnessAgent.Builder builder, AgentDefinition def) {
-        if (Boolean.TRUE.equals(def.getEvictDisabled())) {
+    private void applyToolResultEviction(
+            HarnessAgent.Builder builder,
+            AgentDefinition def,
+            ContextPolicyResolver.EffectiveContextPolicy policy) {
+        if (policy.evictionDisabled()) {
             builder.disableToolResultEviction();
             return;
         }
-        if (!hasEvictConfig(def)) {
+        if (!policy.evictionConfigured()) {
             return;
         }
         ToolResultEvictionConfig.Builder cfg = ToolResultEvictionConfig.builder();
@@ -918,34 +898,6 @@ public class ConfigurableAgentBuilder {
             cfg.excludedToolNames(new LinkedHashSet<>(def.getEvictExcludedTools()));
         }
         builder.toolResultEviction(cfg.build());
-    }
-
-    /** 是否配了任何一项压缩阈值（决定"不传"还是"建 builder 传"）。 */
-    private static boolean hasCompactionConfig(AgentDefinition def) {
-        return def.getTriggerMessages() != null || def.getTriggerTokens() != null
-                || def.getReserved() != null || def.getKeepMessages() != null
-                || def.getKeepTokens() != null || def.getKeepTokensMin() != null
-                || def.getKeepTokensMax() != null || def.getKeepTokensRatio() != null
-                || notBlank(def.getSummaryPrompt()) || def.getFlushBeforeCompact() != null
-                || def.getOffloadBeforeCompact() != null || notBlank(def.getCompactionModelRef())
-                || (def.getTruncateArgs() != null && !def.getTruncateArgs().isEmpty())
-                || (def.getPrune() != null && !def.getPrune().isEmpty());
-    }
-
-    /** 是否配了任何一项记忆整理参数。 */
-    private static boolean hasMemoryConfig(AgentDefinition def) {
-        return notBlank(def.getMemoryModelRef()) || notBlank(def.getFlushPrompt())
-                || notBlank(def.getConsolidationPrompt()) || def.getConsolidationMaxTokens() != null
-                || def.getConsolidationMinGapMs() != null || def.getDailyFileRetentionDays() != null
-                || def.getSessionRetentionDays() != null
-                || (def.getFlushTrigger() != null && !def.getFlushTrigger().isEmpty())
-                || def.getMemoryFlushMode() != null || def.getMemoryFlushIntervalMs() != null;
-    }
-
-    /** 是否配了任何一项驱逐参数。 */
-    private static boolean hasEvictConfig(AgentDefinition def) {
-        return def.getEvictMaxResultChars() != null || def.getEvictPreviewChars() != null
-                || notBlank(def.getEvictPath()) || !def.getEvictExcludedTools().isEmpty();
     }
 
     /** JSON 列里的数字统一按 {@link Number} 取（Jackson 反序列化可能是 Integer / Long / Double）。 */

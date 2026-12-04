@@ -80,6 +80,7 @@
 | 12-04 | [`2026-12-04_pending-confirmation-persistence-step4.md`](2026-12-04_pending-confirmation-persistence-step4.md) | 待审批工具调用工单、跨副本一次性消费与参数快照 |
 | 12-04 | [`2026-12-04_react-context-guard-middleware.md`](2026-12-04_react-context-guard-middleware.md) | 普通 REACT 上下文硬上界：工具结果裁剪、轮次删除与 overflow 重试 |
 | 12-04 | [`2026-12-04_context-policy-config-step2.md`](2026-12-04_context-policy-config-step2.md) | 上下文管理 Step 2：简化数据库字段、辅助模型回退与记忆 Flush 配置 |
+| 12-04 | [`2026-12-04_context-policy-effective-resolution-step3.md`](2026-12-04_context-policy-effective-resolution-step3.md) | 上下文管理 Step 3：统一生效策略、模型优先级与交叉字段校验 |
 
 ## 跨阶段资料
 

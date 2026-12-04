@@ -238,11 +238,11 @@ public class AgentDefinitionResolver {
         def.setSummaryPrompt(m.getSummaryPrompt());
         def.setFlushBeforeCompact(m.getFlushBeforeCompact());
         def.setOffloadBeforeCompact(m.getOffloadBeforeCompact());
-        def.setCompactionModelRef(firstNonBlank(m.getCompactionModelRef(), def.getAuxiliaryModelRef()));
+        def.setCompactionModelRef(m.getCompactionModelRef());
         def.setTruncateArgs(m.getTruncateArgs());
         def.setPrune(m.getPrune());
 
-        def.setMemoryModelRef(firstNonBlank(m.getMemoryModelRef(), def.getAuxiliaryModelRef()));
+        def.setMemoryModelRef(m.getMemoryModelRef());
         def.setFlushPrompt(m.getFlushPrompt());
         def.setConsolidationPrompt(m.getConsolidationPrompt());
         def.setConsolidationMaxTokens(m.getConsolidationMaxTokens());
@@ -385,7 +385,4 @@ public class AgentDefinitionResolver {
         return src == null ? new ArrayList<>() : new ArrayList<>(src);
     }
 
-    private static String firstNonBlank(String first, String fallback) {
-        return first != null && !first.isBlank() ? first : fallback;
-    }
 }

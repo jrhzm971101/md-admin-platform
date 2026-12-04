@@ -11,8 +11,8 @@
 1. 通用的「上下文保护模式」和「辅助模型」；
 2. HARNESS 专用的「记忆沉淀模式」和「节流间隔」。
 
-不新增表，不新增 `ContextPolicyResolver`，也不把现有高级参数删掉。简化字段是默认入口，
-高级字段仍是覆盖入口。
+不新增表，也不把现有高级参数删掉。简化字段是默认入口，高级字段仍是覆盖入口。
+生效优先级在第 3 步统一收口到 `ContextPolicyResolver`。
 
 ## 2. 为什么拆在两张表
 
@@ -117,5 +117,6 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform \
 ## 6. 当前边界
 
 本步只完成配置模型和 REACT 守卫开关，不改变 HARNESS 官方上下文组件的装配边界。
-`contextPolicyMode=OFF` 对 HARNESS 的完整语义，以及 REACT/HARNESS 配置解析的进一步收口，
-在后续步骤实现。当前不能把该字段理解为“关闭 HARNESS 的全部压缩与记忆能力”。
+`contextPolicyMode=OFF` 对 HARNESS 的完整语义仍属于后续步骤。REACT/HARNESS
+配置解析已在 Step 3 收口到 `ContextPolicyResolver`；当前仍不能把该字段理解为
+“关闭 HARNESS 的全部压缩与记忆能力”。
