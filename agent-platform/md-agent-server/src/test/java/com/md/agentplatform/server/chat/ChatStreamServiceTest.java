@@ -4,6 +4,8 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
+import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
+import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 
 import com.md.agentplatform.server.agent.AgentManager;
 import io.agentscope.core.agent.RuntimeContext;
@@ -31,6 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 对话流翻译层的单元测试。
@@ -378,6 +383,28 @@ class ChatStreamServiceTest {
         assertTrue(String.valueOf(frames.get(1).data().get("message")).contains("模型超时"),
                 "错误摘要要带原始信息，否则页面上只看到一句无用的类名");
         assertEquals(ChatStreamEvent.STATUS_ERROR, frames.get(2).data().get("status"));
+    }
+
+    @Test
+    void cancellationIsReportedAsCancelledDoneInsteadOfError() {
+        AgentRunExecutionStore executionStore = mock(AgentRunExecutionStore.class);
+        AgentRunExecutionEntity cancelled = AgentRunExecutionEntity.start(
+                "run-1", AGENT, "console", "s-1", "owner", null,
+                1_800_000_000_000L, 1_800_000_030_000L);
+        cancelled.requestCancel("console", "用户点击停止", 1_800_000_001_000L);
+        cancelled.markCancelled(1_800_000_002_000L, "执行方已确认退出");
+        when(executionStore.find(anyString())).thenReturn(cancelled);
+        ChatStreamService service = new ChatStreamService(
+                stubManager(Flux.error(new IllegalStateException("interrupted"))),
+                new PendingConfirmationStore(),
+                executionStore);
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-1", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "done"), types(frames));
+        assertEquals(ChatStreamEvent.STATUS_CANCELLED, frames.get(1).data().get("status"));
     }
 
     /** 打错 agentId 要立刻失败，而不是回一条空流 —— 空流在页面上表现为「agent 不回话」。 */

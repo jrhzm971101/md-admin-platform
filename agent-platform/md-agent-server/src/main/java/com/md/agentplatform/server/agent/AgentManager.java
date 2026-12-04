@@ -255,6 +255,7 @@ public class AgentManager {
                     }
                     throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
                 },
+                () -> interruptForLeaseLoss(a, ctx),
                 () -> interruptForLeaseLoss(a, ctx));
     }
 

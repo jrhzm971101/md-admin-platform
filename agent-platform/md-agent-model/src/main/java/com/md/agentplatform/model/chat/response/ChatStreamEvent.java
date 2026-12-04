@@ -60,6 +60,8 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
     public static final String STATUS_ERROR = "ERROR";
     /** 本轮暂停，等待用户确认工具调用。 */
     public static final String STATUS_WAITING = "WAITING";
+    /** 用户请求停止，执行方已确认退出。 */
+    public static final String STATUS_CANCELLED = "CANCELLED";
 
     /**
      * 首帧。

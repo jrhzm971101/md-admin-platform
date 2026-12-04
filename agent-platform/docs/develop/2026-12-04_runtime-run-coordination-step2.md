@@ -235,12 +235,12 @@ DailyReportSendWxJobTest             6 passed
 本步完成的是执行协调底座，以下能力仍属于后续步骤：
 
 - 页面对话冲突目前通过 SSE error 帧表达 `RUN_IN_PROGRESS`；HTTP 409 和前端“会话忙”交互待补；
-- 显式停止 API 尚未开放，本步只覆盖下游取消和断连收尾；
+- 显式停止已在 [`2026-12-04_runtime-cancellation-step3.md`](2026-12-04_runtime-cancellation-step3.md) 接通；
 - 审批挂起仍是进程内存储，跨副本 / 重启恢复属于审批持久化步骤；
 - `definition_revision` 当前留空，尚未绑定 Agent 配置版本；
 - K8s 仍为单副本，多副本真实压测前仍需完成工作区共享存储治理。
 
-下一步建议实现显式停止闭环：
+显式停止闭环（已在 Step 3 完成）：
 
 1. 持久化 `CANCEL_REQUESTED`；
 2. 增加取消 API；

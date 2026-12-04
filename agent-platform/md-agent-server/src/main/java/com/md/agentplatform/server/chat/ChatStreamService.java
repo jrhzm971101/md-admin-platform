@@ -4,8 +4,11 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
+import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
+import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
@@ -81,16 +84,25 @@ public class ChatStreamService {
 
     private final AgentManager agentManager;
     private final PendingConfirmationStore confirmationStore;
+    private final AgentRunExecutionStore executionStore;
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
-        this(agentManager, new PendingConfirmationStore());
+        this(agentManager, new PendingConfirmationStore(), null);
+    }
+
+    public ChatStreamService(AgentManager agentManager, PendingConfirmationStore confirmationStore) {
+        this(agentManager, confirmationStore, null);
     }
 
     @Autowired
-    public ChatStreamService(AgentManager agentManager, PendingConfirmationStore confirmationStore) {
+    public ChatStreamService(
+            AgentManager agentManager,
+            PendingConfirmationStore confirmationStore,
+            AgentRunExecutionStore executionStore) {
         this.agentManager = agentManager;
         this.confirmationStore = confirmationStore;
+        this.executionStore = executionStore;
     }
 
     /** agent 是否已装配。控制器要在开始写响应体之前用它决定 404。 */
@@ -314,6 +326,12 @@ public class ChatStreamService {
                         }
                     })
                     .onErrorResume(err -> {
+                        if (executionCancelled(runId)) {
+                            status.set(ChatStreamEvent.STATUS_CANCELLED);
+                            log.info("[Chat] 用户取消导致执行异常收口 run={} err={}",
+                                    runId, err.getClass().getSimpleName());
+                            return Flux.empty();
+                        }
                         status.set(ChatStreamEvent.STATUS_ERROR);
                         String summary = err.getClass().getSimpleName()
                                 + (err.getMessage() == null ? "" : ": " + err.getMessage());
@@ -323,15 +341,42 @@ public class ChatStreamService {
                     })
                     .concatWith(Flux.defer(() -> {
                         long elapsedMs = System.currentTimeMillis() - startedAt;
+                        String finalStatus = finalStatus(runId, status.get());
                         log.info("[Chat] 结束 run={} agent={} session={} status={} elapsedMs={}",
-                                runId, agentId, sessionId, status.get(), elapsedMs);
-                        return Flux.just(ChatStreamEvent.done(status.get(), elapsedMs));
+                                runId, agentId, sessionId, finalStatus, elapsedMs);
+                        return Flux.just(ChatStreamEvent.done(finalStatus, elapsedMs));
                     }));
 
             return Flux.concat(
                     Flux.just(ChatStreamEvent.run(agentId, sessionId, userId, runId, startedAt)),
                     body);
         });
+    }
+
+    private String finalStatus(String runId, String current) {
+        if (ChatStreamEvent.STATUS_WAITING.equals(current)) {
+            return current;
+        }
+        return executionCancelled(runId) ? ChatStreamEvent.STATUS_CANCELLED : current;
+    }
+
+    private boolean executionCancelled(String runId) {
+        if (executionStore == null) {
+            return false;
+        }
+        AgentRunExecutionEntity execution;
+        try {
+            execution = executionStore.find(runId);
+        } catch (Exception e) {
+            log.warn("[Chat] 读取执行状态失败 run={} err={}", runId, e.getMessage());
+            return false;
+        }
+        if (execution == null) {
+            return false;
+        }
+        AgentRunExecutionStatus status = execution.statusAsEnum();
+        return status == AgentRunExecutionStatus.CANCEL_REQUESTED
+                || status == AgentRunExecutionStatus.CANCELLED;
     }
 
     private static List<Map<String, Object>> confirmationTools(List<ToolUseBlock> tools) {

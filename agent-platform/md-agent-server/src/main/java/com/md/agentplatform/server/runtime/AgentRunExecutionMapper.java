@@ -41,6 +41,26 @@ public interface AgentRunExecutionMapper extends BaseMapper<AgentRunExecutionEnt
     AgentRunExecutionEntity findActiveBySessionKey(@Param("activeSessionKey") String activeSessionKey);
 
     /**
+     * 记录取消请求。终态和已经记录过取消请求的 run 不重复写入。
+     */
+    @Update("""
+            UPDATE md_agent_run_execution
+               SET status = 'CANCEL_REQUESTED',
+                   cancel_requested_at_ms = #{nowMs},
+                   cancel_requested_by = #{requestedBy},
+                   status_reason = #{reason},
+                   updated_at_ms = #{nowMs},
+                   version = version + 1
+             WHERE run_id = #{runId}
+               AND active_session_key IS NOT NULL
+               AND status IN ('RUNNING', 'WAITING_APPROVAL')
+            """)
+    int requestCancel(@Param("runId") String runId,
+                      @Param("requestedBy") String requestedBy,
+                      @Param("reason") String reason,
+                      @Param("nowMs") long nowMs);
+
+    /**
      * owner 续租。返回 0 表示执行已结束、owner 已变化或活跃会话键已被清空。
      */
     @Update("""

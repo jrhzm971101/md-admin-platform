@@ -43,6 +43,9 @@ public class AgentPlatformProperties {
     /** run 心跳续租间隔（毫秒）；实现会把它限制为不超过租约时长的一半。 */
     private long runHeartbeatMs = 10_000;
 
+    /** 取消请求轮询间隔（毫秒）；为了满足 5 秒停止目标，实现会限制在 100~1000ms。 */
+    private long runCancelPollMs = 1_000;
+
     /**
      * 卡单日报定时任务要用的 prompt-key（对应 {@code md_prompt.prompt_key}）。
      *

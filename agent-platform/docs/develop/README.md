@@ -76,6 +76,7 @@
 | 日期 | 文档 | 主题 |
 | --- | --- | --- |
 | 12-04 | [`2026-12-04_runtime-run-coordination-step2.md`](2026-12-04_runtime-run-coordination-step2.md) | 同会话串行化、owner 租约、心跳与异常/取消收尾 |
+| 12-04 | [`2026-12-04_runtime-cancellation-step3.md`](2026-12-04_runtime-cancellation-step3.md) | 持久化取消、owner 中断、SSE 与前端停止按钮 |
 
 ## 跨阶段资料
 

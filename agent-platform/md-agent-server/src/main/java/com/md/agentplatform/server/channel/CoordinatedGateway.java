@@ -89,6 +89,7 @@ final class CoordinatedGateway implements Gateway {
                 target.agentId(),
                 target.runtimeContext(),
                 () -> delegate.run(context, messages, address, target.runtimeContext(), inboundMessage),
+                () -> interrupt(target),
                 () -> interrupt(target));
     }
 
@@ -126,6 +127,7 @@ final class CoordinatedGateway implements Gateway {
                 target.agentId(),
                 target.runtimeContext(),
                 () -> delegate.runStream(context, messages, address, target.runtimeContext(), inboundMessage),
+                () -> interrupt(target),
                 () -> interrupt(target));
     }
 

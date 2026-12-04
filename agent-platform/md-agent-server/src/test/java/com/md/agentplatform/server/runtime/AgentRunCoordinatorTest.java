@@ -40,6 +40,7 @@ class AgentRunCoordinatorTest {
         properties.setInstanceId("test-owner");
         properties.setRunLeaseMs(30_000);
         properties.setRunHeartbeatMs(10_000);
+        properties.setRunCancelPollMs(100);
         coordinator = new AgentRunCoordinator(store, properties, new AgentInstanceId(properties));
     }
 
@@ -196,6 +197,37 @@ class AgentRunCoordinatorTest {
         assertTrue(store.active().isEmpty());
     }
 
+    @Test
+    void durableCancelRequestInterruptsOwnerAndEndsAsCancelled() throws Exception {
+        String runId = TraceRunIdGenerator.next();
+        CountDownLatch acquired = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch terminated = new CountDownLatch(1);
+        store.afterAcquire = acquired::countDown;
+        store.afterTerminal = terminated::countDown;
+        Sinks.Many<AgentEvent> sink = Sinks.many().unicast().onBackpressureBuffer();
+
+        Flux<AgentEvent> stream = coordinator.execute(
+                "agent-1",
+                context(runId, "user-1", "session-1"),
+                sink::asFlux,
+                () -> {
+                },
+                interrupted::countDown);
+        Disposable subscription = stream.subscribe();
+        assertTrue(acquired.await(1, TimeUnit.SECONDS));
+
+        assertTrue(store.requestCancel(runId, "user-1", "用户点击停止", System.currentTimeMillis()));
+        assertTrue(interrupted.await(2, TimeUnit.SECONDS));
+
+        // 模拟框架 interrupt 后事件流结束。
+        sink.tryEmitComplete();
+        assertTrue(terminated.await(2, TimeUnit.SECONDS));
+        assertEquals(AgentRunExecutionStatus.CANCELLED, store.status(runId));
+        assertTrue(store.active().isEmpty());
+        subscription.dispose();
+    }
+
     private static RuntimeContext context(String runId, String userId, String sessionId) {
         return RuntimeContext.builder()
                 .userId(userId)
@@ -234,6 +266,30 @@ class AgentRunCoordinatorTest {
             byRunId.put(candidate.getRunId(), candidate);
             afterAcquire.run();
             return candidate;
+        }
+
+        @Override
+        public AgentRunExecutionEntity find(String runId) {
+            return byRunId.get(runId);
+        }
+
+        @Override
+        public boolean requestCancel(String runId, String requestedBy, String reason, long nowMs) {
+            AgentRunExecutionEntity current = byRunId.get(runId);
+            if (current == null || current.terminal()
+                    || current.statusAsEnum() == AgentRunExecutionStatus.CANCEL_REQUESTED) {
+                return false;
+            }
+            current.requestCancel(requestedBy, reason, nowMs);
+            return true;
+        }
+
+        @Override
+        public boolean isCancelRequested(String runId, String ownerInstance) {
+            AgentRunExecutionEntity current = byRunId.get(runId);
+            return current != null
+                    && ownerInstance.equals(current.getOwnerInstance())
+                    && current.statusAsEnum() == AgentRunExecutionStatus.CANCEL_REQUESTED;
         }
 
         @Override

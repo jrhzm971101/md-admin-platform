@@ -17,6 +17,19 @@ public interface AgentRunExecutionStore {
      */
     AgentRunExecutionEntity acquire(AgentRunExecutionEntity candidate);
 
+    /** 按 runId 读取执行记录；不存在返回 null。 */
+    AgentRunExecutionEntity find(String runId);
+
+    /**
+     * 持久化取消请求。
+     *
+     * @return true = 本次调用把 RUNNING/WAITING_APPROVAL 推进到了 CANCEL_REQUESTED
+     */
+    boolean requestCancel(String runId, String requestedBy, String reason, long nowMs);
+
+    /** 当前 owner 是否应当中断本地执行。 */
+    boolean isCancelRequested(String runId, String ownerInstance);
+
     /** @return false = 当前 owner 已失去执行权或执行已结束 */
     boolean renewLease(String runId, String ownerInstance, long nowMs, long leaseExpiresAtMs);
 

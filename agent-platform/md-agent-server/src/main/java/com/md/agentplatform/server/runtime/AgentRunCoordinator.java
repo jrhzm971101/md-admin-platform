@@ -69,10 +69,19 @@ public class AgentRunCoordinator {
             RuntimeContext ctx,
             Supplier<Flux<T>> streamFactory,
             Runnable leaseLost) {
+        return execute(agentName, ctx, streamFactory, leaseLost, leaseLost);
+    }
+
+    public <T> Flux<T> execute(
+            String agentName,
+            RuntimeContext ctx,
+            Supplier<Flux<T>> streamFactory,
+            Runnable leaseLost,
+            Runnable cancelRequested) {
         return Flux.usingWhen(
                 Mono.fromCallable(() -> acquire(agentName, ctx))
                         .subscribeOn(Schedulers.boundedElastic()),
-                lease -> runWithLease(lease, ctx, streamFactory, leaseLost),
+                lease -> runWithLease(lease, ctx, streamFactory, leaseLost, cancelRequested),
                 lease -> cleanupDone(lease),
                 (lease, error) -> cleanupFailed(lease, error),
                 lease -> cleanupCancelled(lease));
@@ -89,10 +98,19 @@ public class AgentRunCoordinator {
             RuntimeContext ctx,
             Supplier<Mono<T>> callFactory,
             Runnable leaseLost) {
+        return executeMono(agentName, ctx, callFactory, leaseLost, leaseLost);
+    }
+
+    public <T> Mono<T> executeMono(
+            String agentName,
+            RuntimeContext ctx,
+            Supplier<Mono<T>> callFactory,
+            Runnable leaseLost,
+            Runnable cancelRequested) {
         return Mono.usingWhen(
                 Mono.fromCallable(() -> acquire(agentName, ctx))
                         .subscribeOn(Schedulers.boundedElastic()),
-                lease -> runMonoWithLease(lease, ctx, callFactory, leaseLost),
+                lease -> runMonoWithLease(lease, ctx, callFactory, leaseLost, cancelRequested),
                 lease -> cleanupDone(lease),
                 (lease, error) -> cleanupFailed(lease, error),
                 lease -> cleanupCancelled(lease));
@@ -102,14 +120,22 @@ public class AgentRunCoordinator {
             AgentRunExecutionEntity lease,
             RuntimeContext ctx,
             Supplier<Flux<T>> streamFactory,
-            Runnable leaseLost) {
+            Runnable leaseLost,
+            Runnable cancelRequested) {
         AtomicBoolean terminating = new AtomicBoolean();
         AtomicBoolean leaseLossHandled = new AtomicBoolean();
+        AtomicBoolean cancelHandled = new AtomicBoolean();
         long intervalMs = heartbeatIntervalMs();
         ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(
                 () -> renewLease(lease, ctx, intervalMs, terminating, leaseLossHandled, leaseLost),
                 intervalMs,
                 intervalMs,
+                TimeUnit.MILLISECONDS);
+        long cancelPollMs = cancelPollIntervalMs();
+        ScheduledFuture<?> cancelPoll = heartbeatScheduler.scheduleAtFixedRate(
+                () -> pollCancellation(lease, terminating, cancelHandled, cancelRequested),
+                cancelPollMs,
+                cancelPollMs,
                 TimeUnit.MILLISECONDS);
 
         return Flux.defer(streamFactory)
@@ -117,6 +143,7 @@ public class AgentRunCoordinator {
                     // 先阻止心跳再次触发，再进入 usingWhen 的异步收尾。
                     terminating.set(true);
                     heartbeat.cancel(false);
+                    cancelPoll.cancel(false);
                 });
     }
 
@@ -124,20 +151,29 @@ public class AgentRunCoordinator {
             AgentRunExecutionEntity lease,
             RuntimeContext ctx,
             Supplier<Mono<T>> callFactory,
-            Runnable leaseLost) {
+            Runnable leaseLost,
+            Runnable cancelRequested) {
         AtomicBoolean terminating = new AtomicBoolean();
         AtomicBoolean leaseLossHandled = new AtomicBoolean();
+        AtomicBoolean cancelHandled = new AtomicBoolean();
         long intervalMs = heartbeatIntervalMs();
         ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(
                 () -> renewLease(lease, ctx, intervalMs, terminating, leaseLossHandled, leaseLost),
                 intervalMs,
                 intervalMs,
                 TimeUnit.MILLISECONDS);
+        long cancelPollMs = cancelPollIntervalMs();
+        ScheduledFuture<?> cancelPoll = heartbeatScheduler.scheduleAtFixedRate(
+                () -> pollCancellation(lease, terminating, cancelHandled, cancelRequested),
+                cancelPollMs,
+                cancelPollMs,
+                TimeUnit.MILLISECONDS);
 
         return Mono.defer(callFactory)
                 .doFinally(signal -> {
                     terminating.set(true);
                     heartbeat.cancel(false);
+                    cancelPoll.cancel(false);
                 });
     }
 
@@ -207,8 +243,13 @@ public class AgentRunCoordinator {
     }
 
     private Mono<Void> cleanupDone(AgentRunExecutionEntity lease) {
-        return cleanup(lease, () -> store.markDone(
-                lease.getRunId(), lease.getOwnerInstance(), System.currentTimeMillis()));
+        return cleanup(lease, () -> {
+            long now = System.currentTimeMillis();
+            return store.isCancelRequested(lease.getRunId(), lease.getOwnerInstance())
+                    ? store.markCancelled(lease.getRunId(), lease.getOwnerInstance(), now,
+                            "执行方已按用户请求停止")
+                    : store.markDone(lease.getRunId(), lease.getOwnerInstance(), now);
+        });
     }
 
     private Mono<Void> cleanupFailed(AgentRunExecutionEntity lease, Throwable error) {
@@ -216,8 +257,13 @@ public class AgentRunCoordinator {
         String message = error == null || error.getMessage() == null
                 ? "Agent 执行异常"
                 : error.getMessage();
-        return cleanup(lease, () -> store.markFailed(
-                lease.getRunId(), lease.getOwnerInstance(), System.currentTimeMillis(), code, message));
+        return cleanup(lease, () -> {
+            long now = System.currentTimeMillis();
+            return store.isCancelRequested(lease.getRunId(), lease.getOwnerInstance())
+                    ? store.markCancelled(lease.getRunId(), lease.getOwnerInstance(), now,
+                            "执行方已按用户请求停止")
+                    : store.markFailed(lease.getRunId(), lease.getOwnerInstance(), now, code, message);
+        });
     }
 
     private Mono<Void> cleanupCancelled(AgentRunExecutionEntity lease) {
@@ -254,6 +300,35 @@ public class AgentRunCoordinator {
         long lease = leaseDurationMs();
         long configured = Math.max(100L, properties.getRunHeartbeatMs());
         return Math.max(100L, Math.min(configured, lease / 2L));
+    }
+
+    private long cancelPollIntervalMs() {
+        long configured = properties.getRunCancelPollMs();
+        return Math.max(100L, Math.min(configured <= 0 ? 1_000L : configured, 1_000L));
+    }
+
+    private void pollCancellation(
+            AgentRunExecutionEntity lease,
+            AtomicBoolean terminating,
+            AtomicBoolean cancelHandled,
+            Runnable cancelRequested) {
+        if (terminating.get() || cancelHandled.get()) {
+            return;
+        }
+        try {
+            if (!store.isCancelRequested(lease.getRunId(), lease.getOwnerInstance())) {
+                return;
+            }
+            if (cancelHandled.compareAndSet(false, true)) {
+                log.info("[RunExecution] 收到取消请求，中断本地 Agent run={} owner={}",
+                        lease.getRunId(), lease.getOwnerInstance());
+                cancelRequested.run();
+            }
+        } catch (Exception e) {
+            cancelHandled.set(false);
+            log.warn("[RunExecution] 取消轮询失败 run={} owner={} err={}",
+                    lease.getRunId(), lease.getOwnerInstance(), e.getMessage());
+        }
     }
 
     private static String required(String value, String name) {

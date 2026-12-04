@@ -79,6 +79,24 @@ public class MyBatisAgentRunExecutionStore implements AgentRunExecutionStore {
     }
 
     @Override
+    public AgentRunExecutionEntity find(String runId) {
+        return runId == null || runId.isBlank() ? null : mapper.selectById(runId.trim());
+    }
+
+    @Override
+    public boolean requestCancel(String runId, String requestedBy, String reason, long nowMs) {
+        return mapper.requestCancel(runId, requestedBy, reason, nowMs) == 1;
+    }
+
+    @Override
+    public boolean isCancelRequested(String runId, String ownerInstance) {
+        AgentRunExecutionEntity current = find(runId);
+        return current != null
+                && ownerInstance.equals(current.getOwnerInstance())
+                && current.statusAsEnum() == AgentRunExecutionStatus.CANCEL_REQUESTED;
+    }
+
+    @Override
     public boolean renewLease(String runId, String ownerInstance, long nowMs, long leaseExpiresAtMs) {
         return mapper.renewLease(runId, ownerInstance, nowMs, leaseExpiresAtMs) == 1;
     }
