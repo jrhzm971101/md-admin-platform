@@ -1,6 +1,9 @@
 package com.md.agentplatform.controller.alert;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.md.agentplatform.model.alert.request.OpenObserveAlertPayload;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -105,16 +108,4 @@ public class OpenObserveAlertWebhookController {
         return value != null && !value.isBlank();
     }
 
-    /**
-     * 企微机器人 text 消息的外层结构。
-     *
-     * <p>{@code ignoreUnknown = true} 是刻意保留的兼容口：OpenObserve 模板以后多带
-     * {@code mentioned_list}、{@code markdown} 等字段时，接收端不需要跟着发版。
-     */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record OpenObserveAlertPayload(String msgtype, Text text) {}
-
-    /** text 消息体。 */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Text(String content) {}
 }

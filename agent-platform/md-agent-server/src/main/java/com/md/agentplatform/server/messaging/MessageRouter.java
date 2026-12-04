@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.messaging;
 
 import com.md.agentplatform.server.channel.ChannelRouteTable;
-import com.md.agentplatform.server.channel.RouteDecision;
+import com.md.agentplatform.model.channel.model.RouteDecision;
 import com.md.agentplatform.server.messaging.render.ReplyRenderer;
 import com.md.agentplatform.server.messaging.render.ReplyRendererRegistry;
 import com.md.agentplatform.server.messaging.render.ReplyStyle;

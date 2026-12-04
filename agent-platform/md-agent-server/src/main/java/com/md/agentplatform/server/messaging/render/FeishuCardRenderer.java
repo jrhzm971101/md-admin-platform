@@ -1,11 +1,13 @@
 package com.md.agentplatform.server.messaging.render;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.messaging.BotPlatform;
 import com.md.agentplatform.server.messaging.InboundMessage;
 import com.md.agentplatform.server.service.LarkOperationService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import com.md.agentplatform.server.tools.JsonSchemaConstant;
 import io.agentscope.core.agent.RuntimeContext;

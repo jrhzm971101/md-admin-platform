@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.ninedata;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;

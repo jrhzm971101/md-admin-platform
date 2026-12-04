@@ -1,6 +1,6 @@
 package com.md.agentplatform.server.channel;
 
-import com.md.agentplatform.server.controlplane.store.entity.GatewayEntity;
+import com.md.agentplatform.model.channel.entity.GatewayEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.GatewayMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

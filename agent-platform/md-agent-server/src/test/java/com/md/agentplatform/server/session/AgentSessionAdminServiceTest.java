@@ -1,7 +1,11 @@
 package com.md.agentplatform.server.session;
 
+import com.md.agentplatform.model.session.response.AgentSessionViews;
+import com.md.agentplatform.model.session.response.SessionAggregateRow;
+import com.md.agentplatform.model.session.response.SessionRunRow;
+
 import com.md.agentplatform.server.state.AgentStateAdminService;
-import com.md.agentplatform.server.state.AgentStateViews;
+import com.md.agentplatform.model.state.response.AgentStateViews;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

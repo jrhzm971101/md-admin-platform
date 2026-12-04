@@ -1,8 +1,11 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.agent.response.AgentRowView;
+
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
-import com.md.agentplatform.server.controlplane.store.AgentDefinitionBundle;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import org.springframework.security.oauth2.jwt.Jwt;
 import reactor.core.publisher.Mono;
 

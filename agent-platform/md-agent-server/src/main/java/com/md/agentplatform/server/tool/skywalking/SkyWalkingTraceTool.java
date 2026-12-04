@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.skywalking;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.agent.PlatformTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

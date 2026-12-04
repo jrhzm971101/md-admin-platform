@@ -1,14 +1,14 @@
 package com.md.agentplatform.controller.controlplane;
 
-import com.md.agentplatform.controller.controlplane.dto.PublishResourceRequest;
-import com.md.agentplatform.controller.controlplane.dto.RollbackResourceRequest;
-import com.md.agentplatform.controller.controlplane.dto.SkillUpsertRequest;
+import com.md.agentplatform.model.resource.request.PublishResourceRequest;
+import com.md.agentplatform.model.resource.request.RollbackResourceRequest;
+import com.md.agentplatform.model.resource.request.SkillUpsertRequest;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
 import com.md.agentplatform.server.resource.SkillAdminService;
-import com.md.agentplatform.server.resource.SkillDetail;
-import com.md.agentplatform.server.resource.SkillDocument;
+import com.md.agentplatform.model.resource.response.SkillDetail;
+import com.md.agentplatform.model.resource.request.SkillDocument;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;

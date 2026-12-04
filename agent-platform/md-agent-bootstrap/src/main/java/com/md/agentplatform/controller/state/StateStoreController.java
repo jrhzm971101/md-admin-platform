@@ -1,7 +1,7 @@
 package com.md.agentplatform.controller.state;
 
 import com.md.agentplatform.server.state.AgentStateAdminService;
-import com.md.agentplatform.server.state.AgentStateViews;
+import com.md.agentplatform.model.state.response.AgentStateViews;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;

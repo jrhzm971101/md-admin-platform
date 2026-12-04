@@ -1,9 +1,14 @@
 package com.md.agentplatform.server.channel;
 
+import com.md.agentplatform.model.channel.response.ChannelRuntimeStatus;
+import com.md.agentplatform.model.channel.response.ManagedGateway;
+
+import com.md.agentplatform.model.channel.model.ChannelTypeDescriptor;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.md.agentplatform.server.controlplane.store.ChannelDefinitionBundle;
+import com.md.agentplatform.model.channel.model.ChannelDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
 import com.md.agentplatform.server.messaging.BotInstanceManager;
 import io.agentscope.harness.agent.gateway.Gateway;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;

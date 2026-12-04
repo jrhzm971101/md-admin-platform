@@ -1,6 +1,6 @@
 package com.md.agentplatform.server.environment;
 
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;

@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.state;
 
+import com.md.agentplatform.model.state.response.StateSlotRow;
+import com.md.agentplatform.model.state.response.StateTableRow;
+
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;

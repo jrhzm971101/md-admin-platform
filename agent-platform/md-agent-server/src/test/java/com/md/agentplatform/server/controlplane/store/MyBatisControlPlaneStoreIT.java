@@ -1,22 +1,25 @@
 package com.md.agentplatform.server.controlplane.store;
 
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
+import com.md.agentplatform.model.channel.model.ChannelDefinitionBundle;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentMemoryEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRefEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRuntimeEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentSubAgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentToolGroupEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentWorkspaceEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelBindingEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.GovernedRow;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ToolGroupEntity;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentMemoryEntity;
+import com.md.agentplatform.model.agent.entity.AgentRefEntity;
+import com.md.agentplatform.model.agent.entity.AgentRuntimeEntity;
+import com.md.agentplatform.model.agent.entity.AgentSubAgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
+import com.md.agentplatform.model.channel.entity.ChannelBindingEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
+import com.md.agentplatform.model.common.persistence.GovernedRow;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentMemoryMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentRefMapper;

@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;

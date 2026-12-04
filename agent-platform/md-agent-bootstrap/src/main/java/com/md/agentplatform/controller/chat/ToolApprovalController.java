@@ -1,7 +1,7 @@
 package com.md.agentplatform.controller.chat;
 
+import com.md.agentplatform.model.chat.request.ApprovalDecisionRequest;
 import com.md.agentplatform.server.chat.ChatStreamService;
-import com.md.agentplatform.server.chat.ToolApprovalView;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -74,9 +74,4 @@ public class ToolApprovalController {
                 .body(Map.of("error", message));
     }
 
-    public record ToolDecision(String toolCallId, boolean approved) {
-    }
-
-    public record ApprovalDecisionRequest(List<ToolDecision> decisions, String note) {
-    }
 }

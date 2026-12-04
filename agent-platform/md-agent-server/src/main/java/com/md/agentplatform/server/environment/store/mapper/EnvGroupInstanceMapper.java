@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.environment.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
 import org.apache.ibatis.annotations.Mapper;
 
 /** {@code md_env_group_instance} 的 Mapper。 */

@@ -1,15 +1,17 @@
 package com.md.agentplatform.controller.model;
 
+import com.md.agentplatform.model.common.request.PublishRequest;
+import com.md.agentplatform.model.common.request.RollbackRequest;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.model.ModelAdminService;
-import com.md.agentplatform.server.model.ModelViews;
+import com.md.agentplatform.model.resource.response.ModelViews;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -178,7 +180,7 @@ public class ModelController {
 
     @PostMapping("/{modelKey}/rollback")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'MODEL', #modelKey)")
-    public Mono<ResponseEntity<?>> rollback(@PathVariable String modelKey, @RequestBody VersionRequest body,
+    public Mono<ResponseEntity<?>> rollback(@PathVariable String modelKey, @RequestBody RollbackRequest body,
                                             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             if (store.findModel(modelKey) == null) {
@@ -229,12 +231,4 @@ public class ModelController {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 
-
-    /** 发布请求体：change-note 可空。 */
-    public record PublishRequest(String changeNote) {
-    }
-
-    /** 回滚请求体：目标版本号。 */
-    public record VersionRequest(int version) {
-    }
 }

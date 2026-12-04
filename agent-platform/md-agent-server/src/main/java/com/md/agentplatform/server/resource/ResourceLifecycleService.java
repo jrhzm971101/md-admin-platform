@@ -2,7 +2,7 @@ package com.md.agentplatform.server.resource;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 
 import java.util.List;
 

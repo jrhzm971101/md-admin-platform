@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.workwx;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.agent.PlatformTool;
 import com.md.agentplatform.server.service.WorkWxReplyService;
 import io.agentscope.core.tool.Tool;

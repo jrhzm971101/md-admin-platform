@@ -1,11 +1,14 @@
 package com.md.agentplatform.server.permission;
 
+import com.md.agentplatform.model.permission.model.PermissionRuleTargetRef;
+import com.md.agentplatform.model.permission.request.PermissionRuleUpsert;
+
 import com.md.agentplatform.server.agent.ToolCatalog;
-import com.md.agentplatform.server.agent.ToolMeta;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.controlplane.store.entity.PermissionRuleEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PermissionRuleTargetEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ToolGroupEntity;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.permission.entity.PermissionRuleEntity;
+import com.md.agentplatform.model.permission.entity.PermissionRuleTargetEntity;
+import com.md.agentplatform.model.toolgroup.entity.ToolGroupEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.PermissionRuleMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.PermissionRuleTargetMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.ToolGroupMapper;

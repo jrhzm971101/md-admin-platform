@@ -1,9 +1,13 @@
 package com.md.agentplatform.controller.chat;
 
+
+import com.md.agentplatform.model.chat.request.ChatRequest;
+import com.md.agentplatform.model.chat.request.ChatToolDecision;
+import com.md.agentplatform.model.chat.request.ConfirmRequest;
 // 控制器住在 bootstrap（HTTP 边界层），领域对象与服务在 server 模块，跨模块必须显式 import。
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.md.agentplatform.server.chat.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
@@ -87,17 +91,6 @@ public class AgentChatController {
         this.heartbeatMs = Math.max(1_000L, heartbeatMs);
     }
 
-    /**
-     * 一次对话。
-     *
-     * <p><b>两个校验必须在返回流之前做完</b>：SSE 一旦开始写响应体就改不了状态码了，
-     * 那时候再发现 agentId 打错，前端只会收到一条 200 的空流，排查时完全看不出原因。
-     * 这两步都是纯内存判断（{@code agents} 是 ConcurrentHashMap），不需要切调度器。
-     *
-     * <p>失败时回的是 <b>JSON 错误体</b>（见 {@link #error}），不是 SSE 帧：
-     * 前端 {@code useChat} 把 {@code error} 字段原样显示在气泡下方，
-     * 所以文案要写成"用户看得懂的那一句原因"，而不是状态码的复述。
-     */
     @PostMapping(value = "/{agentId}/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("hasAuthority('agent:use') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
@@ -188,7 +181,7 @@ public class AgentChatController {
             String confirmationId,
             String sessionId,
             String userId,
-            List<ToolDecision> decisions) {
+            List<ChatToolDecision> decisions) {
         List<ToolConfirmationDecision> mapped = decisions == null
                 ? List.of()
                 : decisions.stream()
@@ -242,16 +235,4 @@ public class AgentChatController {
      * {@code <userId>:<sessionId>} 存进 per-agent 状态表的 {@code session_id} 列 ——
      * 所以换 userId 等于换一个人（另起一份记忆），不是"给同一个会话贴个标签"。
      */
-    public record ChatRequest(String message, String sessionId, String userId) {
-    }
-
-    public record ToolDecision(String toolCallId, boolean approved, Boolean applyToolRule) {
-    }
-
-    public record ConfirmRequest(
-            String confirmationId,
-            String sessionId,
-            String userId,
-            List<ToolDecision> decisions) {
-    }
 }

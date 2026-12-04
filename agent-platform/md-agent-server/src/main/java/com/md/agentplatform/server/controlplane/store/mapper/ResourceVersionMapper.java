@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.controlplane.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.controlplane.store.entity.ResourceVersionEntity;
+import com.md.agentplatform.model.resource.entity.ResourceVersionEntity;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -26,7 +26,7 @@ public interface ResourceVersionMapper extends BaseMapper<ResourceVersionEntity>
      *
      * <p>返回实体但只填了 4 个字段（其余为 null）：MyBatis 只映射 SELECT 出来的列，
      * 调用方（{@code MyBatisControlPlaneStore#listVersions}）拿它转成
-     * {@link com.md.agentplatform.server.controlplane.store.ResourceVersionInfo}，
+     * {@link com.md.agentplatform.model.resource.response.ResourceVersionInfo}，
      * 不允许把它当完整实体用。
      */
     @Select("SELECT version, change_note, created_at_ms, created_by FROM md_resource_version "

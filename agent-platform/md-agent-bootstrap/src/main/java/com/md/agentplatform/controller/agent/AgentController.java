@@ -1,11 +1,13 @@
 package com.md.agentplatform.controller.agent;
 
 import com.md.agentplatform.server.agent.AgentAdminService;
-import com.md.agentplatform.server.agent.AgentRowView;
-import com.md.agentplatform.server.agent.ToolMeta;
+import com.md.agentplatform.model.agent.response.AgentRowView;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.common.request.PublishRequest;
+import com.md.agentplatform.model.common.request.RollbackRequest;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
-import com.md.agentplatform.server.controlplane.store.AgentDefinitionBundle;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -96,7 +98,7 @@ public class AgentController {
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
     public Mono<PublishResult> rollback(
             @PathVariable String name,
-            @RequestBody VersionRequest body,
+            @RequestBody RollbackRequest body,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return service.rollback(name, body.version(), operator);
     }
@@ -112,11 +114,4 @@ public class AgentController {
         return service.reloadAll().map(agentCount -> Map.of("agentCount", agentCount));
     }
 
-    /** 发布请求体：change-note 可空。 */
-    public record PublishRequest(String changeNote) {
-    }
-
-    /** 回滚请求体：目标版本号。 */
-    public record VersionRequest(int version) {
-    }
 }

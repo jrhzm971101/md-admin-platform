@@ -1,24 +1,28 @@
 package com.md.agentplatform.server.dataaccess;
 
+import com.md.agentplatform.model.dataaccess.request.DataRoleUpsertRequest;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.response.DataRoleViews;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.server.agent.ToolCatalog;
-import com.md.agentplatform.server.agent.ToolMeta;
+import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.DataRoleEntity;
-import com.md.agentplatform.server.controlplane.store.entity.DataRoleResourceEntity;
-import com.md.agentplatform.server.controlplane.store.entity.DataRoleUserEntity;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ToolGroupEntity;
-import com.md.agentplatform.server.controlplane.store.entity.WorkflowEntity;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
+import com.md.agentplatform.model.dataaccess.entity.DataRoleEntity;
+import com.md.agentplatform.model.dataaccess.entity.DataRoleResourceEntity;
+import com.md.agentplatform.model.dataaccess.entity.DataRoleUserEntity;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
+import com.md.agentplatform.model.toolgroup.entity.ToolGroupEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.controlplane.MiddlewareCatalog;
 import com.md.agentplatform.server.environment.EnvironmentAdminService;
-import com.md.agentplatform.server.environment.EnvironmentViews;
+import com.md.agentplatform.model.environment.response.EnvironmentViews;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleResourceMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleUserMapper;
@@ -168,7 +172,7 @@ public class DataRoleAdminService {
     }
 
     @Transactional
-    public boolean create(DataRoleViews.RoleUpsert input, String operator) {
+    public boolean create(DataRoleUpsertRequest input, String operator) {
         Normalized normalized = normalize(input, null);
         if (roleMapper.selectById(normalized.roleKey()) != null) {
             return false;
@@ -191,7 +195,7 @@ public class DataRoleAdminService {
     }
 
     @Transactional
-    public boolean update(String roleKey, DataRoleViews.RoleUpsert input, String operator) {
+    public boolean update(String roleKey, DataRoleUpsertRequest input, String operator) {
         String key = normalizeRoleKey(roleKey);
         DataRoleEntity entity = key == null ? null : roleMapper.selectById(key);
         if (entity == null) {
@@ -220,7 +224,7 @@ public class DataRoleAdminService {
         roleMapper.deleteById(key);
     }
 
-    private Normalized normalize(DataRoleViews.RoleUpsert input, String authoritativeKey) {
+    private Normalized normalize(DataRoleUpsertRequest input, String authoritativeKey) {
         if (input == null) {
             throw new ControlPlaneValidationException("数据角色请求体不能为空");
         }

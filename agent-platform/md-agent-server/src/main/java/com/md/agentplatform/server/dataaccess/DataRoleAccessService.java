@@ -1,22 +1,24 @@
 package com.md.agentplatform.server.dataaccess;
 
-import com.md.agentplatform.server.agent.AgentDefinition;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+
+import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.agent.ToolCatalog;
-import com.md.agentplatform.server.agent.ToolMeta;
+import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.DataRoleResourceEntity;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ToolGroupEntity;
-import com.md.agentplatform.server.controlplane.store.entity.WorkflowEntity;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
+import com.md.agentplatform.model.dataaccess.entity.DataRoleResourceEntity;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
+import com.md.agentplatform.model.toolgroup.entity.ToolGroupEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleResourceMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.ToolGroupMapper;
-import com.md.agentplatform.server.toolgroup.ToolGroupSpec;
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;

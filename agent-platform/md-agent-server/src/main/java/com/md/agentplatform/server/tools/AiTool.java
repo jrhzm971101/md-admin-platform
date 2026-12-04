@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tools;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import java.util.ArrayList;
 import java.util.List;
 

@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.session;
 
+import com.md.agentplatform.model.session.response.SessionAggregateRow;
+import com.md.agentplatform.model.session.response.SessionRunRow;
+
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;

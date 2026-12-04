@@ -1,10 +1,12 @@
 package com.md.agentplatform.controller.chat;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 // 测试与被测控制器同包同模块：控制器住在 bootstrap，
 // 谁改了控制器却忘了改测试，在模块边界上直接可见。
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.agent.AgentManager;
-import com.md.agentplatform.server.chat.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;

@@ -1,10 +1,10 @@
 package com.md.agentplatform.server.environment;
 
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceBindingEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceConfigEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvironmentEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceBindingEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceConfigEntity;
+import com.md.agentplatform.model.environment.entity.EnvironmentEntity;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

@@ -1,7 +1,7 @@
 package com.md.agentplatform.controller.session;
 
 import com.md.agentplatform.server.session.AgentSessionAdminService;
-import com.md.agentplatform.server.session.AgentSessionViews;
+import com.md.agentplatform.model.session.response.AgentSessionViews;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;

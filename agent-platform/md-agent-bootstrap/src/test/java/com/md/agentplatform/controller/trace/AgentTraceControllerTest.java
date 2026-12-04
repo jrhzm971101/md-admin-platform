@@ -1,16 +1,18 @@
 package com.md.agentplatform.controller.trace;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 // 测试与被测控制器同包同模块：控制器搬到 bootstrap，它的契约测试就一起搬，
 // 谁改了控制器却忘了改测试，在模块边界上直接可见。
 // 迁出 server 后这些被引用类型不再同包，必须显式 import。
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
-import com.md.agentplatform.server.trace.AgentRunEvent;
+import com.md.agentplatform.model.trace.response.AgentRunEvent;
 import com.md.agentplatform.server.trace.AgentRunEventTranslator;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.trace.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.server.trace.stream.TraceEventStream;
 import com.md.agentplatform.server.trace.stream.TraceStreamNotifier;
 import org.junit.jupiter.api.Test;

@@ -1,8 +1,11 @@
 package com.md.agentplatform.server.agent.middleware;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.trace.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;

@@ -1,8 +1,8 @@
 package com.md.agentplatform.server.controlplane.store;
 
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.GovernedRow;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.common.persistence.GovernedRow;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

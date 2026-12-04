@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.nacos;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.agent.PlatformTool;
 import com.md.agentplatform.server.config.EnvironmentProperties;
 import io.agentscope.core.tool.Tool;

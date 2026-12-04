@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.config.GitlabProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

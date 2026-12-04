@@ -1,11 +1,13 @@
 package com.md.agentplatform.server.messaging.render;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.md.agentplatform.server.messaging.BotPlatform;
 import com.md.agentplatform.server.messaging.InboundMessage;
 import com.md.agentplatform.server.service.WorkWxReplyService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.agent.RuntimeContext;

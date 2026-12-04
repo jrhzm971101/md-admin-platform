@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.environment.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.environment.store.entity.EnvConfigEntity;
+import com.md.agentplatform.model.environment.entity.EnvConfigEntity;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;

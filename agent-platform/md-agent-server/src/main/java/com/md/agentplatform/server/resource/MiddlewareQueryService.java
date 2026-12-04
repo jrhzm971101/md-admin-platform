@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.resource;
 
+import com.md.agentplatform.model.resource.response.MiddlewareChainView;
+
 import com.md.agentplatform.server.controlplane.MiddlewareCatalog;
 import org.springframework.security.oauth2.jwt.Jwt;
 import reactor.core.publisher.Mono;

@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.workflow.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.workflow.store.entity.WorkflowRunNodeEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowRunNodeEntity;
 import org.apache.ibatis.annotations.Mapper;
 
 /**

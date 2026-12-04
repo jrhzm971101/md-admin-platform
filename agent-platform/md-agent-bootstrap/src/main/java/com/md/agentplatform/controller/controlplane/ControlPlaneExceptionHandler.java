@@ -1,7 +1,7 @@
 package com.md.agentplatform.controller.controlplane;
 
 import com.md.agentplatform.server.agent.AgentAdminException;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import com.md.agentplatform.server.resource.ResourceAdminException;
 import org.slf4j.Logger;

@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.trace;
 
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.trace.store.TraceStore;
 import com.md.agentplatform.server.trace.stream.TraceStreamNotifier;

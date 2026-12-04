@@ -1,16 +1,21 @@
 package com.md.agentplatform.server.workflow;
 
+import com.md.agentplatform.model.alert.request.Text;
+import com.md.agentplatform.model.workflow.model.WorkflowNodeType;
+
+import com.md.agentplatform.model.workflow.model.WorkflowSpec;
+
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.controlplane.store.entity.WorkflowEntity;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import com.md.agentplatform.server.util.JsonUtil;
 import com.md.agentplatform.server.workflow.store.WorkflowRunStore;
-import com.md.agentplatform.server.workflow.store.entity.WorkflowRunEntity;
-import com.md.agentplatform.server.workflow.store.entity.WorkflowRunNodeEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowRunEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowRunNodeEntity;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;

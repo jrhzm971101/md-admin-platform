@@ -1,6 +1,6 @@
 package com.md.agentplatform.server.controlplane.store.mapper;
 
-import com.md.agentplatform.server.controlplane.store.entity.DataRoleUserEntity;
+import com.md.agentplatform.model.dataaccess.entity.DataRoleUserEntity;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;

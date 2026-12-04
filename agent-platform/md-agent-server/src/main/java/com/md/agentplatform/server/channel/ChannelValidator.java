@@ -1,7 +1,12 @@
 package com.md.agentplatform.server.channel;
 
-import com.md.agentplatform.server.controlplane.store.ChannelDefinitionBundle;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
+import com.md.agentplatform.model.channel.response.ManagedGateway;
+
+import com.md.agentplatform.model.channel.model.ChannelPropertySpec;
+import com.md.agentplatform.model.channel.model.ChannelTypeDescriptor;
+
+import com.md.agentplatform.model.channel.model.ChannelDefinitionBundle;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;

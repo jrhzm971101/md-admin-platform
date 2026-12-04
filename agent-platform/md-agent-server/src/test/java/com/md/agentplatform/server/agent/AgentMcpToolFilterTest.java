@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.modelcontextprotocol.spec.McpSchema;

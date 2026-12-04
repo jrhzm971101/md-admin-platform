@@ -1,12 +1,17 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
+import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.toolgroup.ToolGroupSpec;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.middleware.MiddlewareBase;

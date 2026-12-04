@@ -1,5 +1,7 @@
 package com.md.agentplatform.controller.alert;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;

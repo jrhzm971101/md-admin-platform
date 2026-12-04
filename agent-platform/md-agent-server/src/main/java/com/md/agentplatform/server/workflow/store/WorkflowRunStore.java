@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.workflow.store;
 
-import com.md.agentplatform.server.workflow.store.entity.WorkflowRunEntity;
-import com.md.agentplatform.server.workflow.store.entity.WorkflowRunNodeEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowRunEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowRunNodeEntity;
 
 import java.util.List;
 

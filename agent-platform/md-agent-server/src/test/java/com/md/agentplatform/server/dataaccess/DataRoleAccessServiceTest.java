@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.dataaccess;
 
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.agent.ToolCatalog;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;

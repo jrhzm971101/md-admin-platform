@@ -1,12 +1,16 @@
 package com.md.agentplatform.server.model;
 
+import com.md.agentplatform.model.resource.response.ModelAgentCountRow;
+import com.md.agentplatform.model.resource.response.ModelUsageRow;
+import com.md.agentplatform.model.resource.response.ModelViews;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.ModelConfigProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.ModelMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

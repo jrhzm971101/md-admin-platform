@@ -1,6 +1,8 @@
 package com.md.agentplatform.server.workflow;
 
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
+import com.md.agentplatform.model.workflow.model.WorkflowSpec;
+
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

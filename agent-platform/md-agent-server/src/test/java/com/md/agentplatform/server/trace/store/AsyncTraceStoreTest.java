@@ -1,9 +1,9 @@
 package com.md.agentplatform.server.trace.store;
 
-import com.md.agentplatform.server.trace.AgentTraceEvent;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.trace.store.entity.AgentRunEntity;
-import com.md.agentplatform.server.trace.store.entity.AgentRunEventEntity;
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.entity.AgentRunEntity;
+import com.md.agentplatform.model.trace.entity.AgentRunEventEntity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 

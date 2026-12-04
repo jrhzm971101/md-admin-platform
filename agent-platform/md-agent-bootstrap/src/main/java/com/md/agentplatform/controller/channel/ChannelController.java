@@ -1,21 +1,22 @@
 package com.md.agentplatform.controller.channel;
 
-import com.md.agentplatform.server.channel.ChannelKind;
-import com.md.agentplatform.server.channel.ChannelPropertySpec;
+import com.md.agentplatform.model.channel.model.ChannelPropertySpec;
+import com.md.agentplatform.model.channel.request.ChannelUpsertRequest;
+import com.md.agentplatform.model.channel.response.ChannelView;
+import com.md.agentplatform.model.common.request.PublishRequest;
+import com.md.agentplatform.model.common.request.RollbackRequest;
 import com.md.agentplatform.server.channel.ChannelRuntime;
-import com.md.agentplatform.server.channel.ChannelRuntimeStatus;
-import com.md.agentplatform.server.channel.ChannelTypeDescriptor;
+import com.md.agentplatform.model.channel.response.ChannelRuntimeStatus;
+import com.md.agentplatform.model.channel.model.ChannelTypeDescriptor;
 import com.md.agentplatform.server.channel.ChannelTypeRegistry;
 import com.md.agentplatform.server.channel.ChannelValidator;
-import com.md.agentplatform.server.channel.ManagedGateway;
-import com.md.agentplatform.server.controlplane.store.ChannelDefinitionBundle;
+import com.md.agentplatform.model.channel.response.ManagedGateway;
+import com.md.agentplatform.model.channel.model.ChannelDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelBindingEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -163,7 +164,7 @@ public class ChannelController {
      * 渠道要真的收消息，得先发布 —— 见 {@link #publish}。
      */
     @PostMapping
-    public ResponseEntity<?> create(@RequestBody ChannelUpsert body,
+    public ResponseEntity<?> create(@RequestBody ChannelUpsertRequest body,
                                     @RequestHeader(value = "X-Operator", required = false) String operator) {
         ChannelDefinitionBundle bundle = toBundle(body, null);
         if (bundle == null) {
@@ -187,7 +188,7 @@ public class ChannelController {
      */
     @PutMapping("/{channelId}")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> save(@PathVariable String channelId, @RequestBody ChannelUpsert body,
+    public ResponseEntity<?> save(@PathVariable String channelId, @RequestBody ChannelUpsertRequest body,
                                   @RequestHeader(value = "X-Operator", required = false) String operator) {
         ChannelDefinitionBundle bundle = toBundle(body, channelId);
         if (bundle == null) {
@@ -263,7 +264,7 @@ public class ChannelController {
      */
     @PostMapping("/{channelId}/rollback")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> rollback(@PathVariable String channelId, @RequestBody VersionRequest body,
+    public ResponseEntity<?> rollback(@PathVariable String channelId, @RequestBody RollbackRequest body,
                                       @RequestHeader(value = "X-Operator", required = false) String operator) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
@@ -370,7 +371,7 @@ public class ChannelController {
     }
 
     /** 请求体 → bundle；{@code forcedId} 非空时以它为准（保存路径）。 */
-    private static ChannelDefinitionBundle toBundle(ChannelUpsert body, String forcedId) {
+    private static ChannelDefinitionBundle toBundle(ChannelUpsertRequest body, String forcedId) {
         if (body == null || body.channel() == null) {
             return null;
         }
@@ -405,46 +406,4 @@ public class ChannelController {
     // 请求 / 响应形状
     // ==================================================================================
 
-    /** 写入载荷：渠道行 + 它的全部绑定行（一次提交，与 {@code ChannelDefinitionBundle} 同形）。 */
-    public record ChannelUpsert(ChannelEntity channel, List<ChannelBindingEntity> bindings) {}
-
-    /** 发布请求体：change-note 可空。 */
-    public record PublishRequest(String changeNote) {}
-
-    /** 回滚请求体：目标版本号。 */
-    public record VersionRequest(int version) {}
-
-    /**
-     * 页面用的渠道行 —— 库内容 + 运行时状态的合并结果。
-     *
-     * <p>为什么把两处合成一个对象：页面一行要同时显示"库里配了什么"（类型/兜底 agent/绑定数）
-     * 与"现在跑成什么样"（started / alive / error）。分成两个接口返回，前端就要自己按 id 拼，
-     * 而拼错了的表现是"状态显示串行"—— 这种 bug 在页面上看起来像数据问题，实际是接口设计问题。
-     *
-     * <p>{@code typeLabel} / {@code kind} 为 null = 该类型未注册（工厂被删了或类型名写错了），
-     * 页面应当显式提示，而不是显示空白。
-     */
-    public record ChannelView(
-            String channelId,
-            String channelType,
-            String typeLabel,
-            ChannelKind kind,
-            String displayName,
-            String description,
-            String ownerId,
-            String defaultAgentId,
-            String dmScope,
-            String replyStyle,
-            Map<String, Object> properties,
-            boolean enabled,
-            String status,
-            Integer version,
-            Integer publishedVersion,
-            Long publishedAtMs,
-            Long createdAtMs,
-            Long updatedAtMs,
-            String createdBy,
-            String updatedBy,
-            List<ChannelBindingEntity> bindings,
-            ChannelRuntimeStatus runtime) {}
 }

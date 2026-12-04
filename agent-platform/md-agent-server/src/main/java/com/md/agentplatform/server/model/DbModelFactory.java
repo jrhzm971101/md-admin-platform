@@ -2,7 +2,7 @@ package com.md.agentplatform.server.model;
 
 import com.md.agentplatform.server.config.DeepSeekReasoningBackfillFormatter;
 import com.md.agentplatform.server.config.ModelConfigProperties;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.ModelMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import io.agentscope.core.model.GenerateOptions;

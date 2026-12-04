@@ -1,14 +1,16 @@
 package com.md.agentplatform.server.agent;
 
-import com.md.agentplatform.server.controlplane.store.AgentDefinitionBundle;
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentMemoryEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRefEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRuntimeEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentSubAgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentWorkspaceEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentMemoryEntity;
+import com.md.agentplatform.model.agent.entity.AgentRefEntity;
+import com.md.agentplatform.model.agent.entity.AgentRuntimeEntity;
+import com.md.agentplatform.model.agent.entity.AgentSubAgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
 import com.md.agentplatform.server.toolgroup.ToolGroupAdminService;
 import com.md.agentplatform.server.toolgroup.ToolGroupRuntimeConfig;
 import org.slf4j.Logger;

@@ -1,8 +1,13 @@
 package com.md.agentplatform.server.chat;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ToolApprovalView;
+
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentResultEvent;

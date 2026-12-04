@@ -2,9 +2,9 @@ package com.md.agentplatform.server.trace.store;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.md.agentplatform.server.trace.AgentTraceEvent;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.trace.store.entity.AgentRunEventEntity;
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.entity.AgentRunEventEntity;
 import com.md.agentplatform.server.trace.store.mapper.AgentRunEventMapper;
 import com.md.agentplatform.server.trace.store.mapper.AgentRunMapper;
 import org.apache.ibatis.session.SqlSession;

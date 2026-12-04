@@ -1,9 +1,9 @@
 package com.md.agentplatform.server.controlplane.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
-import com.md.agentplatform.server.model.ModelAgentCountRow;
-import com.md.agentplatform.server.model.ModelUsageRow;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
+import com.md.agentplatform.model.resource.response.ModelAgentCountRow;
+import com.md.agentplatform.model.resource.response.ModelUsageRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;

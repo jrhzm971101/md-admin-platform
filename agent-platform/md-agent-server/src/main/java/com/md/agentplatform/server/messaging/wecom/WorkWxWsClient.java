@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.messaging.wecom;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;

@@ -4,7 +4,7 @@ import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.agent.DbMcpClientFactory;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.ModelMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

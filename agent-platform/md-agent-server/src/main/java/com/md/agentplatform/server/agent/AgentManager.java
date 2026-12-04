@@ -1,5 +1,9 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
+import com.md.agentplatform.model.agent.model.ToolMeta;
+
 import com.md.agentplatform.server.permission.RuleContextCompiler;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;

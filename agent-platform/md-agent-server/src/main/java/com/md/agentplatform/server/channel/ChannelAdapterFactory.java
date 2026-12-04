@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.channel;
 
+import com.md.agentplatform.model.channel.model.ChannelTypeDescriptor;
+
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 
 import java.util.Map;

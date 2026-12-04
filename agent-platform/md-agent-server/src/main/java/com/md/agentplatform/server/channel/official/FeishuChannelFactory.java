@@ -2,10 +2,10 @@ package com.md.agentplatform.server.channel.official;
 
 import com.md.agentplatform.server.channel.ChannelAdapter;
 import com.md.agentplatform.server.channel.ChannelAdapterFactory;
-import com.md.agentplatform.server.channel.ChannelCapability;
-import com.md.agentplatform.server.channel.ChannelKind;
-import com.md.agentplatform.server.channel.ChannelPropertySpec;
-import com.md.agentplatform.server.channel.ChannelTypeDescriptor;
+import com.md.agentplatform.model.channel.model.ChannelCapability;
+import com.md.agentplatform.model.channel.model.ChannelKind;
+import com.md.agentplatform.model.channel.model.ChannelPropertySpec;
+import com.md.agentplatform.model.channel.model.ChannelTypeDescriptor;
 import com.md.agentplatform.server.channel.OfficialChannelAdapter;
 import io.agentscope.extensions.channel.feishu.FeishuChannel;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;

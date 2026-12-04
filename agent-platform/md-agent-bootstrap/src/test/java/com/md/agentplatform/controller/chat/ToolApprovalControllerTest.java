@@ -1,10 +1,12 @@
 package com.md.agentplatform.controller.chat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.md.agentplatform.model.chat.request.ApprovalDecisionRequest;
+import com.md.agentplatform.model.chat.request.ApprovalToolDecision;
 import com.md.agentplatform.server.agent.AgentManager;
-import com.md.agentplatform.server.chat.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
-import com.md.agentplatform.server.chat.ToolApprovalView;
+import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
@@ -86,8 +88,8 @@ class ToolApprovalControllerTest {
 
         ResponseEntity<?> decisionResponse = approvalController.decide(
                 confirmationId,
-                new ToolApprovalController.ApprovalDecisionRequest(
-                        List.of(new ToolApprovalController.ToolDecision("call-approval", true)),
+                new ApprovalDecisionRequest(
+                        List.of(new ApprovalToolDecision("call-approval", true)),
                         "admin approved"),
                 null,
                 "admin");
@@ -118,8 +120,8 @@ class ToolApprovalControllerTest {
 
         controller.decide(
                 "confirmation-1",
-                new ToolApprovalController.ApprovalDecisionRequest(
-                        List.of(new ToolApprovalController.ToolDecision("call-1", true)),
+                new ApprovalDecisionRequest(
+                        List.of(new ApprovalToolDecision("call-1", true)),
                         "approved"),
                 jwt,
                 "forged-operator");

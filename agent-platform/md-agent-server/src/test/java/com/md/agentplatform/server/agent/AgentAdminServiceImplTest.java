@@ -1,13 +1,15 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.response.AgentRowView;
+
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.ControlPlaneValidator;
-import com.md.agentplatform.server.controlplane.store.AgentDefinitionBundle;
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 

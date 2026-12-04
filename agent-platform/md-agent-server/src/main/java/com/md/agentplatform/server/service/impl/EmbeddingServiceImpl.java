@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.service.impl;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.model.rsp.DoubaoEmbeddingRsp;
 import com.md.agentplatform.server.config.ModelConfigProperties;
 import com.md.agentplatform.server.service.EmbeddingService;

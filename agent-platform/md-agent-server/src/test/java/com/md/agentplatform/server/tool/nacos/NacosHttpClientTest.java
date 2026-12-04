@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.tool.nacos;
 
+import com.md.agentplatform.model.alert.request.Text;
+import com.md.agentplatform.model.common.request.PublishRequest;
+
 import com.md.agentplatform.server.config.EnvironmentProperties;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
 import com.sun.net.httpserver.Headers;

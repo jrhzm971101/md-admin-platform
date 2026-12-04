@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import io.agentscope.core.tool.mcp.McpClientBuilder;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import jakarta.annotation.PreDestroy;

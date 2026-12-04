@@ -1,20 +1,24 @@
 package com.md.agentplatform.server.overview;
 
+import com.md.agentplatform.model.overview.response.OverviewRows;
+
+import com.md.agentplatform.model.overview.response.OverviewViews;
+
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.AgentDefinitionBundle;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRefEntity;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ResourceVersionEntity;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentRefEntity;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.ResourceVersionEntity;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.ResourceVersionMapper;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.trace.TraceRunSummary;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.response.TraceRunSummary;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;

@@ -1,12 +1,12 @@
 package com.md.agentplatform.server.environment;
 
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceSaveRequest;
+import com.md.agentplatform.model.environment.request.EnvironmentInstanceSaveRequest;
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceConfigEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvironmentEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceConfigEntity;
+import com.md.agentplatform.model.environment.entity.EnvironmentEntity;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -46,7 +46,7 @@ class EnvironmentAdminServiceInstanceTest {
         when(store.createGroupInstance(any())).thenReturn(true);
 
         assertTrue(service.createInstance(GROUP, "report",
-                new InstanceSaveRequest("  ", null, null, Map.of("url", " https://report.example "))));
+                new EnvironmentInstanceSaveRequest("  ", null, null, Map.of("url", " https://report.example "))));
 
         verify(store).createGroupInstance(org.mockito.ArgumentMatchers.argThat(row ->
                 "report".equals(row.getInstanceCode())
@@ -74,7 +74,7 @@ class EnvironmentAdminServiceInstanceTest {
         when(store.saveGroupInstance(existing)).thenReturn(true);
 
         assertTrue(service.saveInstance(GROUP, "report",
-                new InstanceSaveRequest("报表 NineData", false, 30,
+                new EnvironmentInstanceSaveRequest("报表 NineData", false, 30,
                         Map.of("url", "https://report.example"))));
 
         assertEquals("报表 NineData", existing.getDisplayName());

@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.environment;
 
-import com.md.agentplatform.server.environment.store.entity.EnvGroupEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
 
 import java.util.ArrayList;
 import java.util.List;

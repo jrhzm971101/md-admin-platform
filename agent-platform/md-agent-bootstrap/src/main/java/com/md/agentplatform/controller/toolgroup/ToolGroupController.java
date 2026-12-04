@@ -1,9 +1,10 @@
 package com.md.agentplatform.controller.toolgroup;
 
+import com.md.agentplatform.model.toolgroup.request.ToolGroupUpsertRequest;
 import com.md.agentplatform.server.toolgroup.ToolGroupAdminService;
-import com.md.agentplatform.server.toolgroup.ToolGroupViews;
+import com.md.agentplatform.model.toolgroup.response.ToolGroupViews;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -66,7 +67,7 @@ public class ToolGroupController {
 
     @PostMapping
     public Mono<ResponseEntity<?>> create(
-            @RequestBody ToolGroupViews.ToolGroupUpsert body,
+            @RequestBody ToolGroupUpsertRequest body,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             if (!service.create(body, operator)) {
@@ -81,7 +82,7 @@ public class ToolGroupController {
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'TOOL_GROUP', #groupKey)")
     public Mono<ResponseEntity<?>> save(
             @PathVariable String groupKey,
-            @RequestBody ToolGroupViews.ToolGroupUpsert body,
+            @RequestBody ToolGroupUpsertRequest body,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             if (!service.update(groupKey, body, operator)) {

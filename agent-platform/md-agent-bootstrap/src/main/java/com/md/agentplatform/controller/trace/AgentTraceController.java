@@ -1,16 +1,17 @@
 package com.md.agentplatform.controller.trace;
 
+
 // 控制器迁入 bootstrap 后，这些类型不再同包，必须显式 import。
 // 注意它们全是 server 模块的领域对象/组件 —— 搬走的只有"Web 外壳"，数据面逻辑一行没动。
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.md.agentplatform.server.trace.AgentRunEvent;
+import com.md.agentplatform.model.trace.response.AgentRunEvent;
 import com.md.agentplatform.server.trace.AgentRunEventTranslator;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
-import com.md.agentplatform.server.trace.TraceEventPage;
-import com.md.agentplatform.server.trace.TraceRunInfo;
-import com.md.agentplatform.server.trace.TraceRunSummary;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.response.TraceEventPage;
+import com.md.agentplatform.model.trace.response.TraceRunInfo;
+import com.md.agentplatform.model.trace.response.TraceRunSummary;
 import com.md.agentplatform.server.trace.stream.TraceEventStream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;

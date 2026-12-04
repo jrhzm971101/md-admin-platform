@@ -1,27 +1,28 @@
 package com.md.agentplatform.server.environment;
 
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.environment.EnvironmentViews.EnvironmentDetail;
-import com.md.agentplatform.server.environment.EnvironmentViews.EnvironmentRow;
-import com.md.agentplatform.server.environment.EnvironmentViews.BoundGroup;
-import com.md.agentplatform.server.environment.EnvironmentViews.BoundInstance;
-import com.md.agentplatform.server.environment.EnvironmentViews.GroupSaveRequest;
-import com.md.agentplatform.server.environment.EnvironmentViews.GroupState;
-import com.md.agentplatform.server.environment.EnvironmentViews.GroupStatus;
-import com.md.agentplatform.server.environment.EnvironmentViews.GroupTemplate;
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceDetail;
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceSaveRequest;
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceRow;
-import com.md.agentplatform.server.environment.EnvironmentViews.KeyTemplate;
-import com.md.agentplatform.server.environment.EnvironmentViews.KeyValue;
-import com.md.agentplatform.server.environment.EnvironmentViews.SaveRequest;
+
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentDetail;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentRow;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.BoundGroup;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.BoundInstance;
+import com.md.agentplatform.model.environment.request.EnvironmentGroupSaveRequest;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.GroupState;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.GroupStatus;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.GroupTemplate;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.InstanceDetail;
+import com.md.agentplatform.model.environment.request.EnvironmentInstanceSaveRequest;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.InstanceRow;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.KeyTemplate;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.KeyValue;
+import com.md.agentplatform.model.environment.request.EnvironmentSaveRequest;
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceBindingEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceConfigEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvironmentEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceBindingEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceConfigEntity;
+import com.md.agentplatform.model.environment.entity.EnvironmentEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -181,7 +182,7 @@ public class EnvironmentAdminService {
     /** @return false = 实例编码已存在（控制器回 409） */
     @Transactional
     public boolean createInstance(String groupCode, String instanceCode,
-                                  InstanceSaveRequest body) {
+                                  EnvironmentInstanceSaveRequest body) {
         String group = normalize(groupCode);
         String code = normalize(instanceCode);
         List<String> violations = new ArrayList<>();
@@ -208,7 +209,7 @@ public class EnvironmentAdminService {
     /** @return false = 实例不存在（控制器回 404） */
     @Transactional
     public boolean saveInstance(String groupCode, String instanceCode,
-                                InstanceSaveRequest body) {
+                                EnvironmentInstanceSaveRequest body) {
         String group = normalize(groupCode);
         String code = normalize(instanceCode);
         List<String> violations = new ArrayList<>();
@@ -262,7 +263,7 @@ public class EnvironmentAdminService {
 
     /** @return false = env_code 已存在（控制器回 409） */
     @Transactional
-    public boolean create(SaveRequest body, String operator) {
+    public boolean create(EnvironmentSaveRequest body, String operator) {
         List<String> violations = new ArrayList<>();
         validateHeader(body, violations, true);
         Map<String, List<String>> bindings = validateBindings(
@@ -282,7 +283,7 @@ public class EnvironmentAdminService {
 
     /** @return false = 环境不存在（控制器回 404） */
     @Transactional
-    public boolean save(String envCode, SaveRequest body, String operator) {
+    public boolean save(String envCode, EnvironmentSaveRequest body, String operator) {
         List<String> violations = new ArrayList<>();
         validateHeader(body, violations, false);
         Map<String, List<String>> bindings = validateBindings(
@@ -330,7 +331,7 @@ public class EnvironmentAdminService {
 
     /** 页面新建的分组一律 {@code builtin = false}：内置标记描述的是"被工具代码引用"，不是用户可以勾的属性。 */
     @Transactional
-    public boolean createGroup(GroupSaveRequest body) {
+    public boolean createGroup(EnvironmentGroupSaveRequest body) {
         List<String> violations = new ArrayList<>();
         validateGroupHeader(body, violations);
         validateKeys(body == null ? null : body.keys(), violations);
@@ -354,7 +355,7 @@ public class EnvironmentAdminService {
 
     /** @return null = 分组不存在（控制器回 404） */
     @Transactional
-    public GroupSaveResult saveGroup(String groupCode, GroupSaveRequest body) {
+    public GroupSaveResult saveGroup(String groupCode, EnvironmentGroupSaveRequest body) {
         EnvGroupEntity existing = store.findGroup(groupCode);
         if (existing == null) {
             return null;
@@ -415,7 +416,7 @@ public class EnvironmentAdminService {
     // 四、校验
     // ==================================================================================
 
-    private void validateHeader(SaveRequest body, List<String> violations, boolean creating) {
+    private void validateHeader(EnvironmentSaveRequest body, List<String> violations, boolean creating) {
         if (body == null) {
             violations.add("请求体为空");
             return;
@@ -533,19 +534,19 @@ public class EnvironmentAdminService {
         }
     }
 
-    private static void validateInstanceHeader(InstanceSaveRequest body, String instanceCode,
+    private static void validateInstanceHeader(EnvironmentInstanceSaveRequest body, String instanceCode,
                                                List<String> violations) {
         if (body != null) {
             maxLength(body.displayName(), 128, instanceCode + ".displayName", violations);
         }
     }
 
-    private static String displayNameOf(InstanceSaveRequest body, String instanceCode) {
+    private static String displayNameOf(EnvironmentInstanceSaveRequest body, String instanceCode) {
         return body == null || body.displayName() == null || body.displayName().isBlank()
                 ? instanceCode : body.displayName().trim();
     }
 
-    private int nextInstanceSortOrder(String groupCode, InstanceSaveRequest body) {
+    private int nextInstanceSortOrder(String groupCode, EnvironmentInstanceSaveRequest body) {
         if (body != null && body.sortOrder() != null && body.sortOrder() > 0) {
             return body.sortOrder();
         }
@@ -572,7 +573,7 @@ public class EnvironmentAdminService {
         }
     }
 
-    private void validateGroupHeader(GroupSaveRequest body, List<String> violations) {
+    private void validateGroupHeader(EnvironmentGroupSaveRequest body, List<String> violations) {
         if (body == null) {
             violations.add("请求体为空");
             return;
@@ -634,7 +635,7 @@ public class EnvironmentAdminService {
      * 因为没有任何代码在按名字读它。
      */
     private static void validateReservedKeys(String groupCode, EnvGroupEntity existing,
-                                             GroupSaveRequest body, List<String> violations) {
+                                             EnvironmentGroupSaveRequest body, List<String> violations) {
         if (!Boolean.TRUE.equals(existing.getBuiltin())) {
             return;
         }
@@ -817,7 +818,7 @@ public class EnvironmentAdminService {
                 group.getSortOrder() == null ? 0 : group.getSortOrder(), rows);
     }
 
-    private static EnvironmentEntity toEntity(SaveRequest body) {
+    private static EnvironmentEntity toEntity(EnvironmentSaveRequest body) {
         EnvironmentEntity entity = new EnvironmentEntity();
         entity.setEnvCode(body.envCode() == null ? null : body.envCode().trim());
         entity.setDisplayName(body.displayName() == null ? null : body.displayName().trim());

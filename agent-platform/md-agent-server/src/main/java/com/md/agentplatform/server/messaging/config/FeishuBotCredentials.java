@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.messaging.config;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+
 import java.util.Map;
 
 /**

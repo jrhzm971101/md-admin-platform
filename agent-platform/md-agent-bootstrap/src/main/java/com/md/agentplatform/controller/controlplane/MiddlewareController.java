@@ -1,7 +1,7 @@
 package com.md.agentplatform.controller.controlplane;
 
 import com.md.agentplatform.server.controlplane.MiddlewareCatalog;
-import com.md.agentplatform.server.resource.MiddlewareChainView;
+import com.md.agentplatform.model.resource.response.MiddlewareChainView;
 import com.md.agentplatform.server.resource.MiddlewareQueryService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;

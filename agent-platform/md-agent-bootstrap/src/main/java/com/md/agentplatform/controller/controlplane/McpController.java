@@ -1,10 +1,10 @@
 package com.md.agentplatform.controller.controlplane;
 
-import com.md.agentplatform.controller.controlplane.dto.PublishResourceRequest;
-import com.md.agentplatform.controller.controlplane.dto.RollbackResourceRequest;
+import com.md.agentplatform.model.resource.request.PublishResourceRequest;
+import com.md.agentplatform.model.resource.request.RollbackResourceRequest;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import com.md.agentplatform.server.resource.McpAdminService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;

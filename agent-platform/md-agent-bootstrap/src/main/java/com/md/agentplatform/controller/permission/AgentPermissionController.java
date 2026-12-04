@@ -1,11 +1,10 @@
 package com.md.agentplatform.controller.permission;
 
-import com.md.agentplatform.server.agent.AgentDefinition;
+import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
-import com.md.agentplatform.server.permission.AgentPermissionView;
+import com.md.agentplatform.model.permission.response.AgentPermissionView;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;

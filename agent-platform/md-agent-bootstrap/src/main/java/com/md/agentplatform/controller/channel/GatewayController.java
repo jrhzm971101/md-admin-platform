@@ -2,8 +2,10 @@ package com.md.agentplatform.controller.channel;
 
 import com.md.agentplatform.server.channel.ChannelRuntime;
 import com.md.agentplatform.server.channel.GatewaySettingsStore;
-import com.md.agentplatform.server.channel.ManagedGateway;
-import com.md.agentplatform.server.controlplane.store.entity.GatewayEntity;
+import com.md.agentplatform.model.channel.request.GatewaySaveRequest;
+import com.md.agentplatform.model.channel.response.GatewayView;
+import com.md.agentplatform.model.channel.response.ManagedGateway;
+import com.md.agentplatform.model.channel.entity.GatewayEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -66,7 +68,7 @@ public class GatewayController {
      * 明确说清"未装配 + 为什么"，页面顶部照原样显示 —— 让状态可读，而不是让操作失败。
      */
     @PutMapping
-    public ResponseEntity<GatewayView> save(@RequestBody GatewaySave body,
+    public ResponseEntity<GatewayView> save(@RequestBody GatewaySaveRequest body,
                                             @RequestHeader(value = "X-Operator", required = false) String operator) {
         settingsStore.save(blankToNull(body.mainAgentId()), body.description(), operator(operator));
         channelRuntime.applyAll();
@@ -100,21 +102,4 @@ public class GatewayController {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
     }
 
-    /** 保存载荷。 */
-    public record GatewaySave(String mainAgentId, String description) {}
-
-    /**
-     * 页面用的网关视图 —— 配置 + 装配结果 + 候选列表。
-     *
-     * @param mainAgentId  库里配的主 agent（可能为 null = 未设置）
-     * @param runtime      装配结果：是否成功、纳管了哪些 agent、兜底是谁、没装成的原因
-     * @param candidates   可选为"主 agent"的候选（= 运行时已注册的 HARNESS agent，升序）
-     */
-    public record GatewayView(
-            String mainAgentId,
-            String description,
-            Long updatedAtMs,
-            String updatedBy,
-            ManagedGateway runtime,
-            List<String> candidates) {}
 }

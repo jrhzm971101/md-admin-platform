@@ -1,7 +1,7 @@
 package com.md.agentplatform.security;
 
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;

@@ -1,5 +1,7 @@
 package com.md.agentplatform.model.feishu;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import lombok.Data;
 
 @Data

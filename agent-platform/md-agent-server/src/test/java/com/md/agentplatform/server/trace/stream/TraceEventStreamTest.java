@@ -1,10 +1,10 @@
 package com.md.agentplatform.server.trace.stream;
 
 import com.md.agentplatform.server.config.AgentPlatformProperties;
-import com.md.agentplatform.server.trace.AgentRunEvent;
-import com.md.agentplatform.server.trace.AgentTraceEvent;
+import com.md.agentplatform.model.trace.response.AgentRunEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.test.util.ReflectionTestUtils;

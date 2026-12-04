@@ -1,7 +1,7 @@
 package com.md.agentplatform.controller.overview;
 
 import com.md.agentplatform.server.overview.OverviewService;
-import com.md.agentplatform.server.overview.OverviewViews;
+import com.md.agentplatform.model.overview.response.OverviewViews;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;

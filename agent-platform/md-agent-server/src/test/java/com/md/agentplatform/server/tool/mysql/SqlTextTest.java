@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.mysql;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

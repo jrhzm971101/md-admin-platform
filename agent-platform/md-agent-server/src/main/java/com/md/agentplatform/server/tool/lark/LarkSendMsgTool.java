@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.tool.lark;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.agent.PlatformTool;
 import com.md.agentplatform.model.agent.tool.SendMsgRequest;
 import com.md.agentplatform.server.service.LarkOperationService;

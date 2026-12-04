@@ -1,17 +1,17 @@
 package com.md.agentplatform.server.controlplane;
 
-import com.md.agentplatform.server.agent.AgentDefinition;
+import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.AgentManager;
-import com.md.agentplatform.server.agent.ToolMeta;
-import com.md.agentplatform.server.controlplane.store.AgentDefinitionBundle;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRefEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentRuntimeEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentSubAgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.AgentWorkspaceEntity;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentRefEntity;
+import com.md.agentplatform.model.agent.entity.AgentRuntimeEntity;
+import com.md.agentplatform.model.agent.entity.AgentSubAgentEntity;
+import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 

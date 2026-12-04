@@ -1,15 +1,21 @@
 package com.md.agentplatform.controller.workflow;
 
+
+import com.md.agentplatform.model.common.request.PublishRequest;
+import com.md.agentplatform.model.common.request.RollbackRequest;
+import com.md.agentplatform.model.workflow.request.RunRequest;
+import com.md.agentplatform.model.workflow.request.ValidateRequest;
+import com.md.agentplatform.model.workflow.response.WorkflowRow;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
-import com.md.agentplatform.server.controlplane.store.entity.WorkflowEntity;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
+import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.workflow.WorkflowEngine;
-import com.md.agentplatform.server.workflow.WorkflowSpec;
-import com.md.agentplatform.server.workflow.store.entity.WorkflowRunEntity;
+import com.md.agentplatform.model.workflow.model.WorkflowSpec;
+import com.md.agentplatform.model.workflow.entity.WorkflowRunEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -217,7 +223,7 @@ public class WorkflowController {
     /** 回滚：把旧快照写成新草稿，线上不动（要再点一次发布才生效）。 */
     @PostMapping("/{key}/rollback")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'WORKFLOW', #key)")
-    public Mono<ResponseEntity<?>> rollback(@PathVariable String key, @RequestBody VersionRequest body,
+    public Mono<ResponseEntity<?>> rollback(@PathVariable String key, @RequestBody RollbackRequest body,
                                             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             if (store.findWorkflow(key) == null) {
@@ -321,40 +327,4 @@ public class WorkflowController {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
     }
 
-    /**
-     * 列表行：治理字段 + 节点/边数量。
-     *
-     * <p>数量由 spec 现算 —— 列表页要显示"几个节点"，而 {@code nodeCount} 这种
-     * 派生值不该在库里单独占一列（会和 spec 不一致）。
-     */
-    public record WorkflowRow(String workflowKey, String displayName, String description, String status,
-                              Integer version, Integer publishedVersion, Long publishedAtMs,
-                              Long updatedAtMs, int nodeCount, int edgeCount) {
-
-        static WorkflowRow of(WorkflowEntity entity) {
-            WorkflowSpec spec = entity.getSpec();
-            return new WorkflowRow(entity.getWorkflowKey(), entity.getDisplayName(), entity.getDescription(),
-                    entity.getStatus(), entity.getVersion(), entity.getPublishedVersion(),
-                    entity.getPublishedAtMs(), entity.getUpdatedAtMs(),
-                    spec == null ? 0 : spec.nodesOrEmpty().size(),
-                    spec == null ? 0 : spec.edgesOrEmpty().size());
-        }
-    }
-
-    /** 校验请求体：spec 可空（为空表示"校验库里存的草稿"）。 */
-    public record ValidateRequest(WorkflowSpec spec) {}
-
-    /** 发布请求体：change-note 可空。 */
-    public record PublishRequest(String changeNote) {}
-
-    /** 回滚请求体：目标版本号。 */
-    public record VersionRequest(int version) {}
-
-    /**
-     * 运行请求体：全部字段可空。
-     *
-     * <p>{@code userId} 可空是因为它默认取操作者头；留出这个字段是为了将来
-     * "以某个业务用户的身份跑一次"（比如复现某次企微会话的问题）。
-     */
-    public record RunRequest(Map<String, Object> input, String userId, String triggerRef) {}
 }

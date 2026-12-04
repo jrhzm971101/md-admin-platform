@@ -1,5 +1,11 @@
 package com.md.agentplatform.server.state;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+import com.md.agentplatform.model.state.response.AgentStateViews;
+import com.md.agentplatform.model.state.response.StateSlotRow;
+import com.md.agentplatform.model.state.response.StateTableRow;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.AgentPlatformProperties;

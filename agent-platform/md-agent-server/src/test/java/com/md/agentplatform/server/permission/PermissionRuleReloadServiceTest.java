@@ -1,11 +1,13 @@
 package com.md.agentplatform.server.permission;
 
-import com.md.agentplatform.server.agent.AgentDefinition;
+import com.md.agentplatform.model.permission.model.PermissionRuleTargetRef;
+
+import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.agent.ToolCatalog;
-import com.md.agentplatform.server.agent.ToolMeta;
-import com.md.agentplatform.server.toolgroup.ToolGroupSpec;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.agent.Agent;
 import org.junit.jupiter.api.Test;
 

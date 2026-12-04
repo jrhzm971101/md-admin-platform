@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import org.yaml.snakeyaml.LoaderOptions;

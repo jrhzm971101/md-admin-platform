@@ -1,10 +1,11 @@
 package com.md.agentplatform.server.trace.stream;
 
+
 import com.md.agentplatform.server.config.AgentPlatformProperties;
-import com.md.agentplatform.server.trace.AgentRunEvent;
+import com.md.agentplatform.model.trace.response.AgentRunEvent;
 import com.md.agentplatform.server.trace.AgentRunEventTranslator;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
-import com.md.agentplatform.server.trace.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;

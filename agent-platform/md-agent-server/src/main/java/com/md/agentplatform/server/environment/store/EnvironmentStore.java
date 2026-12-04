@@ -1,11 +1,11 @@
 package com.md.agentplatform.server.environment.store;
 
-import com.md.agentplatform.server.environment.store.entity.EnvGroupEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceConfigEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceBindingEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvironmentEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceConfigEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceBindingEntity;
+import com.md.agentplatform.model.environment.entity.EnvironmentEntity;
 
 import java.util.List;
 

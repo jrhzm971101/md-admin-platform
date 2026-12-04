@@ -2,7 +2,7 @@ package com.md.agentplatform.controller.session;
 
 // 测试与被测控制器同包同模块：控制器改了而契约测试没跟上，在模块边界上直接可见。
 import com.md.agentplatform.server.session.AgentSessionAdminService;
-import com.md.agentplatform.server.session.AgentSessionViews;
+import com.md.agentplatform.model.session.response.AgentSessionViews;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.reactive.server.WebTestClient;
 

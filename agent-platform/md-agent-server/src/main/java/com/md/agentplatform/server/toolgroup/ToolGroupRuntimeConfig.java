@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.toolgroup;
 
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
+
 import java.util.List;
 
 /**

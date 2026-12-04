@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.permission;
 
+import com.md.agentplatform.model.permission.response.AgentPermissionView;
+
 import io.agentscope.core.permission.PermissionContextState;
 
 import java.util.List;

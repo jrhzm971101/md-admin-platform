@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.messaging.render;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.server.messaging.BotPlatform;
 import com.md.agentplatform.server.messaging.InboundMessage;
 import org.junit.jupiter.api.Test;

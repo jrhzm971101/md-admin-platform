@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.trace.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.trace.store.entity.AgentRunEventEntity;
+import com.md.agentplatform.model.trace.entity.AgentRunEventEntity;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;

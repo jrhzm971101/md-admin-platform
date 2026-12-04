@@ -1,14 +1,14 @@
 package com.md.agentplatform.server.environment;
 
-import com.md.agentplatform.server.environment.EnvironmentViews.EnvironmentDetail;
-import com.md.agentplatform.server.environment.EnvironmentViews.EnvironmentRow;
-import com.md.agentplatform.server.environment.EnvironmentViews.SaveRequest;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentDetail;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentRow;
+import com.md.agentplatform.model.environment.request.EnvironmentSaveRequest;
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvInstanceBindingEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvironmentEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvInstanceBindingEntity;
+import com.md.agentplatform.model.environment.entity.EnvironmentEntity;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -70,7 +70,7 @@ class EnvironmentAdminServiceBindingTest {
                 instance("default", "默认", 0),
                 instance("backup", "备用", 10)));
 
-        SaveRequest body = new SaveRequest(null, "喀麦隆 UAT", null, true, 0,
+        EnvironmentSaveRequest body = new EnvironmentSaveRequest(null, "喀麦隆 UAT", null, true, 0,
                 Map.of(GROUP, List.of("backup")));
         assertTrue(service.save(ENV, body, "console"));
 

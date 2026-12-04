@@ -3,7 +3,7 @@ package com.md.agentplatform.server.resource;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
 import com.md.agentplatform.server.resource.impl.ResourceLifecycleServiceImpl;
 import org.junit.jupiter.api.Test;
 

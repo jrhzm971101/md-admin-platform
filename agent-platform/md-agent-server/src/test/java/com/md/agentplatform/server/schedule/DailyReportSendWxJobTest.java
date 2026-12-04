@@ -7,7 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
 import io.agentscope.core.ReActAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

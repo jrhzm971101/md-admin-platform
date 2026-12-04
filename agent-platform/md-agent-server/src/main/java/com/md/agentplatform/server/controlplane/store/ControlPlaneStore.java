@@ -1,13 +1,18 @@
 package com.md.agentplatform.server.controlplane.store;
 
-import com.md.agentplatform.server.controlplane.store.entity.AgentEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
-import com.md.agentplatform.server.controlplane.store.entity.WorkflowEntity;
-import com.md.agentplatform.server.workflow.WorkflowSpec;
+
+import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
+import com.md.agentplatform.model.channel.model.ChannelDefinitionBundle;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
+
+import com.md.agentplatform.model.agent.entity.AgentEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.entity.ModelEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
+import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
+import com.md.agentplatform.model.workflow.model.WorkflowSpec;
 import io.agentscope.core.skill.AgentSkill;
 
 import java.util.List;

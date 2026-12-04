@@ -4,7 +4,7 @@ import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.server.resource.ResourceAdminException;
 import com.md.agentplatform.server.resource.ResourceLifecycleService;
 import org.springframework.stereotype.Service;

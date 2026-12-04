@@ -1,8 +1,8 @@
 package com.md.agentplatform.server.resource;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
-import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
-import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
+import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
+import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
 import reactor.core.publisher.Mono;
 

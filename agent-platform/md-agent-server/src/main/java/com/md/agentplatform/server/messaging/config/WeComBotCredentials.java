@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.messaging.config;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+
 import java.util.Map;
 
 /**
@@ -31,7 +34,7 @@ public record WeComBotCredentials(String botId, String secret) {
      * 从库里的凭据 Map 翻译。
      *
      * <p>key 必须与 {@code WeComBotChannelFactory} 的 {@link
-     * com.md.agentplatform.server.channel.ChannelPropertySpec} 逐字一致，
+     * com.md.agentplatform.model.channel.model.ChannelPropertySpec} 逐字一致，
      * 否则现象是"页面明明填了、装配却说没填"。
      */
     public static WeComBotCredentials from(Map<String, Object> properties) {

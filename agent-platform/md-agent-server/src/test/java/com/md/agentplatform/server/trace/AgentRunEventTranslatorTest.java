@@ -1,5 +1,11 @@
 package com.md.agentplatform.server.trace;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.response.AgentRunEvent;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;

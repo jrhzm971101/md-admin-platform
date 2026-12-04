@@ -2,8 +2,8 @@ package com.md.agentplatform.server.resource.impl;
 
 import com.md.agentplatform.server.controlplane.MiddlewareCatalog;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
-import com.md.agentplatform.server.resource.MiddlewareChainView;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+import com.md.agentplatform.model.resource.response.MiddlewareChainView;
 import com.md.agentplatform.server.resource.MiddlewareQueryService;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;

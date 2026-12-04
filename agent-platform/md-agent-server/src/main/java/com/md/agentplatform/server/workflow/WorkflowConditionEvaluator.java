@@ -1,6 +1,8 @@
 package com.md.agentplatform.server.workflow;
 
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
+import com.md.agentplatform.model.alert.request.Text;
+
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 
 import java.util.ArrayList;
 import java.util.List;

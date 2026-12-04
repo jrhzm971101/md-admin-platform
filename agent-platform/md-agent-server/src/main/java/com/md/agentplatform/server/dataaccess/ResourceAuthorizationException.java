@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.dataaccess;
 
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+
 /** 平台权限或数据资源范围不满足。 */
 public class ResourceAuthorizationException extends RuntimeException {
 

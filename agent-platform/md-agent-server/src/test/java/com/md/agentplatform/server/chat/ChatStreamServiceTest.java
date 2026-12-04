@@ -1,5 +1,10 @@
 package com.md.agentplatform.server.chat;
 
+import com.md.agentplatform.model.alert.request.Text;
+
+import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ToolApprovalView;
+
 import com.md.agentplatform.server.agent.AgentManager;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;

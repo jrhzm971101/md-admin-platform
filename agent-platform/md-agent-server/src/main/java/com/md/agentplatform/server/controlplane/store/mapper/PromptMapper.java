@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.controlplane.store.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
+import com.md.agentplatform.model.resource.entity.PromptEntity;
 import org.apache.ibatis.annotations.Mapper;
 
 /**

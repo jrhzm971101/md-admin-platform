@@ -2,9 +2,9 @@ package com.md.agentplatform.server.environment;
 
 import com.md.agentplatform.server.environment.EnvironmentDefaults.GroupSeed;
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupInstanceEntity;
-import com.md.agentplatform.server.environment.store.entity.EnvGroupKeyEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
+import com.md.agentplatform.model.environment.entity.EnvGroupKeyEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;

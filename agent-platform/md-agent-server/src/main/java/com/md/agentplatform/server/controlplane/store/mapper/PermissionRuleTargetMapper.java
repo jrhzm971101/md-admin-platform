@@ -1,6 +1,6 @@
 package com.md.agentplatform.server.controlplane.store.mapper;
 
-import com.md.agentplatform.server.controlplane.store.entity.PermissionRuleTargetEntity;
+import com.md.agentplatform.model.permission.entity.PermissionRuleTargetEntity;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;

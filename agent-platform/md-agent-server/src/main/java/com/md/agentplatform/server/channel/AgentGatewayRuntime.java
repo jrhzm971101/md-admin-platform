@@ -1,7 +1,11 @@
 package com.md.agentplatform.server.channel;
 
+import com.md.agentplatform.model.channel.response.ManagedGateway;
+
+import com.md.agentplatform.model.channel.model.RouteDecision;
+
 import com.md.agentplatform.server.agent.AgentManager;
-import com.md.agentplatform.server.controlplane.store.entity.GatewayEntity;
+import com.md.agentplatform.model.channel.entity.GatewayEntity;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.gateway.ChannelManager;

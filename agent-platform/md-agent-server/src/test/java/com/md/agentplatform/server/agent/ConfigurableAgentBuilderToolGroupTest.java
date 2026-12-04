@@ -1,6 +1,10 @@
 package com.md.agentplatform.server.agent;
 
-import com.md.agentplatform.server.toolgroup.ToolGroupSpec;
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
+import com.md.agentplatform.model.agent.model.ToolMeta;
+
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.tool.SkillToolGroup;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolGroup;

@@ -1,11 +1,13 @@
 package com.md.agentplatform.server.channel;
 
+import com.md.agentplatform.model.channel.model.RouteDecision;
+
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.md.agentplatform.server.agent.AgentManager;
-import com.md.agentplatform.server.controlplane.store.entity.GatewayEntity;
+import com.md.agentplatform.model.channel.entity.GatewayEntity;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.InboundMessage;

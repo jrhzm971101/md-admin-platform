@@ -1,18 +1,18 @@
 package com.md.agentplatform.controller.environment;
 
+
 import com.md.agentplatform.server.environment.EnvironmentAdminService;
 import com.md.agentplatform.server.environment.EnvironmentCatalog;
-import com.md.agentplatform.server.environment.EnvironmentViews;
-import com.md.agentplatform.server.environment.EnvironmentViews.EnvironmentRow;
-import com.md.agentplatform.server.environment.EnvironmentViews.GroupSaveRequest;
-import com.md.agentplatform.server.environment.EnvironmentViews.GroupTemplate;
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceDetail;
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceRow;
-import com.md.agentplatform.server.environment.EnvironmentViews.InstanceSaveRequest;
-import com.md.agentplatform.server.environment.EnvironmentViews.SaveRequest;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentRow;
+import com.md.agentplatform.model.environment.request.EnvironmentGroupSaveRequest;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.GroupTemplate;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.InstanceDetail;
+import com.md.agentplatform.model.environment.response.EnvironmentViews.InstanceRow;
+import com.md.agentplatform.model.environment.request.EnvironmentInstanceSaveRequest;
+import com.md.agentplatform.model.environment.request.EnvironmentSaveRequest;
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -117,7 +117,7 @@ public class EnvironmentController {
     }
 
     @PostMapping("/environments")
-    public Mono<ResponseEntity<?>> create(@RequestBody SaveRequest body,
+    public Mono<ResponseEntity<?>> create(@RequestBody EnvironmentSaveRequest body,
                                           @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> admin.create(body, operator(operator))
                 ? ResponseEntity.ok(Map.of("envCode", body.envCode().trim(), "created", true))
@@ -127,7 +127,7 @@ public class EnvironmentController {
     /** 路径上的 envCode 是权威：body 里的 envCode 只用于展示（改名 = 删除 + 新建）。 */
     @PutMapping("/environments/{envCode}")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'ENVIRONMENT', #envCode)")
-    public Mono<ResponseEntity<?>> save(@PathVariable String envCode, @RequestBody SaveRequest body,
+    public Mono<ResponseEntity<?>> save(@PathVariable String envCode, @RequestBody EnvironmentSaveRequest body,
                                         @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> admin.save(envCode, body, operator(operator))
                 ? ResponseEntity.ok(Map.of("envCode", envCode, "saved", true))
@@ -174,7 +174,7 @@ public class EnvironmentController {
     @PostMapping("/env-groups/{groupCode}/instances/{instanceCode}")
     public Mono<ResponseEntity<?>> createInstance(@PathVariable String groupCode,
                                                   @PathVariable String instanceCode,
-                                                  @RequestBody InstanceSaveRequest body) {
+                                                  @RequestBody EnvironmentInstanceSaveRequest body) {
         return blocking(() -> {
             if (store.findGroup(groupCode) == null) {
                 return groupNotFound(groupCode);
@@ -188,7 +188,7 @@ public class EnvironmentController {
     @PutMapping("/env-groups/{groupCode}/instances/{instanceCode}")
     public Mono<ResponseEntity<?>> saveInstance(@PathVariable String groupCode,
                                                 @PathVariable String instanceCode,
-                                                @RequestBody InstanceSaveRequest body) {
+                                                @RequestBody EnvironmentInstanceSaveRequest body) {
         return blocking(() -> admin.saveInstance(groupCode, instanceCode, body)
                 ? ResponseEntity.ok(Map.of("instanceCode", instanceCode.trim(), "saved", true))
                 : instanceNotFound(groupCode, instanceCode));
@@ -212,14 +212,14 @@ public class EnvironmentController {
     }
 
     @PostMapping("/env-groups")
-    public Mono<ResponseEntity<?>> createGroup(@RequestBody GroupSaveRequest body) {
+    public Mono<ResponseEntity<?>> createGroup(@RequestBody EnvironmentGroupSaveRequest body) {
         return blocking(() -> admin.createGroup(body)
                 ? ResponseEntity.ok(Map.of("groupCode", body.groupCode().trim(), "created", true))
                 : conflict("group_code 已存在: " + body.groupCode()));
     }
 
     @PutMapping("/env-groups/{groupCode}")
-    public Mono<ResponseEntity<?>> saveGroup(@PathVariable String groupCode, @RequestBody GroupSaveRequest body) {
+    public Mono<ResponseEntity<?>> saveGroup(@PathVariable String groupCode, @RequestBody EnvironmentGroupSaveRequest body) {
         return blocking(() -> {
             EnvironmentAdminService.GroupSaveResult result = admin.saveGroup(groupCode, body);
             return result == null ? groupNotFound(groupCode) : ResponseEntity.ok(result);

@@ -2,9 +2,9 @@ package com.md.agentplatform.controller.permission;
 
 import com.md.agentplatform.server.permission.PermissionRuleAdminService;
 import com.md.agentplatform.server.permission.PermissionRuleReloadService;
-import com.md.agentplatform.server.permission.PermissionRuleTargetRef;
-import com.md.agentplatform.server.permission.PermissionRuleUpsert;
-import com.md.agentplatform.server.permission.PermissionRuleView;
+import com.md.agentplatform.model.permission.model.PermissionRuleTargetRef;
+import com.md.agentplatform.model.permission.request.PermissionRuleUpsert;
+import com.md.agentplatform.model.permission.response.PermissionRuleView;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;

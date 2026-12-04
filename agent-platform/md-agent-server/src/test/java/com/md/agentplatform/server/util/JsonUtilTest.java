@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.util;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 

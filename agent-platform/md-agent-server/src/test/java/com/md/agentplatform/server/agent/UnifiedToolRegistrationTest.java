@@ -1,6 +1,11 @@
 package com.md.agentplatform.server.agent;
 
-import com.md.agentplatform.server.permission.AgentPermissionView;
+import com.md.agentplatform.model.agent.model.AgentDefinition;
+
+import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+
+import com.md.agentplatform.model.permission.response.AgentPermissionView;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.permission.PermissionContextState;

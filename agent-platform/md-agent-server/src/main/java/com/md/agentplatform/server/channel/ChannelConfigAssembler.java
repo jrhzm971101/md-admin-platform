@@ -1,7 +1,7 @@
 package com.md.agentplatform.server.channel;
 
-import com.md.agentplatform.server.controlplane.store.entity.ChannelBindingEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
+import com.md.agentplatform.model.channel.entity.ChannelBindingEntity;
+import com.md.agentplatform.model.channel.entity.ChannelEntity;
 import io.agentscope.harness.agent.gateway.channel.ChannelBinding;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
 import io.agentscope.harness.agent.gateway.channel.DmScope;

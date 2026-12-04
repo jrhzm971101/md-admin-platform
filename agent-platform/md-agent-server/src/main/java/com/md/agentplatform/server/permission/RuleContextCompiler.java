@@ -1,9 +1,15 @@
 package com.md.agentplatform.server.permission;
 
-import com.md.agentplatform.server.agent.AgentDefinition;
+import com.md.agentplatform.model.permission.model.PermissionRuleTargetRef;
+import com.md.agentplatform.model.permission.response.AgentPermissionView;
+import com.md.agentplatform.model.permission.response.PermissionRuleMatchView;
+import com.md.agentplatform.model.permission.response.PermissionRuleView;
+import com.md.agentplatform.model.permission.response.ToolPermissionView;
+
+import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.ToolCatalog;
-import com.md.agentplatform.server.agent.ToolMeta;
-import com.md.agentplatform.server.toolgroup.ToolGroupSpec;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionContextState;
 import io.agentscope.core.permission.PermissionMode;

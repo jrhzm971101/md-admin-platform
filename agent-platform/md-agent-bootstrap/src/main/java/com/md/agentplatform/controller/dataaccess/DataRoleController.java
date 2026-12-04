@@ -1,8 +1,9 @@
 package com.md.agentplatform.controller.dataaccess;
 
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
+import com.md.agentplatform.model.dataaccess.request.DataRoleUpsertRequest;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.server.dataaccess.DataRoleAdminService;
-import com.md.agentplatform.server.dataaccess.DataRoleViews;
+import com.md.agentplatform.model.dataaccess.response.DataRoleViews;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -54,7 +55,7 @@ public class DataRoleController {
 
     @PostMapping
     public Mono<ResponseEntity<?>> create(
-            @RequestBody DataRoleViews.RoleUpsert body,
+            @RequestBody DataRoleUpsertRequest body,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             try {
@@ -72,7 +73,7 @@ public class DataRoleController {
     @PutMapping("/{roleKey}")
     public Mono<ResponseEntity<?>> update(
             @PathVariable String roleKey,
-            @RequestBody DataRoleViews.RoleUpsert body,
+            @RequestBody DataRoleUpsertRequest body,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             try {

@@ -1,7 +1,8 @@
 package com.md.agentplatform.server.trace.store;
 
-import com.md.agentplatform.server.trace.store.entity.AgentRunEntity;
-import com.md.agentplatform.server.trace.store.entity.AgentRunEventEntity;
+
+import com.md.agentplatform.model.trace.entity.AgentRunEntity;
+import com.md.agentplatform.model.trace.entity.AgentRunEventEntity;
 
 import java.util.List;
 

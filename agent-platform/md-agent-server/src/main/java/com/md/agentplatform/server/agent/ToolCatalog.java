@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.agent;
 
+import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import io.agentscope.core.tool.AgentTool;

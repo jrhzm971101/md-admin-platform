@@ -1,13 +1,16 @@
 package com.md.agentplatform.server.toolgroup;
 
+import com.md.agentplatform.model.toolgroup.request.ToolGroupUpsertRequest;
+import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
+import com.md.agentplatform.model.toolgroup.response.ToolGroupViews;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.server.agent.ToolCatalog;
-import com.md.agentplatform.server.agent.ToolMeta;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
-import com.md.agentplatform.server.controlplane.store.entity.AgentToolGroupEntity;
-import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ToolGroupEntity;
-import com.md.agentplatform.server.controlplane.store.entity.ToolGroupMemberEntity;
+import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
+import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
+import com.md.agentplatform.model.toolgroup.entity.ToolGroupEntity;
+import com.md.agentplatform.model.toolgroup.entity.ToolGroupMemberEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentToolGroupMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.SkillMetaMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.ToolGroupMapper;
@@ -103,7 +106,7 @@ public class ToolGroupAdminService {
      * @return false = groupKey 已存在
      */
     @Transactional
-    public boolean create(ToolGroupViews.ToolGroupUpsert input, String operator) {
+    public boolean create(ToolGroupUpsertRequest input, String operator) {
         Normalized normalized = normalizeAndValidate(input, null);
         if (groupMapper.selectById(normalized.groupKey()) != null) {
             return false;
@@ -133,7 +136,7 @@ public class ToolGroupAdminService {
      * @return false = 目标工具组不存在
      */
     @Transactional
-    public boolean update(String groupKey, ToolGroupViews.ToolGroupUpsert input, String operator) {
+    public boolean update(String groupKey, ToolGroupUpsertRequest input, String operator) {
         String key = normalizeKey(groupKey);
         if (key == null || groupMapper.selectById(key) == null) {
             return false;
@@ -290,7 +293,7 @@ public class ToolGroupAdminService {
         return grouped;
     }
 
-    private Normalized normalizeAndValidate(ToolGroupViews.ToolGroupUpsert input, String authoritativeKey) {
+    private Normalized normalizeAndValidate(ToolGroupUpsertRequest input, String authoritativeKey) {
         if (input == null) {
             throw new ControlPlaneValidationException("工具组请求体不能为空");
         }

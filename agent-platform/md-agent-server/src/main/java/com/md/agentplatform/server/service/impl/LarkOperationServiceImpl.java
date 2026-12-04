@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.service.impl;
 
+import com.md.agentplatform.model.alert.request.Text;
+
 import com.md.agentplatform.model.agent.tool.CreateDocRequest;
 import com.md.agentplatform.model.agent.tool.CreateDocRsp;
 import com.md.agentplatform.model.agent.tool.ReplayMsgRequest;
