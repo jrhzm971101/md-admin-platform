@@ -117,6 +117,5 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform \
 ## 6. 当前边界
 
 本步只完成配置模型和 REACT 守卫开关，不改变 HARNESS 官方上下文组件的装配边界。
-`contextPolicyMode=OFF` 对 HARNESS 的完整语义仍属于后续步骤。REACT/HARNESS
-配置解析已在 Step 3 收口到 `ContextPolicyResolver`；当前仍不能把该字段理解为
-“关闭 HARNESS 的全部压缩与记忆能力”。
+`contextPolicyMode=OFF` 对 HARNESS 已在 Step 4 明确为非法配置：保存时拒绝，
+旧快照装配时安全回落为 `DEFAULT`。REACT 仍允许使用 `OFF` 关闭平台额外守卫。

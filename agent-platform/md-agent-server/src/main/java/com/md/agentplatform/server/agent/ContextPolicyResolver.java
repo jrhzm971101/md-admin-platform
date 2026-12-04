@@ -3,6 +3,8 @@ package com.md.agentplatform.server.agent;
 import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.agent.model.ContextPolicyMode;
 import com.md.agentplatform.model.agent.model.MemoryFlushMode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.Map;
@@ -24,6 +26,8 @@ import java.util.Objects;
  */
 public final class ContextPolicyResolver {
 
+    private static final Logger log = LoggerFactory.getLogger(ContextPolicyResolver.class);
+
     public static final long DEFAULT_MEMORY_FLUSH_INTERVAL_MS = Duration.ofMinutes(10).toMillis();
 
     private ContextPolicyResolver() {
@@ -31,42 +35,65 @@ public final class ContextPolicyResolver {
 
     public static EffectiveContextPolicy resolve(AgentDefinition def) {
         Objects.requireNonNull(def, "def");
+        ContextPolicyMode policyMode = effectiveMode(def);
+        MemoryFlush memoryFlush = resolveMemoryFlush(def, policyMode);
         return new EffectiveContextPolicy(
-                guardEnabled(def),
+                policyMode,
+                policyMode != ContextPolicyMode.OFF && def.getType() == AgentDefinition.Type.REACT,
                 positiveOrNull(def.getMaxContextTokens()),
                 Boolean.TRUE.equals(def.getCompactionDisabled()),
                 hasCompactionConfig(def),
-                hasMemoryConfig(def),
-                resolveMemoryFlush(def),
+                hasMemoryConfig(def) || memoryFlush != null,
+                memoryFlush,
                 Boolean.TRUE.equals(def.getEvictDisabled()),
                 hasEvictConfig(def),
                 firstNonBlank(def.getCompactionModelRef(), def.getAuxiliaryModelRef()),
                 firstNonBlank(def.getMemoryModelRef(), def.getAuxiliaryModelRef()));
     }
 
-    private static boolean guardEnabled(AgentDefinition def) {
-        return def.getType() == AgentDefinition.Type.REACT
-                && def.getContextPolicyMode() != ContextPolicyMode.OFF;
+    /**
+     * HARNESS 的上下文安全能力不能被配置为完全关闭。存量快照里如果出现 OFF，
+     * 装配时安全回落为 DEFAULT；保存入口会由控制面校验直接拒绝。
+     */
+    private static ContextPolicyMode effectiveMode(AgentDefinition def) {
+        ContextPolicyMode mode = def.getContextPolicyMode() == null
+                ? ContextPolicyMode.DEFAULT
+                : def.getContextPolicyMode();
+        if (def.getType() == AgentDefinition.Type.HARNESS && mode == ContextPolicyMode.OFF) {
+            log.warn("[Agent] {} 是 HARNESS，contextPolicyMode=OFF 不安全，装配时按 DEFAULT 处理",
+                    def.getName());
+            return ContextPolicyMode.DEFAULT;
+        }
+        return mode;
     }
 
     /**
      * 显式 flush_trigger 使用原来的完全优先级；否则读取简化字段。
      *
-     * <p>这里不替 HARNESS 凭空设置默认 trigger。只有数据库里存在 Memory 行，
-     * 迁移后的 memory_flush_mode=THROTTLED 才会进入这里；没有 Memory 行仍保持
-     * 「不向框架传 MemoryConfig」的原有边界。第 4 步再决定 HARNESS 的完整默认策略。
+     * <p>HARNESS DEFAULT 在没有任何显式配置时注入 10 分钟节流；CUSTOM 保持框架默认。
+     * 旧版 flush_trigger 仍然优先，保证存量 Agent 行为不被简化字段覆盖。
      */
     static MemoryFlush resolveMemoryFlush(AgentDefinition def) {
+        return resolveMemoryFlush(def, effectiveMode(def));
+    }
+
+    private static MemoryFlush resolveMemoryFlush(AgentDefinition def, ContextPolicyMode policyMode) {
         MemoryFlush explicit = fromExplicitTrigger(def.getFlushTrigger());
         if (explicit != null) {
             return explicit;
         }
 
-        MemoryFlushMode mode = def.getMemoryFlushMode();
-        if (mode == null) {
+        MemoryFlushMode flushMode = def.getMemoryFlushMode();
+        if (flushMode == null) {
+            if (def.getType() == AgentDefinition.Type.HARNESS
+                    && policyMode == ContextPolicyMode.DEFAULT) {
+                return new MemoryFlush(
+                        MemoryFlush.Mode.THROTTLED,
+                        DEFAULT_MEMORY_FLUSH_INTERVAL_MS);
+            }
             return null;
         }
-        return switch (mode) {
+        return switch (flushMode) {
             case ALWAYS -> new MemoryFlush(MemoryFlush.Mode.ALWAYS, 0L);
             case COMPACTION_ONLY -> new MemoryFlush(MemoryFlush.Mode.NEVER, 0L);
             case THROTTLED -> {
@@ -143,6 +170,7 @@ public final class ContextPolicyResolver {
 
     /** Builder 的唯一上下文装配输入。 */
     public record EffectiveContextPolicy(
+            ContextPolicyMode contextPolicyMode,
             boolean reactGuardEnabled,
             Integer maxContextTokens,
             boolean compactionDisabled,

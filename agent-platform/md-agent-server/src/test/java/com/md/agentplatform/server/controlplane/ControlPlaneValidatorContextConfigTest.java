@@ -87,6 +87,20 @@ class ControlPlaneValidatorContextConfigTest {
         assertDoesNotThrow(() -> validator.validate(bundle));
     }
 
+    @Test
+    void rejectsHarnessOffPolicy() {
+        AgentDefinitionBundle bundle = harnessBundle();
+        AgentRuntimeEntity runtime = new AgentRuntimeEntity();
+        runtime.setContextPolicyMode("OFF");
+        bundle.setRuntime(runtime);
+
+        ControlPlaneValidationException error = assertThrows(
+                ControlPlaneValidationException.class,
+                () -> validator.validate(bundle));
+
+        assertTrue(error.getMessage().contains("不允许关闭上下文保护"));
+    }
+
     private static AgentDefinitionBundle harnessBundle() {
         AgentEntity agent = new AgentEntity();
         agent.setAgentName("config-validation-test");

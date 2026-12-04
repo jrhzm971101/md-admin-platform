@@ -18,11 +18,15 @@ class ContextPolicyResolverTest {
     @Test
     void reactGuardFollowsModeAndDropsNonPositiveBudget() {
         AgentDefinition react = react(ContextPolicyMode.DEFAULT, 32_000);
-        assertTrue(ContextPolicyResolver.resolve(react).reactGuardEnabled());
+        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(react);
+        assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
+        assertTrue(policy.reactGuardEnabled());
         assertEquals(32_000, ContextPolicyResolver.resolve(react).maxContextTokens());
 
         react.setContextPolicyMode(ContextPolicyMode.OFF);
-        assertFalse(ContextPolicyResolver.resolve(react).reactGuardEnabled());
+        policy = ContextPolicyResolver.resolve(react);
+        assertEquals(ContextPolicyMode.OFF, policy.contextPolicyMode());
+        assertFalse(policy.reactGuardEnabled());
 
         react.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         react.setMaxContextTokens(0);
@@ -37,7 +41,39 @@ class ContextPolicyResolverTest {
         harness.setType(AgentDefinition.Type.HARNESS);
         harness.setContextPolicyMode(ContextPolicyMode.DEFAULT);
 
-        assertFalse(ContextPolicyResolver.resolve(harness).reactGuardEnabled());
+        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(harness);
+        assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
+        assertFalse(policy.reactGuardEnabled());
+        assertTrue(policy.memoryConfigured());
+        assertEquals(
+                ContextPolicyResolver.MemoryFlush.Mode.THROTTLED,
+                policy.memoryFlush().mode());
+        assertEquals(
+                ContextPolicyResolver.DEFAULT_MEMORY_FLUSH_INTERVAL_MS,
+                policy.memoryFlush().intervalMs());
+    }
+
+    @Test
+    void harnessOffFallsBackToDefaultSafely() {
+        AgentDefinition harness = new AgentDefinition();
+        harness.setName("legacy-harness-off");
+        harness.setType(AgentDefinition.Type.HARNESS);
+        harness.setContextPolicyMode(ContextPolicyMode.OFF);
+
+        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(harness);
+        assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
+        assertTrue(policy.memoryConfigured());
+    }
+
+    @Test
+    void customHarnessWithoutFlushConfigKeepsFrameworkDefault() {
+        AgentDefinition harness = new AgentDefinition();
+        harness.setType(AgentDefinition.Type.HARNESS);
+        harness.setContextPolicyMode(ContextPolicyMode.CUSTOM);
+
+        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(harness);
+        assertFalse(policy.memoryConfigured());
+        assertNull(policy.memoryFlush());
     }
 
     @Test
@@ -91,13 +127,13 @@ class ContextPolicyResolverTest {
     }
 
     @Test
-    void noMemoryConfigKeepsFrameworkDefaultForHarness() {
+    void defaultHarnessAppliesPlatformMemoryDefault() {
         AgentDefinition definition = new AgentDefinition();
         definition.setType(AgentDefinition.Type.HARNESS);
 
         ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
-        assertFalse(policy.memoryConfigured());
-        assertNull(policy.memoryFlush());
+        assertTrue(policy.memoryConfigured());
+        assertEquals(ContextPolicyResolver.MemoryFlush.Mode.THROTTLED, policy.memoryFlush().mode());
     }
 
     @Test

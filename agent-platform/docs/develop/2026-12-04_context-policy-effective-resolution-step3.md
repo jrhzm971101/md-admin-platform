@@ -105,8 +105,8 @@ COMPACTION_ONLY -> never()
 
 ## 7. 当前边界
 
-本步仍不改变 HARNESS `OFF / DEFAULT / CUSTOM` 的最终行为语义，
-只是把该行为未来需要依赖的解析入口集中起来。HARNESS 的完整装配收口属于 Step 4。
+本步不改变 HARNESS `OFF / DEFAULT / CUSTOM` 的最终行为语义，只集中解析入口。
+Step 4 已在此基础上补齐 HARNESS 的安全默认值和前端配置收敛。
 
 ## 8. 验证
 

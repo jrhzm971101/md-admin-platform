@@ -195,6 +195,9 @@ public class ControlPlaneValidator {
             // HARNESS 链不读 REACT 独有的四项。这四项现在同住 md_agent_runtime
             //（2026-09-22 迁移的结果），所以判据也从两个域收敛到一个域 —— 少一处会漂移的地方。
             if (runtime != null) {
+                if ("OFF".equalsIgnoreCase(runtime.getContextPolicyMode())) {
+                    problems.add("HARNESS agent 不允许关闭上下文保护（context-policy-mode=OFF）");
+                }
                 if (runtime.getDynamicSkillsEnabled() != null) {
                     problems.add("HARNESS agent 不应配置 dynamic-skills-enabled（REACT 专有）");
                 }

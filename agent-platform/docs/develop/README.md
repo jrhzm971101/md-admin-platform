@@ -81,6 +81,7 @@
 | 12-04 | [`2026-12-04_react-context-guard-middleware.md`](2026-12-04_react-context-guard-middleware.md) | 普通 REACT 上下文硬上界：工具结果裁剪、轮次删除与 overflow 重试 |
 | 12-04 | [`2026-12-04_context-policy-config-step2.md`](2026-12-04_context-policy-config-step2.md) | 上下文管理 Step 2：简化数据库字段、辅助模型回退与记忆 Flush 配置 |
 | 12-04 | [`2026-12-04_context-policy-effective-resolution-step3.md`](2026-12-04_context-policy-effective-resolution-step3.md) | 上下文管理 Step 3：统一生效策略、模型优先级与交叉字段校验 |
+| 12-04 | [`2026-12-04_harness-context-policy-step4.md`](2026-12-04_harness-context-policy-step4.md) | 上下文管理 Step 4：HARNESS 安全策略、默认 Flush 与前端配置收敛 |
 
 ## 跨阶段资料
 
