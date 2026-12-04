@@ -30,6 +30,20 @@ public class AgentPlatformProperties {
     private String workspaceRoot = ".workspace";
 
     /**
+     * 当前应用实例的执行 owner 标识。
+     *
+     * <p>留空时自动生成 `hostname-pid-random`，每次进程重启都会换新值。
+     * 多环境如果要让实例身份和发布系统一致，可以显式配置。
+     */
+    private String instanceId = "";
+
+    /** 单次 run 的执行租约时长（毫秒）。 */
+    private long runLeaseMs = 30_000;
+
+    /** run 心跳续租间隔（毫秒）；实现会把它限制为不超过租约时长的一半。 */
+    private long runHeartbeatMs = 10_000;
+
+    /**
      * 卡单日报定时任务要用的 prompt-key（对应 {@code md_prompt.prompt_key}）。
      *
      * <p>改造前这里指的是 Nacos AI 中心里发布的 Prompt；Nacos 那条读取路径已废弃，

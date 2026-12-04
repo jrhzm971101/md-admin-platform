@@ -127,16 +127,21 @@ class AgentRunExecutionStateMachineTest {
     }
 
     @Test
-    void approvalCannotJumpDirectlyToCancelledOrOrphaned() {
+    void approvalCannotJumpDirectlyToCancelled() {
         AgentRunExecutionEntity cancelledJump = running();
         cancelledJump.waitForApproval(NOW + 1_000L);
         assertThrows(IllegalStateException.class,
                 () -> cancelledJump.markCancelled(NOW + 2_000L, "skip request"));
+    }
 
-        AgentRunExecutionEntity orphanJump = running();
-        orphanJump.waitForApproval(NOW + 1_000L);
-        assertThrows(IllegalStateException.class,
-                () -> orphanJump.markOrphaned(NOW + 2_000L, "not a running owner"));
+    @Test
+    void waitingApprovalCanBecomeOrphanedWhenOwnerDisappears() {
+        AgentRunExecutionEntity execution = running();
+        execution.waitForApproval(NOW + 1_000L);
+
+        execution.markOrphaned(NOW + 2_000L, "owner 失联");
+
+        assertEquals(AgentRunExecutionStatus.ORPHANED, execution.statusAsEnum());
     }
 
     @Test
@@ -152,7 +157,8 @@ class AgentRunExecutionStateMachineTest {
                         AgentRunExecutionStatus.RUNNING,
                         AgentRunExecutionStatus.CANCEL_REQUESTED,
                         AgentRunExecutionStatus.DONE,
-                        AgentRunExecutionStatus.FAILED),
+                        AgentRunExecutionStatus.FAILED,
+                        AgentRunExecutionStatus.ORPHANED),
                 AgentRunExecutionStatus.CANCEL_REQUESTED, EnumSet.of(
                         AgentRunExecutionStatus.CANCELLED,
                         AgentRunExecutionStatus.DONE,

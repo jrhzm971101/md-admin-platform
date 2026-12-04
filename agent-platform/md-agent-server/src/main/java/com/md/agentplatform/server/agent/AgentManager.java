@@ -5,6 +5,7 @@ import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.server.permission.RuleContextCompiler;
+import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -81,6 +82,10 @@ public class AgentManager {
     /** 最近一次 Agent 装配生成的权限策略；用于同步已有会话里持久化的旧 PermissionContext。 */
     @Autowired
     private RuleContextCompiler permissionCompiler;
+
+    /** 所有运行入口的统一执行协调器：会话租约、心跳、收尾与取消归属。 */
+    @Autowired
+    private AgentRunCoordinator runCoordinator;
 
     @PostConstruct
     void init() {
@@ -236,15 +241,34 @@ public class AgentManager {
         if (a == null) {
             throw new IllegalStateException("Agent 不存在: " + name);
         }
-        applySubagentPolicy(name, ctx);
-        syncPermissionContext(name, a, ctx);
-        if (a instanceof ReActAgent react) {
-            return react.streamEvents(msgs, ctx);
+        return runCoordinator.execute(
+                name,
+                ctx,
+                () -> {
+                    applySubagentPolicy(name, ctx);
+                    syncPermissionContext(name, a, ctx);
+                    if (a instanceof ReActAgent react) {
+                        return react.streamEvents(msgs, ctx);
+                    }
+                    if (a instanceof HarnessAgent harness) {
+                        return harness.streamEvents(msgs, ctx);
+                    }
+                    throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
+                },
+                () -> interruptForLeaseLoss(a, ctx));
+    }
+
+    private static void interruptForLeaseLoss(Agent agent, RuntimeContext ctx) {
+        if (ctx == null) {
+            return;
         }
-        if (a instanceof HarnessAgent harness) {
-            return harness.streamEvents(msgs, ctx);
+        if (agent instanceof ReActAgent react) {
+            react.interrupt(ctx.getUserId(), ctx.getSessionId());
+            return;
         }
-        throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
+        if (agent instanceof HarnessAgent harness) {
+            harness.interrupt(ctx.getUserId(), ctx.getSessionId());
+        }
     }
 
     /**

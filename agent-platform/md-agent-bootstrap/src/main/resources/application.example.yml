@@ -72,6 +72,9 @@ agent-platform:
   trace-stream-recovery-interval-ms: 5000
   trace-stream-heartbeat-ms: 15000
   chat-heartbeat-ms: 15000
+  instance-id: ${AGENT_INSTANCE_ID:}
+  run-lease-ms: ${RUN_LEASE_MS:30000}
+  run-heartbeat-ms: ${RUN_HEARTBEAT_MS:10000}
 
 # ── 检索（RRF 参数）──
 retrieval:

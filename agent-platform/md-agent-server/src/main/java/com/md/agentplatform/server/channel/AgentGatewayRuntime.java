@@ -5,6 +5,7 @@ import com.md.agentplatform.model.channel.response.ManagedGateway;
 import com.md.agentplatform.model.channel.model.RouteDecision;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import com.md.agentplatform.model.channel.entity.GatewayEntity;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -67,9 +68,13 @@ public class AgentGatewayRuntime {
 
     private final AgentManager agentManager;
     private final GatewaySettingsStore settingsStore;
+    private final AgentRunCoordinator runCoordinator;
 
     /** 装配结果；null = 未装配（原因在 {@link #snapshot} 里）。 */
     private volatile GatewayBootstrap bootstrap;
+
+    /** 官方 Gateway 的执行协调装饰器；对外只暴露这个实例。 */
+    private volatile Gateway coordinatedGateway;
 
     /** 路由求值器；兜底 agent 随每次装配更新。未装配时兜底为 "main"（一个几乎必然不存在的主键）。 */
     private volatile ChannelRouter router = new ChannelRouter(null);
@@ -77,9 +82,13 @@ public class AgentGatewayRuntime {
     private volatile ManagedGateway snapshot =
             new ManagedGateway(false, null, List.of(), null, "尚未装配", null);
 
-    public AgentGatewayRuntime(AgentManager agentManager, GatewaySettingsStore settingsStore) {
+    public AgentGatewayRuntime(
+            AgentManager agentManager,
+            GatewaySettingsStore settingsStore,
+            AgentRunCoordinator runCoordinator) {
         this.agentManager = agentManager;
         this.settingsStore = settingsStore;
+        this.runCoordinator = runCoordinator;
     }
 
     /**
@@ -120,6 +129,7 @@ public class AgentGatewayRuntime {
         // 先把旧 bootstrap 摘掉：装配失败时不能留着半旧的实例继续服务，
         // 否则页面显示"未装配"、实际还在按旧配置路由。
         this.bootstrap = null;
+        this.coordinatedGateway = null;
         this.router = new ChannelRouter(mainAgentId);
 
         if (managed.isEmpty()) {
@@ -142,6 +152,8 @@ public class AgentGatewayRuntime {
             // 一次性 startAll() 会启动"库里不存在"的通道（builder 里注册的那些）。
             GatewayBootstrap built = builder.mainAgent(mainAgentId).build();
             this.bootstrap = built;
+            this.coordinatedGateway = new CoordinatedGateway(
+                    built.gateway(), runCoordinator, managed, mainAgentId);
             log.info("网关已装配：mainAgent={} 纳管 {} 个 HARNESS agent: {}", mainAgentId, agentIds.size(), agentIds);
             return finish(true, mainAgentId, agentIds, null, now);
         } catch (RuntimeException e) {
@@ -158,8 +170,8 @@ public class AgentGatewayRuntime {
 
     /** 已装配的 gateway；未装配时为空（官方通道此时不能启动，见 OfficialChannelAdapter 注释）。 */
     public Optional<Gateway> gateway() {
-        GatewayBootstrap current = bootstrap;
-        return current == null ? Optional.empty() : Optional.of(current.gateway());
+        Gateway current = coordinatedGateway;
+        return current == null ? Optional.empty() : Optional.of(current);
     }
 
     /** 当前 bootstrap 的 ChannelManager；未装配时为空。 */

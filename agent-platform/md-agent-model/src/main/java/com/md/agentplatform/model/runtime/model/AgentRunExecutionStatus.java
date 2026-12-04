@@ -68,7 +68,8 @@ public enum AgentRunExecutionStatus {
             case WAITING_APPROVAL -> next == RUNNING
                     || next == CANCEL_REQUESTED
                     || next == DONE
-                    || next == FAILED;
+                    || next == FAILED
+                    || next == ORPHANED;
             case CANCEL_REQUESTED -> next == CANCELLED
                     || next == DONE
                     || next == FAILED;

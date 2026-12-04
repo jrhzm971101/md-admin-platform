@@ -8,7 +8,6 @@ import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.resource.entity.PromptEntity;
-import io.agentscope.core.ReActAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +18,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -128,14 +129,14 @@ class DailyReportSendWxJobTest {
     /**
      * agent 不在运行时里就不该往下走。
      *
-     * <p>没这一句的话，下一行是 {@code agent.call(...)} —— 抛的是 NPE，
+     * <p>没这一句的话，下一行会直接对 null agent 发流，
      * 再被同一段代码的 catch 兜成一条"定时任务执行异常"的堆栈；堆栈里不会出现
      * "是哪个 agent 不见了"，排查得从异常行反着读代码。
      */
     @Test
     void agent不存在时直接跳过并指名道姓() {
         ReflectionTestUtils.setField(job, "agentManager", agentManager);
-        when(agentManager.get("trading_anomaly_agent")).thenReturn(null);
+        when(agentManager.exists("trading_anomaly_agent")).thenReturn(false);
 
         job.run();
 
@@ -152,13 +153,15 @@ class DailyReportSendWxJobTest {
     @Test
     void prompt取不到时跳过且不调用agent() {
         ReflectionTestUtils.setField(job, "agentManager", agentManager);
-        ReActAgent agent = mock(ReActAgent.class);
-        when(agentManager.get("trading_anomaly_agent")).thenReturn(agent);
+        when(agentManager.exists("trading_anomaly_agent")).thenReturn(true);
         when(store.findPrompt(KEY)).thenReturn(null);
 
         job.run();
 
-        verifyNoInteractions(agent);
+        verify(agentManager, never()).stream(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyList(),
+                org.mockito.ArgumentMatchers.any());
         assertThat(messages(Level.WARN)).anySatisfy(msg -> assertThat(msg).contains("跳过"));
     }
 

@@ -7,6 +7,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import com.md.agentplatform.model.channel.entity.GatewayEntity;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.harness.agent.gateway.channel.ChannelConfig;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 /**
  * 路由落到「谁都没接住」那一层时，日志必须能自己解释自己。
@@ -126,7 +128,8 @@ class AgentGatewayRuntimeTest {
      */
     private static AgentGatewayRuntime runtimeWithMainAgent(String mainAgentId) {
         AgentGatewayRuntime runtime =
-                new AgentGatewayRuntime(stubAgentManager(), stubSettings(mainAgentId));
+                new AgentGatewayRuntime(
+                        stubAgentManager(), stubSettings(mainAgentId), mock(AgentRunCoordinator.class));
         runtime.reload();
         return runtime;
     }

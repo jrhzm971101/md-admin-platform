@@ -8,8 +8,8 @@ import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import com.xxl.job.core.handler.annotation.XxlJob;
-import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 卡单日报定时任务 —— 每天定点把「日报任务 prompt」交给 {@code trading_anomaly_agent} 跑一遍。
@@ -58,8 +59,7 @@ public class DailyReportSendWxJob {
     public void run() {
         log.info("[DailyReport] 定时任务开始执行");
 
-        ReActAgent tradingAnomalyAgent = (ReActAgent) agentManager.get(AGENT_NAME);
-        if (tradingAnomalyAgent == null) {
+        if (!agentManager.exists(AGENT_NAME)) {
             // 没有这一句的话，下一行会直接 NPE，再被下面的 catch 兜成一条"执行异常"的堆栈；
             // 而堆栈里不会出现"是哪个 agent 不见了"，排查得从异常行反着读代码。
             // 运行时的 agent 只来自控制面表 md_agent，
@@ -92,17 +92,23 @@ public class DailyReportSendWxJob {
         // 定时任务没有"调用方"能回执 id，日志里这行就是它与执行链路页之间唯一的桥。
         String runId = TraceRunIdGenerator.next();
         try {
-            Msg result = tradingAnomalyAgent.call(
-                    List.of(timeMsg, msg),
-                    RuntimeContext.builder()
-                            .sessionId("xxl-job-daily-repor-"
-                                    + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHH")))
-                            .userId("xxl-job")
-                            .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
-                            // 来源只影响观测页的筛选与展示，不参与任何业务判断。
-                            .put(AgentTraceRegistry.SOURCE_ATTR, AgentTraceRun.SOURCE_SCHEDULE)
-                            .build()
-            ).block();
+            RuntimeContext runtime = RuntimeContext.builder()
+                    .sessionId("xxl-job-daily-repor-"
+                            + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHH")))
+                    .userId("xxl-job")
+                    .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
+                    // 来源只影响观测页的筛选与展示，不参与任何业务判断。
+                    .put(AgentTraceRegistry.SOURCE_ATTR, AgentTraceRun.SOURCE_SCHEDULE)
+                    .build();
+            AtomicReference<Msg> resultRef = new AtomicReference<>();
+            agentManager.stream(AGENT_NAME, List.of(timeMsg, msg), runtime)
+                    .doOnNext(event -> {
+                        if (event instanceof AgentResultEvent resultEvent) {
+                            resultRef.set(resultEvent.getResult());
+                        }
+                    })
+                    .blockLast();
+            Msg result = resultRef.get();
 
             long elapsed = System.currentTimeMillis() - t0;
 

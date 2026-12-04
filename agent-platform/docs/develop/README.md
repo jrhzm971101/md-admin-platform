@@ -71,6 +71,12 @@
 | 12-03 | [`../../../.docs/develop/2026-12-03-agent-platform-management.md`](../../../.docs/develop/2026-12-03-agent-platform-management.md) | Agent 平台用户、角色、权限、工具审批与管理菜单 |
 | 12-03 | [`../../../.docs/develop/2026-12-03-agent-data-role-and-api-authorization.md`](../../../.docs/develop/2026-12-03-agent-data-role-and-api-authorization.md) | 平台角色/数据角色双层模型、资源授权与 API 校验 |
 
+## 2026-12-04 · 运行时可靠
+
+| 日期 | 文档 | 主题 |
+| --- | --- | --- |
+| 12-04 | [`2026-12-04_runtime-run-coordination-step2.md`](2026-12-04_runtime-run-coordination-step2.md) | 同会话串行化、owner 租约、心跳与异常/取消收尾 |
+
 ## 跨阶段资料
 
 - [`../agent-production-readiness.md`](../agent-production-readiness.md)：生产就绪检查清单

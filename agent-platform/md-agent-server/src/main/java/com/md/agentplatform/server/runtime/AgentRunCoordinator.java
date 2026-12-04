@@ -1,0 +1,275 @@
+package com.md.agentplatform.server.runtime;
+
+import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
+import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.trace.AgentTraceRegistry;
+import com.md.agentplatform.server.trace.TraceRunIdGenerator;
+import io.agentscope.core.agent.RuntimeContext;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+
+/**
+ * Agent run 的平台级执行协调器。
+ *
+ * <p>它位于所有 {@code AgentManager.stream} 调用的外层，负责：
+ * <ol>
+ *   <li>采集 {@code (agent,user,session)} 并抢占 MySQL 活跃会话键；</li>
+ *   <li>运行期间定时续租；</li>
+ *   <li>在正常完成 / 异常 / 下游取消时，先完成状态收口，再向调用方发终止信号；</li>
+ *   <li>租约确认丢失时通知调用方中断正在执行的 Agent。</li>
+ * </ol>
+ *
+ * <p>使用 {@link Flux#usingWhen} 而不是简单 {@code doFinally}：后者不会等待异步清理完成，
+ * 工作流下一节点可能在租约尚未释放时立即启动。{@code usingWhen} 的清理阶段会延迟
+ * onComplete / onError / cancel 的最终传播，使“流结束”和“租约已释放”具有同一时序含义。
+ */
+@Component
+public class AgentRunCoordinator {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentRunCoordinator.class);
+
+    private final AgentRunExecutionStore store;
+    private final AgentPlatformProperties properties;
+    private final AgentInstanceId instanceId;
+    private final ScheduledExecutorService heartbeatScheduler;
+
+    public AgentRunCoordinator(
+            AgentRunExecutionStore store,
+            AgentPlatformProperties properties,
+            AgentInstanceId instanceId) {
+        this.store = store;
+        this.properties = properties;
+        this.instanceId = instanceId;
+        this.heartbeatScheduler = Executors.newScheduledThreadPool(2, runnable -> {
+            Thread thread = new Thread(runnable, "agent-run-heartbeat");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    /**
+     * 包裹一次 Agent 事件流。
+     *
+     * @param leaseLost 当前 owner 确认失去租约时触发，调用方据此中断本地执行
+     */
+    public <T> Flux<T> execute(
+            String agentName,
+            RuntimeContext ctx,
+            Supplier<Flux<T>> streamFactory,
+            Runnable leaseLost) {
+        return Flux.usingWhen(
+                Mono.fromCallable(() -> acquire(agentName, ctx))
+                        .subscribeOn(Schedulers.boundedElastic()),
+                lease -> runWithLease(lease, ctx, streamFactory, leaseLost),
+                lease -> cleanupDone(lease),
+                (lease, error) -> cleanupFailed(lease, error),
+                lease -> cleanupCancelled(lease));
+    }
+
+    /**
+     * 包装一次 Mono 型调用。
+     *
+     * <p>不能把 Mono 转成 Flux 再取 first：first 会对上游发出 cancel，
+     * 协调器会因此把正常成功的调用收口成 CANCELLED。Mono 入口必须使用自己的 usingWhen。
+     */
+    public <T> Mono<T> executeMono(
+            String agentName,
+            RuntimeContext ctx,
+            Supplier<Mono<T>> callFactory,
+            Runnable leaseLost) {
+        return Mono.usingWhen(
+                Mono.fromCallable(() -> acquire(agentName, ctx))
+                        .subscribeOn(Schedulers.boundedElastic()),
+                lease -> runMonoWithLease(lease, ctx, callFactory, leaseLost),
+                lease -> cleanupDone(lease),
+                (lease, error) -> cleanupFailed(lease, error),
+                lease -> cleanupCancelled(lease));
+    }
+
+    private <T> Flux<T> runWithLease(
+            AgentRunExecutionEntity lease,
+            RuntimeContext ctx,
+            Supplier<Flux<T>> streamFactory,
+            Runnable leaseLost) {
+        AtomicBoolean terminating = new AtomicBoolean();
+        AtomicBoolean leaseLossHandled = new AtomicBoolean();
+        long intervalMs = heartbeatIntervalMs();
+        ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(
+                () -> renewLease(lease, ctx, intervalMs, terminating, leaseLossHandled, leaseLost),
+                intervalMs,
+                intervalMs,
+                TimeUnit.MILLISECONDS);
+
+        return Flux.defer(streamFactory)
+                .doFinally(signal -> {
+                    // 先阻止心跳再次触发，再进入 usingWhen 的异步收尾。
+                    terminating.set(true);
+                    heartbeat.cancel(false);
+                });
+    }
+
+    private <T> Mono<T> runMonoWithLease(
+            AgentRunExecutionEntity lease,
+            RuntimeContext ctx,
+            Supplier<Mono<T>> callFactory,
+            Runnable leaseLost) {
+        AtomicBoolean terminating = new AtomicBoolean();
+        AtomicBoolean leaseLossHandled = new AtomicBoolean();
+        long intervalMs = heartbeatIntervalMs();
+        ScheduledFuture<?> heartbeat = heartbeatScheduler.scheduleAtFixedRate(
+                () -> renewLease(lease, ctx, intervalMs, terminating, leaseLossHandled, leaseLost),
+                intervalMs,
+                intervalMs,
+                TimeUnit.MILLISECONDS);
+
+        return Mono.defer(callFactory)
+                .doFinally(signal -> {
+                    terminating.set(true);
+                    heartbeat.cancel(false);
+                });
+    }
+
+    private AgentRunExecutionEntity acquire(String agentName, RuntimeContext ctx) {
+        if (ctx == null) {
+            throw new IllegalArgumentException("RuntimeContext 不能为空");
+        }
+        String userId = required(ctx.getUserId(), "userId");
+        String sessionId = required(ctx.getSessionId(), "sessionId");
+        String runId = AgentTraceRegistry.peekRunId(ctx);
+        if (runId == null || runId.isBlank()) {
+            runId = TraceRunIdGenerator.next();
+            AgentTraceRegistry.attachRunId(ctx, runId);
+        }
+
+        long now = System.currentTimeMillis();
+        AgentRunExecutionEntity candidate = AgentRunExecutionEntity.start(
+                runId,
+                agentName,
+                userId,
+                sessionId,
+                instanceId.value(),
+                null,
+                now,
+                now + leaseDurationMs());
+        AgentRunExecutionEntity acquired = store.acquire(candidate);
+        log.info("[RunExecution] 已抢占 run={} agent={} user={} session={} owner={} leaseUntil={}",
+                acquired.getRunId(), acquired.getAgentName(), acquired.getUserId(),
+                acquired.getSessionId(), acquired.getOwnerInstance(), acquired.getLeaseExpiresAtMs());
+        return acquired;
+    }
+
+    private void renewLease(
+            AgentRunExecutionEntity lease,
+            RuntimeContext ctx,
+            long intervalMs,
+            AtomicBoolean terminating,
+            AtomicBoolean leaseLossHandled,
+            Runnable leaseLost) {
+        if (terminating.get()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        try {
+            boolean renewed = store.renewLease(
+                    lease.getRunId(),
+                    lease.getOwnerInstance(),
+                    now,
+                    now + Math.max(intervalMs * 3L, leaseDurationMs()));
+            if (!renewed && terminating.compareAndSet(false, true)) {
+                log.warn("[RunExecution] 租约已丢失，停止本地执行 run={} owner={}",
+                        lease.getRunId(), lease.getOwnerInstance());
+                if (leaseLossHandled.compareAndSet(false, true)) {
+                    try {
+                        leaseLost.run();
+                    } catch (Exception e) {
+                        log.error("[RunExecution] 租约丢失后中断 Agent 失败 run={}", lease.getRunId(), e);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 偶发数据库异常不立刻中断业务；下一次心跳仍可恢复。租约真正过期后，
+            // 新副本会通过唯一键 + 过期回收接管，届时本 owner 的续租会返回 0。
+            log.warn("[RunExecution] 心跳失败 run={} owner={} err={}",
+                    lease.getRunId(), lease.getOwnerInstance(), e.getMessage());
+        }
+    }
+
+    private Mono<Void> cleanupDone(AgentRunExecutionEntity lease) {
+        return cleanup(lease, () -> store.markDone(
+                lease.getRunId(), lease.getOwnerInstance(), System.currentTimeMillis()));
+    }
+
+    private Mono<Void> cleanupFailed(AgentRunExecutionEntity lease, Throwable error) {
+        String code = error == null ? "RUN_FAILED" : error.getClass().getSimpleName();
+        String message = error == null || error.getMessage() == null
+                ? "Agent 执行异常"
+                : error.getMessage();
+        return cleanup(lease, () -> store.markFailed(
+                lease.getRunId(), lease.getOwnerInstance(), System.currentTimeMillis(), code, message));
+    }
+
+    private Mono<Void> cleanupCancelled(AgentRunExecutionEntity lease) {
+        return cleanup(lease, () -> store.markCancelled(
+                lease.getRunId(), lease.getOwnerInstance(), System.currentTimeMillis(),
+                "下游订阅已取消"));
+    }
+
+    private Mono<Void> cleanup(AgentRunExecutionEntity lease, Supplier<Boolean> action) {
+        return Mono.fromCallable(action::get)
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnNext(updated -> {
+                    if (updated) {
+                        log.info("[RunExecution] 已释放 run={} owner={}", lease.getRunId(), lease.getOwnerInstance());
+                    } else {
+                        // 不把收尾失败传导给用户：执行已经结束，租约可由过期回收兜底。
+                        log.warn("[RunExecution] 收尾未更新（owner 已变化或记录已终态） run={} owner={}",
+                                lease.getRunId(), lease.getOwnerInstance());
+                    }
+                })
+                .onErrorResume(e -> {
+                    log.error("[RunExecution] 收尾失败，等待租约过期回收 run={} owner={}",
+                            lease.getRunId(), lease.getOwnerInstance(), e);
+                    return Mono.empty();
+                })
+                .then();
+    }
+
+    private long leaseDurationMs() {
+        return Math.max(1_000L, properties.getRunLeaseMs());
+    }
+
+    private long heartbeatIntervalMs() {
+        long lease = leaseDurationMs();
+        long configured = Math.max(100L, properties.getRunHeartbeatMs());
+        return Math.max(100L, Math.min(configured, lease / 2L));
+    }
+
+    private static String required(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("RuntimeContext." + name + " 不能为空");
+        }
+        return value.trim();
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        heartbeatScheduler.shutdownNow();
+        try {
+            heartbeatScheduler.awaitTermination(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}
