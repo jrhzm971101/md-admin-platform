@@ -5,6 +5,9 @@
 > 适用范围：`md-iam`、`md-security-webflux-spring-boot-starter`、各业务平台、
 > 独立前端仓库 `md-platform-frontends/personnel-web` 的 `/personnel/` 管理页
 
+> Agent 平台的平台角色与数据角色双层模型、资源范围过滤和 Agent 调用校验，
+> 见 [`develop/2026-12-03-agent-data-role-and-api-authorization.md`](develop/2026-12-03-agent-data-role-and-api-authorization.md)。
+
 ## 1. 目标与边界
 
 RBAC 负责回答两个问题：

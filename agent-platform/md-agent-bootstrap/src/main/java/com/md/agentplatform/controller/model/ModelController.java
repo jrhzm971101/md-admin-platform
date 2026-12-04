@@ -5,10 +5,14 @@ import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
 import com.md.agentplatform.server.controlplane.store.entity.ModelEntity;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.model.ModelAdminService;
 import com.md.agentplatform.server.model.ModelViews;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -67,13 +71,16 @@ public class ModelController {
     private final ControlPlaneStore store;
     private final ControlPlanePublishService publishService;
     private final DbModelFactory modelFactory;
+    private final DataRoleAccessService authorization;
 
     public ModelController(ModelAdminService modelAdmin, ControlPlaneStore store,
-                           ControlPlanePublishService publishService, DbModelFactory modelFactory) {
+                           ControlPlanePublishService publishService, DbModelFactory modelFactory,
+                           DataRoleAccessService authorization) {
         this.modelAdmin = modelAdmin;
         this.store = store;
         this.publishService = publishService;
         this.modelFactory = modelFactory;
+        this.authorization = authorization;
     }
 
     // ==================================================================================
@@ -81,18 +88,28 @@ public class ModelController {
     // ==================================================================================
 
     @GetMapping
-    public Mono<List<ModelViews.ModelRow>> list() {
-        return blocking(modelAdmin::list);
+    public Mono<List<ModelViews.ModelRow>> list(@AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> {
+            authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+            return modelAdmin.list().stream()
+                    .filter(row -> authorization.canAccess(
+                            access, DataRoleResourceType.MODEL, row.modelKey(), row.createdBy()))
+                    .toList();
+        });
     }
 
     @GetMapping("/defaults")
-    public Mono<ModelViews.ModelDefaults> defaults() {
+    public Mono<ModelViews.ModelDefaults> defaults(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
         return blocking(modelAdmin::defaults);
     }
 
     @GetMapping("/{modelKey}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String modelKey) {
+    public Mono<ResponseEntity<?>> detail(@PathVariable String modelKey,
+                                          @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireAccess(jwt, modelKey);
             ModelViews.ModelDetail detail = modelAdmin.detail(modelKey);
             // 404 走 notFound(modelKey)：带 { error } 文案，页面直接显示"哪个模型不存在"
             return detail == null ? notFound(modelKey) : ResponseEntity.ok(detail);
@@ -100,8 +117,12 @@ public class ModelController {
     }
 
     @GetMapping("/{modelKey}/versions")
-    public Mono<List<ResourceVersionInfo>> versions(@PathVariable String modelKey) {
-        return blocking(() -> store.listVersions(ResourceType.MODEL, modelKey));
+    public Mono<List<ResourceVersionInfo>> versions(@PathVariable String modelKey,
+                                                     @AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> {
+            requireAccess(jwt, modelKey);
+            return store.listVersions(ResourceType.MODEL, modelKey);
+        });
     }
 
     // ==================================================================================
@@ -110,7 +131,9 @@ public class ModelController {
 
     @PostMapping
     public Mono<ResponseEntity<?>> create(@RequestBody ModelEntity body,
-                                          @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                          @RequestHeader(value = "X-Operator", required = false) String operator,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         return blocking(() -> modelAdmin.create(body, operator(operator))
                 ? ResponseEntity.ok(body)
                 : conflict("model-key 已存在: " + body.getModelKey()));
@@ -119,15 +142,21 @@ public class ModelController {
     /** 路径上的 key 是权威：body 里的 modelKey 只用于展示（改名 = 删除+新建，不是保存）。 */
     @PutMapping("/{modelKey}")
     public Mono<ResponseEntity<?>> save(@PathVariable String modelKey, @RequestBody ModelEntity body,
-                                        @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                        @RequestHeader(value = "X-Operator", required = false) String operator,
+                                        @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
+        requireAccess(jwt, modelKey);
         return blocking(() -> modelAdmin.save(modelKey, body, operator(operator))
                 ? ResponseEntity.ok(body)
                 : notFound(modelKey));
     }
 
     @DeleteMapping("/{modelKey}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String modelKey) {
+    public Mono<ResponseEntity<?>> delete(@PathVariable String modelKey,
+                                          @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            authorization.requirePermission(jwt, "agent:manage");
+            requireAccess(jwt, modelKey);
             if (store.findModel(modelKey) == null) {
                 return notFound(modelKey);
             }
@@ -147,8 +176,11 @@ public class ModelController {
     @PostMapping("/{modelKey}/publish")
     public Mono<ResponseEntity<?>> publish(@PathVariable String modelKey,
                                            @RequestHeader(value = "X-Operator", required = false) String operator,
-                                           @RequestBody(required = false) PublishRequest body) {
+                                           @RequestBody(required = false) PublishRequest body,
+                                           @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            authorization.requirePermission(jwt, "agent:manage");
+            requireAccess(jwt, modelKey);
             if (store.findModel(modelKey) == null) {
                 return notFound(modelKey);
             }
@@ -159,8 +191,11 @@ public class ModelController {
 
     @PostMapping("/{modelKey}/rollback")
     public Mono<ResponseEntity<?>> rollback(@PathVariable String modelKey, @RequestBody VersionRequest body,
-                                            @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                            @RequestHeader(value = "X-Operator", required = false) String operator,
+                                            @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            authorization.requirePermission(jwt, "agent:manage");
+            requireAccess(jwt, modelKey);
             if (store.findModel(modelKey) == null) {
                 return notFound(modelKey);
             }
@@ -176,8 +211,13 @@ public class ModelController {
      * 而不是模型内容的一部分。
      */
     @PostMapping("/{modelKey}/test")
-    public Mono<ModelViews.ConnectionTest> test(@PathVariable String modelKey) {
-        return blocking(() -> modelAdmin.testConnection(modelKey));
+    public Mono<ModelViews.ConnectionTest> test(@PathVariable String modelKey,
+                                                @AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> {
+            authorization.requirePermission(jwt, "agent:manage");
+            requireAccess(jwt, modelKey);
+            return modelAdmin.testConnection(modelKey);
+        });
     }
 
     // ==================================================================================
@@ -206,6 +246,17 @@ public class ModelController {
      */
     private static <T> Mono<T> blocking(Supplier<T> work) {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void requireAccess(Jwt jwt, String modelKey) {
+        ModelEntity model = store.findModel(modelKey);
+        if (model != null) {
+            authorization.requireResource(
+                    authorization.snapshot(jwt),
+                    DataRoleResourceType.MODEL,
+                    modelKey,
+                    model.getCreatedBy());
+        }
     }
 
     /** 发布请求体：change-note 可空。 */

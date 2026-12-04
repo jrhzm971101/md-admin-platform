@@ -6,11 +6,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.chat.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -54,6 +59,7 @@ public class AgentChatController {
     private final ChatStreamService chatStreamService;
     private final ObjectMapper objectMapper;
     private final long heartbeatMs;
+    private final DataRoleAccessService authorization;
 
     /**
      * 构造器注入而非字段注入：本控制器可以脱离容器被直接 new 出来，
@@ -66,8 +72,17 @@ public class AgentChatController {
     public AgentChatController(ChatStreamService chatStreamService,
                                ObjectMapper objectMapper,
                                @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs) {
+        this(chatStreamService, objectMapper, heartbeatMs, null);
+    }
+
+    @Autowired
+    public AgentChatController(ChatStreamService chatStreamService,
+                               ObjectMapper objectMapper,
+                               @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs,
+                               DataRoleAccessService authorization) {
         this.chatStreamService = chatStreamService;
         this.objectMapper = objectMapper;
+        this.authorization = authorization;
         // 比 1 秒更密的心跳除了白占带宽没有任何作用
         this.heartbeatMs = Math.max(1_000L, heartbeatMs);
     }
@@ -86,7 +101,8 @@ public class AgentChatController {
     @PostMapping(value = "/{agentId}/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<?> chat(
             @PathVariable("agentId") String agentId,
-            @RequestBody ChatRequest request) {
+            @RequestBody ChatRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
 
         if (request == null || request.message() == null || request.message().isBlank()) {
             return error(HttpStatus.BAD_REQUEST, "消息内容不能为空");
@@ -96,14 +112,30 @@ public class AgentChatController {
             return error(HttpStatus.NOT_FOUND,
                     "agent 不存在或未装配: " + agentId + "（到 Agent 列表确认它已发布，或点一次「重载」）");
         }
-        return ResponseEntity.ok(frames(agentId, request.message(), request.sessionId(), request.userId()));
+        if (authorization != null) {
+            try {
+                authorization.requirePermission(jwt, "agent:use");
+                List<String> missing = authorization.missingAgentResources(jwt, agentId);
+                if (!missing.isEmpty()) {
+                    return error(HttpStatus.FORBIDDEN,
+                            "缺少 Agent 关联资源访问权限: " + String.join(", ", missing));
+                }
+            } catch (ResourceAuthorizationException e) {
+                return error(HttpStatus.FORBIDDEN, e.getMessage());
+            }
+        }
+        String effectiveUser = authorization == null
+                ? request.userId()
+                : authorization.userId(jwt, request.userId());
+        return ResponseEntity.ok(frames(agentId, request.message(), request.sessionId(), effectiveUser));
     }
 
     /** 提交当前用户确认，并恢复同一会话。 */
     @PostMapping(value = "/{agentId}/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<?> confirm(
             @PathVariable("agentId") String agentId,
-            @RequestBody ConfirmRequest request) {
+            @RequestBody ConfirmRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
         if (request == null || request.confirmationId() == null || request.confirmationId().isBlank()) {
             return error(HttpStatus.BAD_REQUEST, "confirmationId 不能为空");
         }
@@ -114,12 +146,20 @@ public class AgentChatController {
             return error(HttpStatus.NOT_FOUND, "agent 不存在或未装配: " + agentId);
         }
         try {
+            if (authorization != null) {
+                authorization.requirePermission(jwt, "agent:use");
+            }
+            String effectiveUser = authorization == null
+                    ? request.userId()
+                    : authorization.userId(jwt, request.userId());
             return ResponseEntity.ok(confirmFrames(
                     agentId,
                     request.confirmationId(),
                     request.sessionId(),
-                    request.userId(),
+                    effectiveUser,
                     request.decisions()));
+        } catch (ResourceAuthorizationException e) {
+            return error(HttpStatus.FORBIDDEN, e.getMessage());
         } catch (IllegalArgumentException e) {
             return error(HttpStatus.BAD_REQUEST, e.getMessage());
         }
@@ -170,6 +210,11 @@ public class AgentChatController {
                         .toList();
         return withHeartbeat(chatStreamService.confirm(
                 agentId, confirmationId, sessionId, userId, mapped));
+    }
+
+    /** 审批中心复用同一套 SSE 编码与心跳，避免两个对话入口出现不同的帧格式。 */
+    Flux<ServerSentEvent<String>> streamFrames(Flux<ChatStreamEvent> frames) {
+        return withHeartbeat(frames);
     }
 
     private Flux<ServerSentEvent<String>> withHeartbeat(Flux<ChatStreamEvent> frames) {

@@ -5,7 +5,11 @@ import com.md.agentplatform.server.permission.PermissionRuleReloadService;
 import com.md.agentplatform.server.permission.PermissionRuleTargetRef;
 import com.md.agentplatform.server.permission.PermissionRuleUpsert;
 import com.md.agentplatform.server.permission.PermissionRuleView;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,22 +40,38 @@ public class PermissionRuleController {
 
     private final PermissionRuleAdminService service;
     private final PermissionRuleReloadService reloadService;
+    private final DataRoleAccessService authorization;
 
+    /** 仅用于不启动安全容器的控制器单测。 */
+    @Autowired
     public PermissionRuleController(
             PermissionRuleAdminService service,
             PermissionRuleReloadService reloadService) {
+        this(service, reloadService, null);
+    }
+
+    public PermissionRuleController(
+            PermissionRuleAdminService service,
+            PermissionRuleReloadService reloadService,
+            DataRoleAccessService authorization) {
         this.service = service;
         this.reloadService = reloadService;
+        this.authorization = authorization;
     }
 
     @GetMapping
-    public Mono<List<PermissionRuleView>> list() {
-        return blocking(service::list);
+    public Mono<List<PermissionRuleView>> list(@AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> {
+            requireAny(jwt, "agent:use", "agent:manage");
+            return service.list();
+        });
     }
 
     @GetMapping("/{ruleKey}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String ruleKey) {
+    public Mono<ResponseEntity<?>> detail(@PathVariable String ruleKey,
+                                          @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireAny(jwt, "agent:use", "agent:manage");
             PermissionRuleView view = service.find(ruleKey);
             return view == null
                     ? ResponseEntity.status(404).body(Map.of("error", "权限规则不存在: " + ruleKey))
@@ -62,8 +82,10 @@ public class PermissionRuleController {
     @PostMapping
     public Mono<ResponseEntity<?>> create(
             @RequestBody PermissionRuleUpsert body,
-            @RequestHeader(value = "X-Operator", required = false) String operator) {
+            @RequestHeader(value = "X-Operator", required = false) String operator,
+            @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requirePermission(jwt, "permission_rule:manage");
             if (!service.create(body, operator)) {
                 return ResponseEntity.status(409)
                         .body(Map.of("error", "权限规则已存在: " + body.ruleKey()));
@@ -78,8 +100,10 @@ public class PermissionRuleController {
     public Mono<ResponseEntity<?>> save(
             @PathVariable String ruleKey,
             @RequestBody PermissionRuleUpsert body,
-            @RequestHeader(value = "X-Operator", required = false) String operator) {
+            @RequestHeader(value = "X-Operator", required = false) String operator,
+            @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requirePermission(jwt, "permission_rule:manage");
             PermissionRuleView before = service.find(ruleKey);
             if (!service.update(ruleKey, body, operator)) {
                 return ResponseEntity.status(404).body(Map.of("error", "权限规则不存在: " + ruleKey));
@@ -91,8 +115,10 @@ public class PermissionRuleController {
     }
 
     @DeleteMapping("/{ruleKey}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String ruleKey) {
+    public Mono<ResponseEntity<?>> delete(@PathVariable String ruleKey,
+                                          @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requirePermission(jwt, "permission_rule:manage");
             PermissionRuleView removed = service.find(ruleKey);
             if (removed == null) {
                 return ResponseEntity.status(404).body(Map.of("error", "权限规则不存在: " + ruleKey));
@@ -125,5 +151,13 @@ public class PermissionRuleController {
 
     private static <T> Mono<T> blocking(Supplier<T> work) {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void requireAny(Jwt jwt, String... permissions) {
+        if (authorization != null) authorization.requireAnyPermission(jwt, permissions);
+    }
+
+    private void requirePermission(Jwt jwt, String permission) {
+        if (authorization != null) authorization.requirePermission(jwt, permission);
     }
 }

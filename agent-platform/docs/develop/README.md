@@ -68,6 +68,8 @@
 | 日期 | 文档 | 主题 |
 | --- | --- | --- |
 | 12-03 | [`2026-12-03_agent-tool-permission-code-change-log.md`](2026-12-03_agent-tool-permission-code-change-log.md) | Agent 工具组、权限规则、运行期权限与确认审批开发日志 |
+| 12-03 | [`../../../.docs/develop/2026-12-03-agent-platform-management.md`](../../../.docs/develop/2026-12-03-agent-platform-management.md) | Agent 平台用户、角色、权限、工具审批与管理菜单 |
+| 12-03 | [`../../../.docs/develop/2026-12-03-agent-data-role-and-api-authorization.md`](../../../.docs/develop/2026-12-03-agent-data-role-and-api-authorization.md) | 平台角色/数据角色双层模型、资源授权与 API 校验 |
 
 ## 跨阶段资料
 

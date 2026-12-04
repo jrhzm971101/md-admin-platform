@@ -180,7 +180,8 @@ FROM iam_role r
 JOIN iam_permission p ON p.platform = r.platform
 WHERE (r.platform = 'agent' AND r.code = 'AGENT_USER' AND p.code = 'agent:use')
    OR (r.platform = 'agent' AND r.code = 'AGENT_OPERATOR'
-       AND p.code IN ('agent:use', 'agent:manage', 'tool_group:manage', 'permission_rule:manage'))
+       AND p.code IN ('agent:use', 'agent:manage', 'tool_group:manage', 'permission_rule:manage',
+                      'access:member:read', 'access:resource_grant:manage'))
    OR (r.platform = 'agent' AND r.code = 'AGENT_APPROVER'
        AND p.code IN ('agent:use', 'approval:review'))
    OR (r.platform = 'agent' AND r.code = 'AGENT_ADMIN')

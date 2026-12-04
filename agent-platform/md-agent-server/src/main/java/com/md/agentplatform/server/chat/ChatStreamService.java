@@ -142,7 +142,44 @@ public class ChatStreamService {
         String userId = resolveUserId(requestedUserId);
         PendingConfirmation pending = confirmationStore.take(
                 confirmationId, agentId, sessionId, userId);
+        return resume(pending, decisions, true, "current user");
+    }
 
+    /** 审批中心列表；只返回未过期、尚未消费的确认请求。 */
+    public List<ToolApprovalView> pendingApprovals() {
+        return confirmationStore.list().stream()
+                .map(pending -> new ToolApprovalView(
+                        pending.confirmationId(),
+                        pending.agentId(),
+                        pending.sessionId(),
+                        pending.userId(),
+                        pending.replyId(),
+                        confirmationTools(pending.toolCalls()),
+                        pending.createdAtMs(),
+                        pending.expiresAtMs()))
+                .toList();
+    }
+
+    /**
+     * 审批中心处理一条确认，并以<b>原申请人</b>身份恢复原会话。
+     *
+     * <p>这里不接受 agentId/sessionId/userId：三者全部从服务端 pending 快照取，
+     * 避免审批请求把工具结果恢复到另一条会话里。审批人只决定 approved / denied。
+     */
+    public Flux<ChatStreamEvent> decideApproval(
+            String confirmationId,
+            List<ToolConfirmationDecision> decisions,
+            String approver) {
+        PendingConfirmation pending = confirmationStore.takeForApproval(confirmationId);
+        String actor = approver == null || approver.isBlank() ? "approver" : approver.trim();
+        return resume(pending, decisions, false, actor);
+    }
+
+    private Flux<ChatStreamEvent> resume(
+            PendingConfirmation pending,
+            List<ToolConfirmationDecision> decisions,
+            boolean allowApplyToolRule,
+            String actor) {
         Map<String, ToolConfirmationDecision> decisionMap = new LinkedHashMap<>();
         for (ToolConfirmationDecision decision : decisions == null ? List.<ToolConfirmationDecision>of() : decisions) {
             if (decision == null || decision.toolCallId() == null || decision.toolCallId().isBlank()) {
@@ -166,7 +203,7 @@ public class ChatStreamService {
         List<ConfirmResult> results = pending.toolCalls().stream()
                 .map(toolCall -> {
                     ToolConfirmationDecision decision = decisionMap.get(toolCall.getId());
-                    List<PermissionRule> rules = decision.approved()
+                    List<PermissionRule> rules = allowApplyToolRule && decision.approved()
                             && Boolean.TRUE.equals(decision.applyToolRule())
                             ? List.of(new PermissionRule(
                                     toolCall.getName(),
@@ -178,7 +215,9 @@ public class ChatStreamService {
                             decision.approved(),
                             toolCall,
                             rules,
-                            decision.approved() ? "approved by current user" : "denied by current user");
+                            decision.approved()
+                                    ? "approved by " + actor
+                                    : "denied by " + actor);
                 })
                 .toList();
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -189,7 +228,11 @@ public class ChatStreamService {
                 .textContent("用户已处理待确认的工具调用。")
                 .metadata(metadata)
                 .build();
-        return execute(agentId, List.of(resume), sessionId, userId);
+        return execute(
+                pending.agentId(),
+                List.of(resume),
+                pending.sessionId(),
+                pending.userId());
     }
 
     private Flux<ChatStreamEvent> execute(

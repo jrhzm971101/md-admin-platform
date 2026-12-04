@@ -4,6 +4,7 @@ import io.agentscope.core.message.ToolUseBlock;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +30,7 @@ public class PendingConfirmationStore {
             List<ToolUseBlock> toolCalls) {
         purgeExpired();
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        long now = System.currentTimeMillis();
         PendingConfirmation confirmation = new PendingConfirmation(
                 id,
                 agentId,
@@ -36,9 +38,18 @@ public class PendingConfirmationStore {
                 userId,
                 replyId,
                 List.copyOf(toolCalls),
-                System.currentTimeMillis() + TTL.toMillis());
+                now,
+                now + TTL.toMillis());
         pending.put(id, confirmation);
         return confirmation;
+    }
+
+    /** 审批中心的只读快照，按最早到期优先排列。 */
+    public List<PendingConfirmation> list() {
+        purgeExpired();
+        return pending.values().stream()
+                .sorted(Comparator.comparingLong(PendingConfirmation::createdAtMs))
+                .toList();
     }
 
     /**
@@ -66,6 +77,28 @@ public class PendingConfirmationStore {
         }
         if (!pending.remove(confirmationId.trim(), confirmation)) {
             throw new IllegalArgumentException("确认请求已被其他请求处理");
+        }
+        return confirmation;
+    }
+
+    /**
+     * 管理员审批取件：不再要求请求者等于原用户，但仍保证同一确认只能被消费一次。
+     * 工具参数和原会话身份全部来自服务端缓存。
+     */
+    public PendingConfirmation takeForApproval(String confirmationId) {
+        if (confirmationId == null || confirmationId.isBlank()) {
+            throw new IllegalArgumentException("confirmationId 不能为空");
+        }
+        PendingConfirmation confirmation = pending.get(confirmationId.trim());
+        if (confirmation == null) {
+            throw new IllegalArgumentException("审批请求不存在、已处理或已过期");
+        }
+        if (confirmation.expiresAtMs() < System.currentTimeMillis()) {
+            pending.remove(confirmationId.trim(), confirmation);
+            throw new IllegalArgumentException("审批请求已过期，请让申请人重新发起");
+        }
+        if (!pending.remove(confirmationId.trim(), confirmation)) {
+            throw new IllegalArgumentException("审批请求已被其他请求处理");
         }
         return confirmation;
     }

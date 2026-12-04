@@ -1,0 +1,99 @@
+package com.md.agentplatform.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+/**
+ * Agent API 的平台操作权限闸门。
+ *
+ * <p>该方法只判断“能不能做这类操作”；“能操作哪些具体资源”由各控制器通过
+ * {@link DataRoleAccessService} 过滤/校验。两层必须同时满足。
+ */
+@Component
+@Order(Ordered.LOWEST_PRECEDENCE - 1)
+public class AgentApiAuthorizationWebFilter implements WebFilter {
+
+    private final DataRoleAccessService authorization;
+    private final ObjectMapper objectMapper;
+
+    public AgentApiAuthorizationWebFilter(
+            DataRoleAccessService authorization,
+            ObjectMapper objectMapper) {
+        this.authorization = authorization;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        if (!authorization.isSecurityEnabled() || !exchange.getRequest().getPath().value().startsWith("/api/")) {
+            return chain.filter(exchange);
+        }
+        return ReactiveSecurityContextHolder.getContext()
+                .map(context -> context.getAuthentication())
+                .map(Authentication::getPrincipal)
+                .filter(Jwt.class::isInstance)
+                .cast(Jwt.class)
+                .flatMap(jwt -> {
+                    String required = requiredPermission(exchange);
+                    if (required == null || authorization.hasPermission(jwt, required)) {
+                        return chain.filter(exchange);
+                    }
+                    return forbidden(exchange, required);
+                })
+                .switchIfEmpty(forbidden(exchange, "authentication"));
+    }
+
+    private static String requiredPermission(ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        HttpMethod method = exchange.getRequest().getMethod();
+        if (path.startsWith("/api/tool-approvals")) {
+            return "approval:review";
+        }
+        if (path.startsWith("/api/data-roles")) {
+            return "access:resource_grant:manage";
+        }
+        if (path.startsWith("/api/permission-rules") && method != HttpMethod.GET) {
+            return "permission_rule:manage";
+        }
+        if (path.startsWith("/api/agents/") && path.endsWith("/chat")) {
+            return "agent:use";
+        }
+        if (path.matches("^/api/agents/[^/]+/confirm$")) {
+            return "agent:use";
+        }
+        return method == HttpMethod.GET ? "agent:use" : "agent:manage";
+    }
+
+    private Mono<Void> forbidden(ServerWebExchange exchange, String permission) {
+        byte[] bytes;
+        try {
+            bytes = objectMapper.writeValueAsBytes(Map.of(
+                    "error", "缺少平台操作权限: " + permission,
+                    "code", "PLATFORM_PERMISSION_DENIED",
+                    "detail", Map.of("permission", permission)));
+        } catch (Exception e) {
+            bytes = "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8);
+        }
+        exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(bytes);
+        return exchange.getResponse().writeWith(Mono.just(buffer));
+    }
+}

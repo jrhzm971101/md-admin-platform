@@ -5,11 +5,15 @@ import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
 import com.md.agentplatform.server.controlplane.store.entity.WorkflowEntity;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import com.md.agentplatform.server.workflow.WorkflowEngine;
 import com.md.agentplatform.server.workflow.WorkflowSpec;
 import com.md.agentplatform.server.workflow.store.entity.WorkflowRunEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -71,6 +75,9 @@ public class WorkflowController {
     @Autowired
     private WorkflowEngine engine;
 
+    @Autowired
+    private DataRoleAccessService authorization;
+
     // ==================================================================================
     // 定义 CRUD
     // ==================================================================================
@@ -83,15 +90,26 @@ public class WorkflowController {
      *（每个工作流都可能有一张几十节点的图）。
      */
     @GetMapping
-    public Mono<List<WorkflowRow>> list() {
-        return blocking(() -> store.listWorkflows().stream().map(WorkflowRow::of).toList());
+    public Mono<List<WorkflowRow>> list(@AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> {
+            authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+            return store.listWorkflows().stream()
+                    .filter(entity -> authorization.canAccess(
+                            access, DataRoleResourceType.WORKFLOW,
+                            entity.getWorkflowKey(), entity.getCreatedBy()))
+                    .map(WorkflowRow::of)
+                    .toList();
+        });
     }
 
     /** 详情：整行（含 spec），页面把它当成编辑器的初始内容。 */
     @GetMapping("/{key}")
-    public Mono<ResponseEntity<?>> detail(@PathVariable String key) {
+    public Mono<ResponseEntity<?>> detail(@PathVariable String key,
+                                          @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
             WorkflowEntity entity = store.findWorkflow(key);
+            if (entity != null) requireAccess(jwt, key, entity.getCreatedBy());
             // 404 走 notFound(key)：带 { error } 文案，页面直接显示"哪个 workflow 不存在"
             return entity == null ? notFound(key) : ResponseEntity.ok(entity);
         });
@@ -105,7 +123,9 @@ public class WorkflowController {
      */
     @PostMapping
     public Mono<ResponseEntity<?>> create(@RequestBody WorkflowEntity body,
-                                          @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                          @RequestHeader(value = "X-Operator", required = false) String operator,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         return blocking(() -> store.createWorkflow(body, operator(operator))
                 ? ResponseEntity.ok(body)
                 : conflict("workflow-key 已存在: " + body.getWorkflowKey()));
@@ -119,8 +139,10 @@ public class WorkflowController {
      */
     @PutMapping("/{key}")
     public Mono<ResponseEntity<?>> save(@PathVariable String key, @RequestBody WorkflowEntity body,
-                                        @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                        @RequestHeader(value = "X-Operator", required = false) String operator,
+                                        @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireManage(jwt, key);
             body.setWorkflowKey(key);
             return store.saveWorkflow(body, operator(operator)) ? ResponseEntity.ok(body) : notFound(key);
         });
@@ -138,8 +160,10 @@ public class WorkflowController {
      * "这个工作流上个月跑失败过三次"这件事不该因为今天删了定义就消失。
      */
     @DeleteMapping("/{key}")
-    public Mono<ResponseEntity<?>> delete(@PathVariable String key) {
+    public Mono<ResponseEntity<?>> delete(@PathVariable String key,
+                                          @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireManage(jwt, key);
             if (store.findWorkflow(key) == null) {
                 return notFound(key);
             }
@@ -164,8 +188,10 @@ public class WorkflowController {
      */
     @PostMapping("/{key}/validate")
     public Mono<ResponseEntity<?>> validate(@PathVariable String key,
-                                            @RequestBody(required = false) ValidateRequest body) {
+                                            @RequestBody(required = false) ValidateRequest body,
+                                            @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireManage(jwt, key);
             WorkflowSpec spec = body == null ? null : body.spec();
             if (spec == null) {
                 WorkflowEntity entity = store.findWorkflow(key);
@@ -183,8 +209,10 @@ public class WorkflowController {
     @PostMapping("/{key}/publish")
     public Mono<ResponseEntity<?>> publish(@PathVariable String key,
                                            @RequestHeader(value = "X-Operator", required = false) String operator,
-                                           @RequestBody(required = false) PublishRequest body) {
+                                           @RequestBody(required = false) PublishRequest body,
+                                           @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireManage(jwt, key);
             if (store.findWorkflow(key) == null) {
                 return notFound(key);
             }
@@ -196,8 +224,10 @@ public class WorkflowController {
     /** 回滚：把旧快照写成新草稿，线上不动（要再点一次发布才生效）。 */
     @PostMapping("/{key}/rollback")
     public Mono<ResponseEntity<?>> rollback(@PathVariable String key, @RequestBody VersionRequest body,
-                                            @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                            @RequestHeader(value = "X-Operator", required = false) String operator,
+                                            @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireManage(jwt, key);
             if (store.findWorkflow(key) == null) {
                 return notFound(key);
             }
@@ -208,8 +238,12 @@ public class WorkflowController {
 
     /** 版本快照列表（只有头信息，不含 spec）。 */
     @GetMapping("/{key}/versions")
-    public Mono<List<ResourceVersionInfo>> versions(@PathVariable String key) {
-        return blocking(() -> store.listVersions(ResourceType.WORKFLOW, key));
+    public Mono<List<ResourceVersionInfo>> versions(@PathVariable String key,
+                                                     @AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> {
+            requireAccess(jwt, key, authorization.ownerOf(DataRoleResourceType.WORKFLOW, key));
+            return store.listVersions(ResourceType.WORKFLOW, key);
+        });
     }
 
     // ==================================================================================
@@ -231,8 +265,10 @@ public class WorkflowController {
     @PostMapping("/{key}/runs")
     public Mono<ResponseEntity<?>> run(@PathVariable String key,
                                        @RequestBody(required = false) RunRequest body,
-                                       @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                       @RequestHeader(value = "X-Operator", required = false) String operator,
+                                       @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {
+            requireAccess(jwt, key, authorization.ownerOf(DataRoleResourceType.WORKFLOW, key));
             if (store.findWorkflow(key) == null) {
                 return notFound(key);
             }
@@ -256,7 +292,9 @@ public class WorkflowController {
     @GetMapping("/{key}/runs")
     public Mono<List<WorkflowRunEntity>> runs(@PathVariable String key,
                                               @RequestParam(value = "limit", required = false)
-                                              Integer limit) {
+                                              Integer limit,
+                                              @AuthenticationPrincipal Jwt jwt) {
+        requireAccess(jwt, key, authorization.ownerOf(DataRoleResourceType.WORKFLOW, key));
         int capped = limit == null || limit <= 0 ? DEFAULT_RUN_LIMIT : Math.min(limit, 200);
         return blocking(() -> engine.recentRuns(key, capped));
     }
@@ -280,6 +318,16 @@ public class WorkflowController {
      */
     private static <T> Mono<T> blocking(Supplier<T> work) {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void requireAccess(Jwt jwt, String key, String ownerId) {
+        authorization.requireResource(
+                authorization.snapshot(jwt), DataRoleResourceType.WORKFLOW, key, ownerId);
+    }
+
+    private void requireManage(Jwt jwt, String key) {
+        authorization.requirePermission(jwt, "agent:manage");
+        requireAccess(jwt, key, authorization.ownerOf(DataRoleResourceType.WORKFLOW, key));
     }
 
     private static ResponseEntity<?> conflict(String message) {

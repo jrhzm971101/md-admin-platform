@@ -8,9 +8,13 @@ import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
 import com.md.agentplatform.server.controlplane.store.entity.McpServerEntity;
 import com.md.agentplatform.server.controlplane.store.entity.PromptEntity;
 import com.md.agentplatform.server.controlplane.store.entity.SkillMetaEntity;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import io.agentscope.core.skill.AgentSkill;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -55,56 +59,79 @@ public class ResourceController {
     @Autowired
     private MiddlewareCatalog middlewareCatalog;
 
+    @Autowired
+    private DataRoleAccessService authorization;
+
     // ==================================================================================
     // Prompt
     // ==================================================================================
 
     /** 列表：含状态 / 版本 / 更新时间，也含正文（页面预览要用，几十条无所谓）。 */
     @GetMapping("/prompts")
-    public List<PromptEntity> listPrompts() {
-        return store.listPrompts();
+    public List<PromptEntity> listPrompts(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+        return store.listPrompts().stream()
+                .filter(prompt -> authorization.canAccess(
+                        access, DataRoleResourceType.PROMPT, prompt.getPromptKey(), prompt.getCreatedBy()))
+                .toList();
     }
 
     @GetMapping("/prompts/{key}")
-    public ResponseEntity<?> getPrompt(@PathVariable String key) {
+    public ResponseEntity<?> getPrompt(@PathVariable String key, @AuthenticationPrincipal Jwt jwt) {
         PromptEntity prompt = store.findPrompt(key);
+        if (prompt != null) {
+            requireAccess(jwt, DataRoleResourceType.PROMPT, key, prompt.getCreatedBy());
+        }
         return prompt == null ? notFound("prompt", key) : ResponseEntity.ok(prompt);
     }
 
     @PostMapping("/prompts")
     public ResponseEntity<?> createPrompt(@RequestBody PromptEntity body,
-                                          @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                          @RequestHeader(value = "X-Operator", required = false) String operator,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         boolean created = store.createPrompt(body, operator(operator));
         return created ? ResponseEntity.ok(body) : conflict("prompt-key 已存在: " + body.getPromptKey());
     }
 
     @PutMapping("/prompts/{key}")
     public ResponseEntity<?> savePrompt(@PathVariable String key, @RequestBody PromptEntity body,
-                                        @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                        @RequestHeader(value = "X-Operator", required = false) String operator,
+                                        @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.PROMPT, key);
         body.setPromptKey(key); // 路径是权威：body 里的 key 只用于展示，防止改名绕过
         return store.savePrompt(body, operator(operator)) ? ResponseEntity.ok(body) : notFound("prompt", key);
     }
 
     @DeleteMapping("/prompts/{key}")
-    public ResponseEntity<?> deletePrompt(@PathVariable String key) {
+    public ResponseEntity<?> deletePrompt(@PathVariable String key, @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.PROMPT, key);
         return deleteChecked(ResourceType.PROMPT, key, () -> store.deletePrompt(key));
     }
 
     @PostMapping("/prompts/{key}/publish")
     public ResponseEntity<?> publishPrompt(@PathVariable String key,
                                           @RequestHeader(value = "X-Operator", required = false) String operator,
-                                          @RequestBody(required = false) PublishRequest body) {
+                                          @RequestBody(required = false) PublishRequest body,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.PROMPT, key);
         return publishChecked(ResourceType.PROMPT, key, operator, body);
     }
 
     @GetMapping("/prompts/{key}/versions")
-    public List<ResourceVersionInfo> promptVersions(@PathVariable String key) {
+    public List<ResourceVersionInfo> promptVersions(@PathVariable String key,
+                                                     @AuthenticationPrincipal Jwt jwt) {
+        requireAccess(jwt, DataRoleResourceType.PROMPT, key,
+                authorization.ownerOf(DataRoleResourceType.PROMPT, key));
         return store.listVersions(ResourceType.PROMPT, key);
     }
 
     @PostMapping("/prompts/{key}/rollback")
     public ResponseEntity<?> rollbackPrompt(@PathVariable String key, @RequestBody VersionRequest body,
-                                            @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                            @RequestHeader(value = "X-Operator", required = false) String operator,
+                                            @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.PROMPT, key);
         return rollbackChecked(ResourceType.PROMPT, key, body, operator);
     }
 
@@ -114,17 +141,23 @@ public class ResourceController {
 
     /** 列表：只回治理元数据（正文要回查官方表，列表页不需要，设计文档 §4.3）。 */
     @GetMapping("/skills")
-    public List<SkillMetaEntity> listSkills() {
-        return store.listSkillMetas();
+    public List<SkillMetaEntity> listSkills(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+        return store.listSkillMetas().stream()
+                .filter(skill -> authorization.canAccess(
+                        access, DataRoleResourceType.SKILL, skill.getSkillName(), skill.getCreatedBy()))
+                .toList();
     }
 
     /** 详情：元数据 + 正文 + 附属文件（页面编辑抽屉的三块内容）。 */
     @GetMapping("/skills/{name}")
-    public ResponseEntity<?> getSkill(@PathVariable String name) {
+    public ResponseEntity<?> getSkill(@PathVariable String name, @AuthenticationPrincipal Jwt jwt) {
         SkillMetaEntity meta = store.findSkillMeta(name);
         if (meta == null) {
             return notFound("skill", name);
         }
+        requireAccess(jwt, DataRoleResourceType.SKILL, name, meta.getCreatedBy());
         AgentSkill content = store.findSkillContent(name);
         return ResponseEntity.ok(Map.of(
                 "meta", meta,
@@ -135,14 +168,18 @@ public class ResourceController {
 
     @PostMapping("/skills")
     public ResponseEntity<?> createSkill(@RequestBody SkillUpsert body,
-                                         @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                         @RequestHeader(value = "X-Operator", required = false) String operator,
+                                         @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         boolean created = store.createSkill(body.meta(), body.body(), body.resources(), operator(operator));
         return created ? ResponseEntity.ok(body) : conflict("skill 已存在: " + skillName(body));
     }
 
     @PutMapping("/skills/{name}")
     public ResponseEntity<?> saveSkill(@PathVariable String name, @RequestBody SkillUpsert body,
-                                       @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                       @RequestHeader(value = "X-Operator", required = false) String operator,
+                                       @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.SKILL, name);
         if (body.meta() != null) {
             body.meta().setSkillName(name);
         }
@@ -151,25 +188,33 @@ public class ResourceController {
     }
 
     @DeleteMapping("/skills/{name}")
-    public ResponseEntity<?> deleteSkill(@PathVariable String name) {
+    public ResponseEntity<?> deleteSkill(@PathVariable String name, @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.SKILL, name);
         return deleteChecked(ResourceType.SKILL, name, () -> store.deleteSkill(name));
     }
 
     @PostMapping("/skills/{name}/publish")
     public ResponseEntity<?> publishSkill(@PathVariable String name,
                                           @RequestHeader(value = "X-Operator", required = false) String operator,
-                                          @RequestBody(required = false) PublishRequest body) {
+                                          @RequestBody(required = false) PublishRequest body,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.SKILL, name);
         return publishChecked(ResourceType.SKILL, name, operator, body);
     }
 
     @GetMapping("/skills/{name}/versions")
-    public List<ResourceVersionInfo> skillVersions(@PathVariable String name) {
+    public List<ResourceVersionInfo> skillVersions(@PathVariable String name,
+                                                    @AuthenticationPrincipal Jwt jwt) {
+        requireAccess(jwt, DataRoleResourceType.SKILL, name,
+                authorization.ownerOf(DataRoleResourceType.SKILL, name));
         return store.listVersions(ResourceType.SKILL, name);
     }
 
     @PostMapping("/skills/{name}/rollback")
     public ResponseEntity<?> rollbackSkill(@PathVariable String name, @RequestBody VersionRequest body,
-                                           @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                           @RequestHeader(value = "X-Operator", required = false) String operator,
+                                           @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.SKILL, name);
         return rollbackChecked(ResourceType.SKILL, name, body, operator);
     }
 
@@ -178,32 +223,45 @@ public class ResourceController {
     // ==================================================================================
 
     @GetMapping("/mcp")
-    public List<McpServerEntity> listMcp() {
-        return store.listMcpServers();
+    public List<McpServerEntity> listMcp(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+        return store.listMcpServers().stream()
+                .filter(server -> authorization.canAccess(
+                        access, DataRoleResourceType.MCP, server.getServerName(), server.getCreatedBy()))
+                .toList();
     }
 
     @GetMapping("/mcp/{name}")
-    public ResponseEntity<?> getMcp(@PathVariable String name) {
+    public ResponseEntity<?> getMcp(@PathVariable String name, @AuthenticationPrincipal Jwt jwt) {
         McpServerEntity server = store.findMcpServer(name);
+        if (server != null) {
+            requireAccess(jwt, DataRoleResourceType.MCP, name, server.getCreatedBy());
+        }
         return server == null ? notFound("mcp", name) : ResponseEntity.ok(server);
     }
 
     @PostMapping("/mcp")
     public ResponseEntity<?> createMcp(@RequestBody McpServerEntity body,
-                                       @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                       @RequestHeader(value = "X-Operator", required = false) String operator,
+                                       @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         boolean created = store.createMcpServer(body, operator(operator));
         return created ? ResponseEntity.ok(body) : conflict("MCP 已存在: " + body.getServerName());
     }
 
     @PutMapping("/mcp/{name}")
     public ResponseEntity<?> saveMcp(@PathVariable String name, @RequestBody McpServerEntity body,
-                                     @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                     @RequestHeader(value = "X-Operator", required = false) String operator,
+                                     @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.MCP, name);
         body.setServerName(name);
         return store.saveMcpServer(body, operator(operator)) ? ResponseEntity.ok(body) : notFound("mcp", name);
     }
 
     @DeleteMapping("/mcp/{name}")
-    public ResponseEntity<?> deleteMcp(@PathVariable String name) {
+    public ResponseEntity<?> deleteMcp(@PathVariable String name, @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.MCP, name);
         return deleteChecked(ResourceType.MCP, name, () -> store.deleteMcpServer(name));
     }
 
@@ -211,18 +269,25 @@ public class ResourceController {
     @PostMapping("/mcp/{name}/publish")
     public ResponseEntity<?> publishMcp(@PathVariable String name,
                                         @RequestHeader(value = "X-Operator", required = false) String operator,
-                                        @RequestBody(required = false) PublishRequest body) {
+                                        @RequestBody(required = false) PublishRequest body,
+                                        @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.MCP, name);
         return publishChecked(ResourceType.MCP, name, operator, body);
     }
 
     @GetMapping("/mcp/{name}/versions")
-    public List<ResourceVersionInfo> mcpVersions(@PathVariable String name) {
+    public List<ResourceVersionInfo> mcpVersions(@PathVariable String name,
+                                                  @AuthenticationPrincipal Jwt jwt) {
+        requireAccess(jwt, DataRoleResourceType.MCP, name,
+                authorization.ownerOf(DataRoleResourceType.MCP, name));
         return store.listVersions(ResourceType.MCP, name);
     }
 
     @PostMapping("/mcp/{name}/rollback")
     public ResponseEntity<?> rollbackMcp(@PathVariable String name, @RequestBody VersionRequest body,
-                                         @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                         @RequestHeader(value = "X-Operator", required = false) String operator,
+                                         @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, DataRoleResourceType.MCP, name);
         return rollbackChecked(ResourceType.MCP, name, body, operator);
     }
 
@@ -232,8 +297,13 @@ public class ResourceController {
 
     /** 中间件 bean 目录：页面上的「中间件」多选框选项来自这里（中间件与工具都不落库，见 MiddlewareCatalog）。 */
     @GetMapping("/middleware/catalog")
-    public List<MiddlewareCatalog.MiddlewareMeta> middlewareCatalog() {
-        return middlewareCatalog.list();
+    public List<MiddlewareCatalog.MiddlewareMeta> middlewareCatalog(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+        return middlewareCatalog.list().stream()
+                .filter(item -> authorization.canAccess(
+                        access, DataRoleResourceType.MIDDLEWARE, item.beanName(), null))
+                .toList();
     }
 
     /**
@@ -244,7 +314,8 @@ public class ResourceController {
      * 比返回一个看起来像"全量链"的列表更有用。
      */
     @GetMapping("/middleware")
-    public Map<String, Object> middlewareChain() {
+    public Map<String, Object> middlewareChain(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
         return Map.of(
                 "global", List.of("AgentRunTraceMiddleware"),
                 "note", "其余中间件按 agent 的 md_agent_ref.middleware 声明挂载，见 agent 详情");
@@ -273,6 +344,19 @@ public class ResourceController {
         }
         deleter.run();
         return ResponseEntity.ok(Map.of("deleted", name));
+    }
+
+    private void requireAccess(
+            Jwt jwt,
+            DataRoleResourceType type,
+            String key,
+            String ownerId) {
+        authorization.requireResource(authorization.snapshot(jwt), type, key, ownerId);
+    }
+
+    private void requireManage(Jwt jwt, DataRoleResourceType type, String key) {
+        authorization.requirePermission(jwt, "agent:manage");
+        requireAccess(jwt, type, key, authorization.ownerOf(type, key));
     }
 
     private boolean exists(ResourceType type, String name) {

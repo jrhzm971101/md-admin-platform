@@ -1,6 +1,7 @@
 package com.md.agentplatform.controller.controlplane;
 
 import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
+import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -35,5 +36,15 @@ public class ControlPlaneExceptionHandler {
         return ResponseEntity.badRequest().body(Map.of(
                 "error", "校验未通过（" + violations.size() + " 条）",
                 "violations", violations));
+    }
+
+    /** 平台权限或资源范围不足 → 403，body 说明缺哪类权限/资源。 */
+    @ExceptionHandler(ResourceAuthorizationException.class)
+    public ResponseEntity<Map<String, Object>> handleAuthorization(ResourceAuthorizationException e) {
+        log.warn("[Authorization] {} code={} detail={}", e.getMessage(), e.code(), e.detail());
+        return ResponseEntity.status(403).body(Map.of(
+                "error", e.getMessage(),
+                "code", e.code(),
+                "detail", e.detail()));
     }
 }

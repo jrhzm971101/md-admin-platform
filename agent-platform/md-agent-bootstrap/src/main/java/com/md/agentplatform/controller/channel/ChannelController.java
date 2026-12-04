@@ -14,8 +14,12 @@ import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.server.controlplane.store.ResourceVersionInfo;
 import com.md.agentplatform.server.controlplane.store.entity.ChannelBindingEntity;
 import com.md.agentplatform.server.controlplane.store.entity.ChannelEntity;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.dataaccess.DataRoleResourceType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -88,6 +92,9 @@ public class ChannelController {
     @Autowired
     private ChannelValidator validator;
 
+    @Autowired
+    private DataRoleAccessService authorization;
+
     // ==================================================================================
     // 读
     // ==================================================================================
@@ -99,12 +106,19 @@ public class ChannelController {
      * 而不是"每个渠道查一次绑定"—— 渠道数量是个位数，但 N+1 的写法会随渠道数线性变慢。
      */
     @GetMapping
-    public List<ChannelView> list() {
+    public List<ChannelView> list(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requireAnyPermission(jwt, "agent:use", "agent:manage");
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
         Map<String, ChannelRuntimeStatus> runtime = channelRuntime.statuses().stream()
                 .collect(Collectors.toMap(ChannelRuntimeStatus::channelId, status -> status));
         List<ChannelView> rows = new ArrayList<>();
         for (ChannelDefinitionBundle bundle : store.loadAllChannelBundles()) {
-            rows.add(view(bundle, runtime.get(bundle.channel().getChannelId()), true));
+            ChannelEntity channel = bundle.channel();
+            if (authorization.canAccess(
+                    access, DataRoleResourceType.CHANNEL,
+                    channel.getChannelId(), channel.getCreatedBy())) {
+                rows.add(view(bundle, runtime.get(channel.getChannelId()), true));
+            }
         }
         return rows;
     }
@@ -116,23 +130,29 @@ public class ChannelController {
      * 所以「加一个平台」在前端是零改动：新平台只是多返回一条描述。
      */
     @GetMapping("/types")
-    public List<ChannelTypeDescriptor> types() {
+    public List<ChannelTypeDescriptor> types(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         return typeRegistry.descriptors();
     }
 
     /** 详情：含绑定规则，敏感凭据<b>明文</b>（编辑表单要回填，理由见类注释第四节）。 */
     @GetMapping("/{channelId}")
-    public ResponseEntity<?> get(@PathVariable String channelId) {
+    public ResponseEntity<?> get(@PathVariable String channelId,
+                                 @AuthenticationPrincipal Jwt jwt) {
         ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
+        if (bundle != null) requireAccess(jwt, channelId, bundle.channel().getCreatedBy());
         return bundle == null ? notFound(channelId) : ResponseEntity.ok(view(bundle, false));
     }
 
     /** 版本历史（不含快照正文）。 */
     @GetMapping("/{channelId}/versions")
-    public ResponseEntity<?> versions(@PathVariable String channelId) {
+    public ResponseEntity<?> versions(@PathVariable String channelId,
+                                      @AuthenticationPrincipal Jwt jwt) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
+        requireAccess(jwt, channelId,
+                authorization.ownerOf(DataRoleResourceType.CHANNEL, channelId));
         return ResponseEntity.ok(store.listVersions(ResourceType.CHANNEL, channelId));
     }
 
@@ -148,7 +168,9 @@ public class ChannelController {
      */
     @PostMapping
     public ResponseEntity<?> create(@RequestBody ChannelUpsert body,
-                                    @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                    @RequestHeader(value = "X-Operator", required = false) String operator,
+                                    @AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         ChannelDefinitionBundle bundle = toBundle(body, null);
         if (bundle == null) {
             return badRequest(List.of("请求体缺少 channel 内容"));
@@ -171,7 +193,9 @@ public class ChannelController {
      */
     @PutMapping("/{channelId}")
     public ResponseEntity<?> save(@PathVariable String channelId, @RequestBody ChannelUpsert body,
-                                  @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                  @RequestHeader(value = "X-Operator", required = false) String operator,
+                                  @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, channelId);
         ChannelDefinitionBundle bundle = toBundle(body, channelId);
         if (bundle == null) {
             return badRequest(List.of("请求体缺少 channel 内容"));
@@ -197,7 +221,9 @@ public class ChannelController {
      * "渠道不存在"的红字（那条错误文案是留给「重载一个已消失的渠道」这种异常路径的）。
      */
     @DeleteMapping("/{channelId}")
-    public ResponseEntity<?> delete(@PathVariable String channelId) {
+    public ResponseEntity<?> delete(@PathVariable String channelId,
+                                    @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, channelId);
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
@@ -220,7 +246,9 @@ public class ChannelController {
     @PostMapping("/{channelId}/publish")
     public ResponseEntity<?> publish(@PathVariable String channelId,
                                      @RequestBody(required = false) PublishRequest body,
-                                     @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                     @RequestHeader(value = "X-Operator", required = false) String operator,
+                                     @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, channelId);
         ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
         if (bundle == null) {
             return notFound(channelId);
@@ -244,7 +272,9 @@ public class ChannelController {
      */
     @PostMapping("/{channelId}/rollback")
     public ResponseEntity<?> rollback(@PathVariable String channelId, @RequestBody VersionRequest body,
-                                      @RequestHeader(value = "X-Operator", required = false) String operator) {
+                                      @RequestHeader(value = "X-Operator", required = false) String operator,
+                                      @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, channelId);
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
@@ -261,7 +291,9 @@ public class ChannelController {
      * （{@code applyOne} 在实例 {@code isAlive() == false} 时会重启，所以"点一下就好"）。
      */
     @PostMapping("/{channelId}/reload")
-    public ResponseEntity<?> reload(@PathVariable String channelId) {
+    public ResponseEntity<?> reload(@PathVariable String channelId,
+                                    @AuthenticationPrincipal Jwt jwt) {
+        requireManage(jwt, channelId);
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
         }
@@ -276,11 +308,12 @@ public class ChannelController {
      * 而那是渠道行为的组成部分，分成两个接口返回会让页面出现"重载完了但不知道兜底变成了谁"。
      */
     @PostMapping("/reload-all")
-    public ResponseEntity<?> reloadAll() {
+    public ResponseEntity<?> reloadAll(@AuthenticationPrincipal Jwt jwt) {
+        authorization.requirePermission(jwt, "agent:manage");
         ManagedGateway gateway = channelRuntime.applyAll();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("gateway", gateway);
-        response.put("channels", list());
+        response.put("channels", list(jwt));
         return ResponseEntity.ok(response);
     }
 
@@ -372,6 +405,17 @@ public class ChannelController {
 
     private static ResponseEntity<?> notFound(String channelId) {
         return ResponseEntity.status(404).body(Map.of("error", "渠道不存在: " + channelId));
+    }
+
+    private void requireAccess(Jwt jwt, String channelId, String ownerId) {
+        authorization.requireResource(
+                authorization.snapshot(jwt), DataRoleResourceType.CHANNEL, channelId, ownerId);
+    }
+
+    private void requireManage(Jwt jwt, String channelId) {
+        authorization.requirePermission(jwt, "agent:manage");
+        requireAccess(jwt, channelId,
+                authorization.ownerOf(DataRoleResourceType.CHANNEL, channelId));
     }
 
     /** 审计字段的操作者；缺省 console（与 {@code ResourceController} 同一约定）。 */

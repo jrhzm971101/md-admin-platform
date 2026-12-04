@@ -60,6 +60,16 @@
         </dependency>
 
         <!--
+          服务层的数据权限判定需要读取 Jwt claims（subject / role / platform_permissions）。
+          只引 oauth2-jose 提供 Jwt 类型，不引入 WebFlux security 自动配置；
+          真正的认证过滤链仍由 bootstrap 的 md-security starter 负责。
+        -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-oauth2-jose</artifactId>
+        </dependency>
+
+        <!--
           MyBatis-Plus 数据访问层。
           注意 artifactId 必须是 mybatis-plus-spring-boot3-starter，不能写成 mybatis-plus-boot-starter：
           后者是 Spring Boot 2 版本，依赖 mybatis-spring 2.x（javax 命名空间），

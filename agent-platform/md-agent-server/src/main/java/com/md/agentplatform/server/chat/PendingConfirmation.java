@@ -12,5 +12,6 @@ public record PendingConfirmation(
         String userId,
         String replyId,
         List<ToolUseBlock> toolCalls,
+        long createdAtMs,
         long expiresAtMs) {
 }

@@ -292,6 +292,57 @@ class ChatStreamServiceTest {
         assertEquals(1, result.getRules().size(), "始终允许应携带一条工具级 ALLOW 规则");
     }
 
+    /**
+     * 管理员审批与用户自助确认共享同一条恢复链路，但审批人不能替换原申请人。
+     */
+    @Test
+    void approvalCenterListsPendingAndResumesAsOriginalUser() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "call-admin", "drop_table", Map.of("table", "orders"));
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<List<Msg>> resumeInput = new AtomicReference<>();
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                if (calls.incrementAndGet() == 1) {
+                    return Flux.just(new RequireUserConfirmEvent("reply-admin", List.of(toolCall)));
+                }
+                resumeInput.set(msgs);
+                assertEquals("applicant", ctx.getUserId());
+                assertEquals("session-admin", ctx.getSessionId());
+                return Flux.just(new TextBlockDeltaEvent("r-admin", "b-admin", "审批后继续执行"));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager);
+        List<ChatStreamEvent> first = service.chat(
+                AGENT, "危险操作", "session-admin", "applicant")
+                .collectList()
+                .block();
+        String confirmationId = String.valueOf(first.get(1).data().get("confirmationId"));
+
+        List<ToolApprovalView> pending = service.pendingApprovals();
+        assertEquals(1, pending.size());
+        assertEquals("applicant", pending.get(0).userId());
+        assertEquals("drop_table", pending.get(0).tools().get(0).get("name"));
+
+        List<ChatStreamEvent> resumed = service.decideApproval(
+                confirmationId,
+                List.of(new ToolConfirmationDecision("call-admin", true, false)),
+                "admin")
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "delta", "done"), types(resumed));
+        assertEquals(0, service.pendingApprovals().size());
+        assertTrue(resumeInput.get().get(0).getMetadata()
+                .containsKey(Msg.METADATA_CONFIRM_RESULTS));
+    }
+
     /** 思考增量与答案走不同的帧：页面上两者的展示位不同，混在一起就没法分开渲染。 */
     @Test
     void thinkingDeltaHasItsOwnFrameType() {
