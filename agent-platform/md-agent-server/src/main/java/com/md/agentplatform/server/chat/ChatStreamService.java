@@ -88,7 +88,7 @@ public class ChatStreamService {
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
-        this(agentManager, new PendingConfirmationStore(), null);
+        this(agentManager, PendingConfirmationStore.inMemory(), null);
     }
 
     public ChatStreamService(AgentManager agentManager, PendingConfirmationStore confirmationStore) {
@@ -170,6 +170,7 @@ public class ChatStreamService {
                         pending.agentId(),
                         pending.sessionId(),
                         pending.userId(),
+                        pending.runId(),
                         pending.replyId(),
                         confirmationTools(pending.toolCalls()),
                         pending.createdAtMs(),
@@ -303,6 +304,7 @@ public class ChatStreamService {
                                     agentId,
                                     sessionId,
                                     userId,
+                                    runId,
                                     confirm.getReplyId(),
                                     confirm.getToolCalls());
                             status.set(ChatStreamEvent.STATUS_WAITING);

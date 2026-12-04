@@ -1,7 +1,6 @@
 package com.md.agentplatform.server.chat;
 
 import io.agentscope.core.message.ToolUseBlock;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.Comparator;
@@ -10,41 +9,62 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 进程内待确认调用缓存。
+ * 待确认工具调用存储边界。
  *
- * <p>V1 保持轻量：确认有效期有限，且一个确认只能消费一次。服务重启会丢失待确认项，
- * 当前调用需要重新发起；管理员异步审批阶段会改为持久化工单。
+ * <p>生产实现是 MySQL 工单表；同包内的内存实现只保留给手工构造
+ * {@link ChatStreamService} 的单元测试使用，不作为 Spring Bean 注册。
  */
-@Component
-public class PendingConfirmationStore {
+public interface PendingConfirmationStore {
 
-    static final Duration TTL = Duration.ofMinutes(10);
+    Duration TTL = Duration.ofMinutes(10);
+
+    PendingConfirmation create(
+            String agentId,
+            String sessionId,
+            String userId,
+            String runId,
+            String replyId,
+            List<ToolUseBlock> toolCalls);
+
+    List<PendingConfirmation> list();
+
+    PendingConfirmation take(
+            String confirmationId,
+            String agentId,
+            String sessionId,
+            String userId);
+
+    PendingConfirmation takeForApproval(String confirmationId);
+
+    static PendingConfirmationStore inMemory() {
+        return new InMemoryPendingConfirmationStore();
+    }
+}
+
+/** 仅用于服务层单测：不注册为 Bean，生产装配不会选中它。 */
+final class InMemoryPendingConfirmationStore implements PendingConfirmationStore {
 
     private final ConcurrentHashMap<String, PendingConfirmation> pending = new ConcurrentHashMap<>();
 
+    @Override
     public PendingConfirmation create(
             String agentId,
             String sessionId,
             String userId,
+            String runId,
             String replyId,
             List<ToolUseBlock> toolCalls) {
         purgeExpired();
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
         PendingConfirmation confirmation = new PendingConfirmation(
-                id,
-                agentId,
-                sessionId,
-                userId,
-                replyId,
-                List.copyOf(toolCalls),
-                now,
-                now + TTL.toMillis());
+                id, agentId, sessionId, userId, runId, replyId,
+                List.copyOf(toolCalls), now, now + TTL.toMillis());
         pending.put(id, confirmation);
         return confirmation;
     }
 
-    /** 审批中心的只读快照，按最早到期优先排列。 */
+    @Override
     public List<PendingConfirmation> list() {
         purgeExpired();
         return pending.values().stream()
@@ -52,24 +72,13 @@ public class PendingConfirmationStore {
                 .toList();
     }
 
-    /**
-     * 原子取走确认项。agent/session/user 必须同时匹配，防止跨会话提交。
-     */
+    @Override
     public PendingConfirmation take(
             String confirmationId,
             String agentId,
             String sessionId,
             String userId) {
-        if (confirmationId == null || confirmationId.isBlank()) {
-            throw new IllegalArgumentException("confirmationId 不能为空");
-        }
-        PendingConfirmation confirmation = pending.get(confirmationId.trim());
-        if (confirmation == null) {
-            throw new IllegalArgumentException("确认请求不存在、已处理或已过期");
-        }
-        if (confirmation.expiresAtMs() < System.currentTimeMillis()) {
-            throw new IllegalArgumentException("确认请求已过期，请重新发起调用");
-        }
+        PendingConfirmation confirmation = require(confirmationId, "确认请求不存在、已处理或已过期");
         if (!confirmation.agentId().equals(agentId)
                 || !confirmation.sessionId().equals(sessionId)
                 || !confirmation.userId().equals(userId)) {
@@ -81,24 +90,26 @@ public class PendingConfirmationStore {
         return confirmation;
     }
 
-    /**
-     * 管理员审批取件：不再要求请求者等于原用户，但仍保证同一确认只能被消费一次。
-     * 工具参数和原会话身份全部来自服务端缓存。
-     */
+    @Override
     public PendingConfirmation takeForApproval(String confirmationId) {
+        PendingConfirmation confirmation = require(confirmationId, "审批请求不存在、已处理或已过期");
+        if (!pending.remove(confirmationId.trim(), confirmation)) {
+            throw new IllegalArgumentException("审批请求已被其他请求处理");
+        }
+        return confirmation;
+    }
+
+    private PendingConfirmation require(String confirmationId, String missingMessage) {
         if (confirmationId == null || confirmationId.isBlank()) {
             throw new IllegalArgumentException("confirmationId 不能为空");
         }
         PendingConfirmation confirmation = pending.get(confirmationId.trim());
         if (confirmation == null) {
-            throw new IllegalArgumentException("审批请求不存在、已处理或已过期");
+            throw new IllegalArgumentException(missingMessage);
         }
         if (confirmation.expiresAtMs() < System.currentTimeMillis()) {
             pending.remove(confirmationId.trim(), confirmation);
-            throw new IllegalArgumentException("审批请求已过期，请让申请人重新发起");
-        }
-        if (!pending.remove(confirmationId.trim(), confirmation)) {
-            throw new IllegalArgumentException("审批请求已被其他请求处理");
+            throw new IllegalArgumentException("确认请求已过期，请重新发起调用");
         }
         return confirmation;
     }

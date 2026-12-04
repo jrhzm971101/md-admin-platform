@@ -23,8 +23,8 @@ import java.util.Map;
 /**
  * 工具审批中心。
  *
- * <p>当前版本管理进程内待确认请求：列表来自 {@code PendingConfirmationStore}，
- * 审批后仍以原申请人、原会话恢复 Agent 执行。持久化工单与重启恢复属于后续增强。
+ * <p>待确认请求持久化在 {@code md_agent_confirmation}：列表来自 {@code PendingConfirmationStore}，
+ * 审批后仍以原申请人、原会话恢复 Agent 执行；服务重启或请求落到其他副本后工单仍可查询。
  */
 @RestController
 @RequestMapping("/api/tool-approvals")

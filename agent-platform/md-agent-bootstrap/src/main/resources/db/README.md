@@ -4,8 +4,9 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `init.sql` | 全新环境初始化：32 张业务表 + 3 个运行时数据库 |
+| `init.sql` | 全新环境初始化：33 张业务表 + 3 个运行时数据库 |
 | `runtime-execution-schema-2026-12-04.sql` | 既有库补建运行执行状态机与租约表；可重复执行 |
+| `runtime-confirmation-schema-2026-12-04.sql` | 既有库补建待审批工具调用工单表；可重复执行 |
 | `seed.example.sql` | 可选种子数据：默认模型 + 示例渠道（含占位符） |
 
 ## 初始化步骤
@@ -30,6 +31,7 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform < seed.example.sql
 | 渠道（3） | `md_channel` `md_channel_binding` `md_gateway` |
 | 链路（2） | `md_agent_run` `md_agent_run_event` |
 | 运行时（1） | `md_agent_run_execution` |
+| 审批（1） | `md_agent_confirmation` |
 | 工作流（4） | `md_workflow` `md_workflow_node_ref` `md_workflow_run` `md_workflow_run_node` |
 | 环境（6） | `md_environment` `md_env_group` `md_env_group_key` `md_env_group_instance` `md_env_instance_config` `md_env_instance_binding` |
 

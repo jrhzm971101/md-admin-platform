@@ -10,7 +10,7 @@
 --   2) 执行本脚本：
 --        mysql -h <host> -P <port> -u <user> -p md-agent-platform < init.sql
 --
--- 包含 32 张业务表：
+-- 包含 33 张业务表：
 --   控制面 11 张  md_agent / md_agent_ref / md_agent_runtime / md_agent_memory /
 --                 md_agent_workspace / md_agent_sub_agent / md_prompt / md_mcp_server /
 --                 md_skill_meta / md_resource_version / md_model
@@ -19,6 +19,7 @@
 --   渠道    3 张  md_channel / md_channel_binding / md_gateway
 --   链路    2 张  md_agent_run / md_agent_run_event
 --   运行时  1 张  md_agent_run_execution
+--   审批    1 张  md_agent_confirmation
 --   工作流  4 张  md_workflow / md_workflow_node_ref / md_workflow_run / md_workflow_run_node
 --   环境    6 张  md_environment / md_env_group / md_env_group_key /
 --                 md_env_group_instance / md_env_instance_config / md_env_instance_binding
@@ -904,6 +905,34 @@ CREATE TABLE IF NOT EXISTS `md_agent_run_execution`
     KEY `idx_owner_status` (`owner_instance`, `status`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='agent run 执行状态机与租约';
+
+-- -------------------------------------------------------------------------------------
+-- 待审批工具调用持久化
+-- -------------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
+(
+    `confirmation_id` VARCHAR(64)  NOT NULL COMMENT '确认工单 id',
+    `run_id`          VARCHAR(128) NOT NULL COMMENT '产生待确认调用的 run',
+    `agent_name`      VARCHAR(255) NOT NULL COMMENT 'Agent',
+    `user_id`         VARCHAR(255) NOT NULL COMMENT '原申请人',
+    `session_id`      VARCHAR(255) NOT NULL COMMENT '原会话',
+    `reply_id`        VARCHAR(128) NOT NULL COMMENT '框架 reply id',
+    `tool_calls_json` JSON         NOT NULL COMMENT 'ToolUseBlock 原始参数快照',
+    `status`          VARCHAR(16)  NOT NULL COMMENT 'PENDING | CONSUMED | EXPIRED',
+    `created_at_ms`   BIGINT       NOT NULL,
+    `expires_at_ms`   BIGINT       NOT NULL,
+    `consumed_at_ms`  BIGINT                DEFAULT NULL,
+    `consumed_by`     VARCHAR(255)          DEFAULT NULL,
+    `consume_mode`    VARCHAR(16)           DEFAULT NULL COMMENT 'USER | APPROVAL',
+    `version`         BIGINT       NOT NULL DEFAULT 0,
+    PRIMARY KEY (`confirmation_id`),
+    KEY `idx_pending_expiry` (`status`, `expires_at_ms`),
+    KEY `idx_agent_created` (`agent_name`, `created_at_ms`),
+    KEY `idx_user_session` (`user_id`, `session_id`),
+    KEY `idx_run` (`run_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='待审批工具调用工单';
 
 -- #####################################################################################
 -- 04. 工作流（Definition / Run）

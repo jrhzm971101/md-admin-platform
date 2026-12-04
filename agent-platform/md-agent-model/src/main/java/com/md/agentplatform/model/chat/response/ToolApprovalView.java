@@ -14,6 +14,7 @@ public record ToolApprovalView(
         String agentId,
         String sessionId,
         String userId,
+        String runId,
         String replyId,
         List<Map<String, Object>> tools,
         long createdAtMs,

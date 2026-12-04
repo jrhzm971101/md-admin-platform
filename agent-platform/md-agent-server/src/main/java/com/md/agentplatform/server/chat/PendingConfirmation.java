@@ -10,6 +10,7 @@ public record PendingConfirmation(
         String agentId,
         String sessionId,
         String userId,
+        String runId,
         String replyId,
         List<ToolUseBlock> toolCalls,
         long createdAtMs,

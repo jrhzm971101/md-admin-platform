@@ -396,7 +396,7 @@ class ChatStreamServiceTest {
         when(executionStore.find(anyString())).thenReturn(cancelled);
         ChatStreamService service = new ChatStreamService(
                 stubManager(Flux.error(new IllegalStateException("interrupted"))),
-                new PendingConfirmationStore(),
+                PendingConfirmationStore.inMemory(),
                 executionStore);
 
         List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-1", null)
