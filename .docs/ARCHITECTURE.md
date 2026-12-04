@@ -24,8 +24,9 @@
     只要一条路由**同时**写了 `predicates` 和 `uri`,`uri` 就**静默丢失**,随后 `@NotNull` 校验失败、网关直接起不来
     (报 `routes[0].uri Value: "null"`);老前缀 `spring.cloud.gateway.routes` 一样绑不上。所以 `MdGatewayProperties.RouteSpec`
     必须是 record(构造器绑定),不能改回普通类。详见 `md-gateway/src/main/resources/application.yml` 里的注释。
-- 每条路由的 `uri` 都是 `${MD_GATEWAY_XXX_URI:lb://...}`:默认走服务发现,k8s 里注入
-  `http://<Service 名>:<端口>`。**路由清单只有一份** —— k8s 只覆盖 uri,
+- 每条路由的 `uri` 都是 `${MD_GATEWAY_XXX_URI:http://localhost:<本地端口>}`:
+  local profile 直接连本机服务，prod 由 Nacos 配置、k8s Service DNS 或环境变量覆盖成
+  `http://<Service 名>:<端口>` / `lb://...`。**路由清单只有一份** —— 部署环境只覆盖 uri,
   不会出现"新加的路由只写在代码里、集群里悄悄不存在"这种偏差。
 - **页面段与接口段是两套前缀,不要混**:`/data/` 是数据平台的**页面**(md-data-hub 前端), `/data-platform/**`
   才是它的**接口**(服务 context-path)。混用的后果是"页面路径"被当成"要校验平台权限的接口"。
@@ -37,7 +38,10 @@
 1. **md-iam** 中心化:账号(platform_user)、第三方身份(user_identity: feishu/wecom open_id|userid)、平台成员(user_platform)。
 2. 登录(本地密码 + 扫码 SSO)统一签发 **RS256 JWT**,私钥只在 iam,公钥 `/auth/jwks`。
 3. **不引入 OAuth2 授权服务器**(Spring Authorization Server):md-iam 只做自签 RS256 JWT 的签发方。登录方式(密码/企微/飞书)只决定"如何得到 platform_user",令牌形态与校验方式完全一致。
-4. **md-gateway(粗准入)**:验 JWT → 按路径前缀解析平台编码 → 校验 JWT 的 `platforms` claim(成员平台清单,SUPER_ADMIN 全局放行)→ 透传原 `Authorization`。成员来源在签发时写入,网关不逐请求回查 md-iam。
+4. **md-gateway(认证 + 粗准入)**:所有前端 API 请求先经过网关。网关验 JWT → 按路径前缀解析平台编码 →
+   校验 JWT 的 `platforms` claim(成员平台清单,SUPER_ADMIN 全局放行)→ 透传原 `Authorization`。
+   成员来源在签发时写入,网关不逐请求回查 md-iam。业务服务仍校验 JWT，避免绕过网关直连时失去身份约束；
+   具体资源的数据权限继续由各业务平台负责。
 5. **业务平台(细授权)**:引 `md-security-webflux-spring-boot-starter`,再验 JWT + 响应式方法级 `@PreAuthorize`。角色取自 JWT 的
    `platform_roles` claim(如 `{"data":"ADMIN"}`),starter 只把**本平台那一项**映射成 `ROLE_<角色>`
    (本平台编码由 `md.security.platform-code` 指定),`/api/auth/me` 也原样返回 `platformRoles`。

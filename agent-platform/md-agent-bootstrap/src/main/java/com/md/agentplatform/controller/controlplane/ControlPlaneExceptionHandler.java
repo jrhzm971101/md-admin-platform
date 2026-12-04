@@ -1,13 +1,17 @@
 package com.md.agentplatform.controller.controlplane;
 
+import com.md.agentplatform.server.agent.AgentAdminException;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneValidationException;
 import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
+import com.md.agentplatform.server.resource.ResourceAdminException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -46,5 +50,29 @@ public class ControlPlaneExceptionHandler {
                 "error", e.getMessage(),
                 "code", e.code(),
                 "detail", e.detail()));
+    }
+
+    /** Agent 管理用例的可预期业务失败：404 或冲突。 */
+    @ExceptionHandler(AgentAdminException.class)
+    public ResponseEntity<Map<String, Object>> handleAgentAdmin(AgentAdminException e) {
+        HttpStatus status = e.kind() == AgentAdminException.Kind.NOT_FOUND
+                ? HttpStatus.NOT_FOUND
+                : HttpStatus.CONFLICT;
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", e.getMessage());
+        body.putAll(e.details());
+        return ResponseEntity.status(status).body(body);
+    }
+
+    /** 能力资源管理的可预期业务失败：404 或冲突。 */
+    @ExceptionHandler(ResourceAdminException.class)
+    public ResponseEntity<Map<String, Object>> handleResourceAdmin(ResourceAdminException e) {
+        HttpStatus status = e.kind() == ResourceAdminException.Kind.NOT_FOUND
+                ? HttpStatus.NOT_FOUND
+                : HttpStatus.CONFLICT;
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", e.getMessage());
+        body.putAll(e.details());
+        return ResponseEntity.status(status).body(body);
     }
 }
