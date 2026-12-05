@@ -6,8 +6,10 @@ import com.md.agentplatform.model.alert.request.Text;
 // 谁改了控制器却忘了改测试，在模块边界上直接可见。
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.model.chat.request.ChatRequest;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
@@ -17,6 +19,7 @@ import io.agentscope.core.message.MsgRole;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.test.web.reactive.server.FluxExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -27,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 对话接口的 HTTP 契约测试。
@@ -54,6 +59,12 @@ class AgentChatControllerTest {
     private final WebTestClient client = WebTestClient.bindToController(controller).build();
 
     private static AgentChatController newController(AgentEvent... events) {
+        return newController(null, events);
+    }
+
+    private static AgentChatController newController(
+            DataRoleAccessService authorization,
+            AgentEvent... events) {
         ChatStreamService service = new ChatStreamService(new AgentManager() {
             @Override
             public boolean exists(String name) {
@@ -66,7 +77,7 @@ class AgentChatControllerTest {
             }
         });
         // 心跳给 100ms：流本来就秒级结束，心跳不该出现 —— 这本身也是一条断言。
-        return new AgentChatController(service, new ObjectMapper(), 100L);
+        return new AgentChatController(service, new ObjectMapper(), 100L, authorization);
     }
 
     // ==================================================================================
@@ -209,6 +220,29 @@ class AgentChatControllerTest {
         assertThat(firstFrame).contains("\"sessionId\":\"s-9\"");
         // userId 在 HTTP 这一层确实被反序列化并透传进 run 帧（字段名写错在这里才会暴露）
         assertThat(firstFrame).contains("\"userId\":\"u-9\"");
+    }
+
+    @Test
+    @Timeout(30)
+    void authenticatedChatUsesPreferredUsernameInsteadOfConsoleFallback() {
+        DataRoleAccessService authorization = mock(DataRoleAccessService.class);
+        when(authorization.actor("alice", "console")).thenReturn("alice");
+        AgentChatController authenticated = newController(
+                authorization,
+                new TextBlockDeltaEvent("r1", "b1", "ok"));
+
+        ResponseEntity<?> response = authenticated.chat(
+                AGENT, new ChatRequest("hi", "s-identity", "console"), "alice");
+        @SuppressWarnings("unchecked")
+        List<ServerSentEvent<String>> frames =
+                ((Flux<ServerSentEvent<String>>) response.getBody())
+                        .collectList()
+                        .block(Duration.ofSeconds(20));
+
+        assertThat(frames).isNotNull();
+        assertThat(frames.get(0).data())
+                .contains("\"userId\":\"alice\"")
+                .doesNotContain("\"userId\":\"console\"");
     }
 
     /** 帧序列化必须给出 {type, data} 两段结构（前端按它分派渲染）。 */

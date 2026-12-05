@@ -79,6 +79,31 @@ public class DataRoleAccessService {
         return jwt == null ? null : jwt.getSubject();
     }
 
+    /**
+     * 审计与业务归属使用的操作者名称。
+     *
+     * <p>安全开启时只认 JWT 的 preferred_username；数字 subject 仍只用于数据角色绑定，
+     * 不写进 run / session / created_by 这些需要人读的字段。
+     */
+    public String actor(Jwt jwt, String fallback) {
+        if (!securityEnabled) {
+            return fallback == null || fallback.isBlank() ? "console" : fallback.trim();
+        }
+        if (jwt == null) {
+            return fallback == null || fallback.isBlank() ? null : fallback.trim();
+        }
+        String preferred = jwt.getClaimAsString("preferred_username");
+        return preferred == null || preferred.isBlank() ? jwt.getSubject() : preferred.trim();
+    }
+
+    /** 已由 ActorHeaderWebFilter 从 JWT 覆盖过的操作者头。 */
+    public String actor(String operator, String fallback) {
+        if (operator != null && !operator.isBlank()) {
+            return operator.trim();
+        }
+        return fallback == null || fallback.isBlank() ? "console" : fallback.trim();
+    }
+
     public AccessSnapshot snapshot(Jwt jwt) {
         if (isSuperAdmin(jwt)) {
             return AccessSnapshot.superAdminSnapshot();

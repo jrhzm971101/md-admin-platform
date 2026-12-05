@@ -271,12 +271,10 @@ public class WorkflowController {
                         "error", "工作流 " + key + " 还没有已发布的版本，无法执行（先去设计器点一次「发布」）"));
             }
             Map<String, Object> input = body == null ? null : body.input();
-            String userId = body == null ? null : body.userId();
             String triggerRef = body == null ? null : body.triggerRef();
             WorkflowRunEntity run = engine.run(key, input,
-                    // 页面上没登录态，发起人取操作者头：审计里能看到"谁点的运行"，
-                    // 比留空或写死一个 console 有用得多。
-                    userId == null || userId.isBlank() ? operator(operator) : userId,
+                    // 发起人只能来自当前登录身份，不能由请求体伪造或指定成别人。
+                    authorization.actor(operator(operator), null),
                     WorkflowRunEntity.TRIGGER_MANUAL, triggerRef);
             return ResponseEntity.ok(run);
         });

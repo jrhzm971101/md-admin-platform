@@ -109,8 +109,24 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
         try {
             guarded = guardMessages(original);
         } catch (ReactContextOverflowException e) {
+            ContextTelemetry.publish(rc, agent.getName(), Map.of(
+                    "contextSource", "react_guard",
+                    "contextBudgetTokens", effectiveBudgetTokens(),
+                    "contextTokensBefore", TokenCounterUtil.calculateToken(original),
+                    "contextGuardError", e.getMessage()));
             return Flux.error(e);
         }
+
+        Map<String, Object> telemetry = new java.util.LinkedHashMap<>();
+        telemetry.put("contextSource", "react_guard");
+        telemetry.put("contextBudgetTokens", effectiveBudgetTokens());
+        telemetry.put("contextTokensBefore", guarded.tokensBefore());
+        telemetry.put("contextTokensAfter", guarded.tokensAfter());
+        telemetry.put("contextToolResultsPruned", guarded.toolResultsPruned());
+        telemetry.put("contextMessagesDropped", guarded.messagesDropped());
+        telemetry.put("contextTruncated", guarded.truncated());
+        telemetry.put("contextOverflowRetried", false);
+        ContextTelemetry.publish(rc, agent.getName(), telemetry);
 
         if (guarded.changed() && agent instanceof ReActAgent react) {
             log.info("[ReactContextGuard] trimmed agent={} session={} before={} after={} "
@@ -124,7 +140,7 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
                 ? new ReasoningInput(guarded.messages(), List.of(), null)
                 : new ReasoningInput(guarded.messages(), input.tools(), input.options());
 
-        return invokeWithOverflowRetry(agent, rc, guardedInput, guarded.messages(), next);
+        return invokeWithOverflowRetry(agent, rc, guardedInput, guarded.messages(), telemetry, next);
     }
 
     private Flux<AgentEvent> invokeWithOverflowRetry(
@@ -132,6 +148,7 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
             RuntimeContext rc,
             ReasoningInput input,
             List<Msg> currentMessages,
+            Map<String, Object> telemetry,
             Function<ReasoningInput, Flux<AgentEvent>> next) {
         AtomicBoolean retried = new AtomicBoolean();
         return next.apply(input).onErrorResume(error -> {
@@ -147,6 +164,9 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
                     agent.getName(), rc.getSessionId(),
                     TokenCounterUtil.calculateToken(currentMessages),
                     TokenCounterUtil.calculateToken(emergency));
+            telemetry.put("contextTokensAfter", TokenCounterUtil.calculateToken(emergency));
+            telemetry.put("contextOverflowRetried", true);
+            ContextTelemetry.publish(rc, agent.getName(), telemetry);
             ReasoningInput retryInput =
                     new ReasoningInput(emergency, input.tools(), input.options());
             return next.apply(retryInput);

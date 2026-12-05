@@ -82,6 +82,14 @@
 | 12-04 | [`2026-12-04_context-policy-config-step2.md`](2026-12-04_context-policy-config-step2.md) | 上下文管理 Step 2：简化数据库字段、辅助模型回退与记忆 Flush 配置 |
 | 12-04 | [`2026-12-04_context-policy-effective-resolution-step3.md`](2026-12-04_context-policy-effective-resolution-step3.md) | 上下文管理 Step 3：统一生效策略、模型优先级与交叉字段校验 |
 | 12-04 | [`2026-12-04_harness-context-policy-step4.md`](2026-12-04_harness-context-policy-step4.md) | 上下文管理 Step 4：HARNESS 安全策略、默认 Flush 与前端配置收敛 |
+| 12-04 | [`2026-12-04_context-telemetry-step5.md`](2026-12-04_context-telemetry-step5.md) | 上下文管理 Step 5：调用链上下文指标、200 轮验收与前端可读展示 |
+| 12-04 | [`2026-12-04_context-management-release-step6.md`](2026-12-04_context-management-release-step6.md) | 上下文管理 Step 6：最终配置矩阵、数据库迁移、兼容回滚与上线说明 |
+
+## 2026-12-05 · 上下文管理验收
+
+| 日期 | 文档 | 主题 |
+| --- | --- | --- |
+| 12-05 | [`2026-12-05_context-management-acceptance-cases.md`](2026-12-05_context-management-acceptance-cases.md) | REACT / HARNESS 上下文配置、调用链指标、长会话和页面验收用例 |
 
 ## 跨阶段资料
 

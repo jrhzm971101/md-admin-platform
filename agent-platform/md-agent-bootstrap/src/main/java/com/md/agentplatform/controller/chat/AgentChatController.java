@@ -17,12 +17,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
@@ -97,7 +96,7 @@ public class AgentChatController {
     public ResponseEntity<?> chat(
             @PathVariable("agentId") String agentId,
             @RequestBody ChatRequest request,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
 
         if (request == null || request.message() == null || request.message().isBlank()) {
             return error(HttpStatus.BAD_REQUEST, "消息内容不能为空");
@@ -109,7 +108,7 @@ public class AgentChatController {
         }
         String effectiveUser = authorization == null
                 ? request.userId()
-                : authorization.userId(jwt, request.userId());
+                : authorization.actor(operator, request.userId());
         return ResponseEntity.ok(frames(agentId, request.message(), request.sessionId(), effectiveUser));
     }
 
@@ -120,7 +119,7 @@ public class AgentChatController {
     public ResponseEntity<?> confirm(
             @PathVariable("agentId") String agentId,
             @RequestBody ConfirmRequest request,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         if (request == null || request.confirmationId() == null || request.confirmationId().isBlank()) {
             return error(HttpStatus.BAD_REQUEST, "confirmationId 不能为空");
         }
@@ -133,7 +132,7 @@ public class AgentChatController {
         try {
             String effectiveUser = authorization == null
                     ? request.userId()
-                    : authorization.userId(jwt, request.userId());
+                    : authorization.actor(operator, request.userId());
             return ResponseEntity.ok(confirmFrames(
                     agentId,
                     request.confirmationId(),

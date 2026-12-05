@@ -30,6 +30,7 @@ import io.agentscope.core.model.ChatUsage;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.ToolSchema;
 import io.agentscope.harness.agent.HarnessAgent;
+import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -173,6 +174,16 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      */
     private final Map<String, String> agentKinds = new ConcurrentHashMap<>();
 
+    /** 装配期上下文策略快照：用于在推理节点上展示模式与预算，不回查可变定义。 */
+    private final Map<String, ContextPolicyTelemetry> agentContextPolicies = new ConcurrentHashMap<>();
+
+    private record ContextPolicyTelemetry(
+            String mode,
+            Integer maxContextTokens,
+            String memoryFlushMode,
+            Long memoryFlushIntervalMs) {
+    }
+
     /**
      * 装配期登记某个 agent 的运行类型，由 ConfigurableAgentBuilder 在 build 时调用。
      *
@@ -182,6 +193,22 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     public void registerAgentKind(String agentName, String agentKind) {
         if (agentName != null && !agentName.isBlank()) {
             agentKinds.put(agentName, agentKind);
+        }
+    }
+
+    public void registerAgentContextPolicy(String agentName, String mode, Integer maxContextTokens) {
+        registerAgentContextPolicy(agentName, mode, maxContextTokens, null, null);
+    }
+
+    public void registerAgentContextPolicy(
+            String agentName,
+            String mode,
+            Integer maxContextTokens,
+            String memoryFlushMode,
+            Long memoryFlushIntervalMs) {
+        if (agentName != null && !agentName.isBlank()) {
+            agentContextPolicies.put(agentName, new ContextPolicyTelemetry(
+                    mode, maxContextTokens, memoryFlushMode, memoryFlushIntervalMs));
         }
     }
 
@@ -488,6 +515,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     @Override
     public Flux<AgentEvent> onReasoning(Agent agent, RuntimeContext ctx, ReasoningInput input,
                                         Function<ReasoningInput, Flux<AgentEvent>> next) {
+        ContextTelemetry.clear(ctx, agent.getName());
         RunState state = ctx.get(RUN_STATE_KEY);
         // 轮次按 agent 名分桶取号：一批子 agent 是并发进入本方法的，整轮共用一个计数器必然抢号。
         int iteration = state == null ? -1 : state.nextIteration(agent.getName());
@@ -497,6 +525,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 看到这个节点的入参（消息条数、可见工具全集、采样参数），不必等它结束才冒出来。
         List<Msg> msgs = input == null || input.messages() == null ? List.of() : input.messages();
         List<ToolSchema> tools = input == null || input.tools() == null ? List.of() : input.tools();
+        int estimatedContextTokens = TokenCounterUtil.calculateToken(msgs);
 
         // ---------- 输出 ----------
         StringBuilder text = new StringBuilder();
@@ -558,6 +587,27 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                             stepOutput.put("totalTokens", fold.inputTokens() + fold.outputTokens());
                         }
                     }
+                    ContextPolicyTelemetry contextPolicy = agentContextPolicies.get(agent.getName());
+                    if (contextPolicy != null) {
+                        stepOutput.put("contextPolicyMode", contextPolicy.mode());
+                        if (contextPolicy.maxContextTokens() != null) {
+                            stepOutput.put("contextBudgetTokens", contextPolicy.maxContextTokens());
+                        }
+                        if (contextPolicy.memoryFlushMode() != null) {
+                            stepOutput.put("contextMemoryFlushMode", contextPolicy.memoryFlushMode());
+                        }
+                        if (contextPolicy.memoryFlushIntervalMs() != null) {
+                            stepOutput.put("contextMemoryFlushIntervalMs",
+                                    contextPolicy.memoryFlushIntervalMs());
+                        }
+                    }
+                    Map<String, Object> telemetry = ContextTelemetry.read(ctx, agent.getName());
+                    if (!telemetry.isEmpty()) {
+                        stepOutput.putAll(telemetry);
+                    }
+                    stepOutput.putIfAbsent("contextSource", "estimate");
+                    stepOutput.putIfAbsent("contextTokensBefore", estimatedContextTokens);
+                    stepOutput.putIfAbsent("contextTokensAfter", estimatedContextTokens);
 
                     traceRegistry.endStage(state == null ? null : state.traceRun, stageSeq, costMs,
                             stepOutput, null);

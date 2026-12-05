@@ -282,6 +282,7 @@ class AgentRunTraceMiddlewareTest {
     @Test
     void stagesAreRecordedIntoTheRegistryNotJustLogged() {
         RuntimeContext ctx = newContext("s1", "u1");
+        middleware.registerAgentContextPolicy("t_agent", "DEFAULT", 16_000, "THROTTLED", 600_000L);
 
         middleware.onAgent(agent, ctx, new AgentInput(List.of()),
                         // 本轮迭代里"想"的那一步：刻意把 onModelCall 包进 onReasoning，
@@ -343,6 +344,43 @@ class AgentRunTraceMiddlewareTest {
                 "入参里没有模型名时应折叠成 -");
         assertEquals(30L, reasoningCompleted.output().get("totalTokens"),
                 "推理收口事件应带上本轮模型调用折叠进来的 token 合计");
+        assertEquals("DEFAULT", reasoningCompleted.output().get("contextPolicyMode"));
+        assertEquals(16_000, reasoningCompleted.output().get("contextBudgetTokens"));
+        assertEquals("THROTTLED", reasoningCompleted.output().get("contextMemoryFlushMode"));
+        assertEquals(600_000L, reasoningCompleted.output().get("contextMemoryFlushIntervalMs"));
+        assertEquals("estimate", reasoningCompleted.output().get("contextSource"));
+        assertEquals(0, reasoningCompleted.output().get("contextTokensBefore"));
+    }
+
+    @Test
+    void contextGuardTelemetryIsFoldedIntoReasoningNode() {
+        RuntimeContext ctx = newContext("s1", "u1");
+        startRun(ctx);
+
+        middleware.onReasoning(agent, ctx,
+                new ReasoningInput(List.of(Msg.builderForRole(MsgRole.USER).textContent("hello").build()),
+                        List.of(), null),
+                in -> {
+                    ContextTelemetry.publish(ctx, "t_agent", Map.of(
+                            "contextSource", "react_guard",
+                            "contextBudgetTokens", 1_000,
+                            "contextTokensBefore", 1_800,
+                            "contextTokensAfter", 900,
+                            "contextToolResultsPruned", 2,
+                            "contextMessagesDropped", 3,
+                            "contextTruncated", true,
+                            "contextOverflowRetried", true));
+                    return Flux.empty();
+                }).blockLast();
+
+        AgentTraceRun run = newestRun();
+        AgentTraceEvent started = startedEvent(run, AgentTraceEvent.PHASE_REASONING);
+        Map<?, ?> output = completedEvent(run, started.seq()).output();
+        assertEquals("react_guard", output.get("contextSource"));
+        assertEquals(1_800, output.get("contextTokensBefore"));
+        assertEquals(900, output.get("contextTokensAfter"));
+        assertEquals(3, output.get("contextMessagesDropped"));
+        assertEquals(true, output.get("contextOverflowRetried"));
     }
 
     @Test

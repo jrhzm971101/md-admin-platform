@@ -482,6 +482,24 @@ public final class AgentRunEventTranslator {
                     metrics.put(key, value);
                 }
             }
+            for (String key : List.of(
+                    "contextSource",
+                    "contextPolicyMode",
+                    "contextBudgetTokens",
+                    "contextTokensBefore",
+                    "contextTokensAfter",
+                    "contextMemoryFlushMode",
+                    "contextMemoryFlushIntervalMs",
+                    "contextToolResultsPruned",
+                    "contextMessagesDropped",
+                    "contextTruncated",
+                    "contextOverflowRetried",
+                    "contextGuardError")) {
+                Object value = output.get(key);
+                if (value != null) {
+                    metrics.put(key, value);
+                }
+            }
             if (AgentTraceEvent.PHASE_SUBAGENT.equals(node.stage.phase())) {
                 putIfPresent(metrics, "dispatchStatus", textOf(output, "dispatchStatus"));
                 putIfPresent(metrics, "taskId", textOf(output, "taskId"));

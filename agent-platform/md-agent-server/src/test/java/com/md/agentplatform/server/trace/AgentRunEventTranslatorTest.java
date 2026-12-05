@@ -177,6 +177,37 @@ class AgentRunEventTranslatorTest {
     }
 
     @Test
+    void reasoningNodeExposesContextBudgetAndTrimMetrics() {
+        AgentTraceRun run = runningRun();
+        Map<String, Object> output = reasoningOutput();
+        output.put("contextSource", "react_guard");
+        output.put("contextPolicyMode", "DEFAULT");
+        output.put("contextBudgetTokens", 16_000);
+        output.put("contextTokensBefore", 20_000);
+        output.put("contextTokensAfter", 15_000);
+        output.put("contextMemoryFlushMode", "THROTTLED");
+        output.put("contextMemoryFlushIntervalMs", 600_000);
+        output.put("contextToolResultsPruned", 2);
+        output.put("contextMessagesDropped", 4);
+        output.put("contextTruncated", true);
+        output.put("contextOverflowRetried", false);
+        stage(run, AgentTraceEvent.PHASE_REASONING, "第 1 轮推理 · t_agent", 5, 1000,
+                Map.of("iteration", 1), output);
+
+        List<AgentRunEvent> events = AgentRunEventTranslator.translate(run);
+
+        assertThat(events.get(2).payload().metrics())
+                .containsEntry("contextSource", "react_guard")
+                .containsEntry("contextPolicyMode", "DEFAULT")
+                .containsEntry("contextBudgetTokens", 16_000)
+                .containsEntry("contextTokensBefore", 20_000)
+                .containsEntry("contextTokensAfter", 15_000)
+                .containsEntry("contextMemoryFlushMode", "THROTTLED")
+                .containsEntry("contextMemoryFlushIntervalMs", 600_000)
+                .containsEntry("contextMessagesDropped", 4);
+    }
+
+    @Test
     void actingNestsInsideReasoningWhenItsIntervalIsContained() {
         // 工具在推理还没结束时就开始执行 → 时间区间被推理包住 → 显示成推理的子节点
         AgentTraceRun run = runningRun();

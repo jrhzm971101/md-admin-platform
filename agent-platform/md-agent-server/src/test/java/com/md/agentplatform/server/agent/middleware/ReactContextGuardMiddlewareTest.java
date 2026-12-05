@@ -138,6 +138,24 @@ class ReactContextGuardMiddlewareTest {
         assertTrue(textLengths.get(1) < textLengths.get(0), "text lengths=" + textLengths);
     }
 
+    @Test
+    void twoHundredTurnsStayWithinHardContextBudget() {
+        ReactContextGuardMiddleware middleware = middleware(2_000, 2);
+        List<Msg> messages = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            messages.add(user("question " + i + " " + "q".repeat(300)));
+            messages.add(assistant("answer " + i + " " + "a".repeat(300)));
+        }
+        messages.add(user("latest question"));
+
+        ReactContextGuardMiddleware.TrimResult result = middleware.guardMessages(messages);
+
+        assertTrue(result.tokensAfter() <= 2_000);
+        assertTrue(result.messagesDropped() > 0);
+        assertTrue(result.messages().stream()
+                .anyMatch(msg -> "latest question".equals(msg.getTextContent())));
+    }
+
     private static ReactContextGuardMiddleware middleware(int budget, int recentToolResults) {
         Model model = mock(Model.class);
         when(model.getContextWindowSize()).thenReturn(0);

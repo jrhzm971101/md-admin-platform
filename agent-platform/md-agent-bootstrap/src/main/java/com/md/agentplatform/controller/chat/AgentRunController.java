@@ -9,13 +9,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -51,9 +50,9 @@ public class AgentRunController {
     public ResponseEntity<?> status(
             @PathVariable("agentId") String agentId,
             @PathVariable("runId") String runId,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         try {
-            String requester = requester(jwt, null);
+            String requester = requester(operator, null);
             return ResponseEntity.ok(cancellationService.status(agentId, runId, requester));
         } catch (AgentRunControlException e) {
             return failure(e);
@@ -67,9 +66,9 @@ public class AgentRunController {
             @PathVariable("agentId") String agentId,
             @PathVariable("runId") String runId,
             @RequestBody(required = false) CancelRunRequest request,
-            @AuthenticationPrincipal Jwt jwt) {
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
         try {
-            String requester = requester(jwt, request == null ? null : request.userId());
+            String requester = requester(operator, request == null ? null : request.userId());
             AgentRunExecutionView view = cancellationService.cancel(
                     agentId, runId, requester, request == null ? null : request.reason());
             return ResponseEntity
@@ -80,10 +79,10 @@ public class AgentRunController {
         }
     }
 
-    private String requester(Jwt jwt, String fallback) {
+    private String requester(String operator, String fallback) {
         return authorization == null
                 ? (fallback == null || fallback.isBlank() ? "console" : fallback)
-                : authorization.userId(jwt, fallback);
+                : authorization.actor(operator, fallback);
     }
 
     private static ResponseEntity<?> failure(AgentRunControlException error) {

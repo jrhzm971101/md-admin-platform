@@ -151,6 +151,13 @@ public class ConfigurableAgentBuilder {
             Agent agent = harness ? buildHarness(def, subAgentResolver) : buildReact(def);
             runTraceMiddleware.registerAgentKind(def.getName(),
                     harness ? AgentTraceRun.AGENT_KIND_HARNESS : AgentTraceRun.AGENT_KIND_REACT);
+            ContextPolicyResolver.EffectiveContextPolicy contextPolicy = ContextPolicyResolver.resolve(def);
+            runTraceMiddleware.registerAgentContextPolicy(def.getName(),
+                    contextPolicy.contextPolicyMode().name(), contextPolicy.maxContextTokens(),
+                    contextPolicy.memoryFlush() == null
+                            ? null : contextPolicy.memoryFlush().mode().name(),
+                    contextPolicy.memoryFlush() == null
+                            ? null : contextPolicy.memoryFlush().intervalMs());
             return agent;
         }, def.getName());
     }

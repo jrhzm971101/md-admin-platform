@@ -12,6 +12,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -43,5 +44,10 @@ class DataRoleAccessServiceTest {
                 snapshot, DataRoleResourceType.AGENT, "owned-agent", "alice"));
         assertFalse(service.canAccess(
                 snapshot, DataRoleResourceType.AGENT, "legacy-sub-owner", "5"));
+        assertEquals("alice", service.actor(jwt, "console"),
+                "业务归属必须使用 preferred_username，而不是数字 subject 或客户端默认值");
+        assertEquals("alice", service.actor("alice", "console"));
+        assertEquals("5", service.userId(jwt, null),
+                "数据角色绑定仍使用数字 subject");
     }
 }
