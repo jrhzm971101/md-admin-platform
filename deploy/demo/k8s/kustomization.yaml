@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace-rbac.yaml
+  - 10-nacos.yaml
+  - 20-apps.yaml
+  - 30-frontend.yaml
+  - 50-redis.yaml

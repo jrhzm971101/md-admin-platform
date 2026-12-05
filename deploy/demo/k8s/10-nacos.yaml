@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: nacos
+  namespace: md-admin-platform
+spec:
+  selector:
+    app: nacos
+  ports:
+    - name: http
+      port: 8848
+      targetPort: 8848
+    - name: grpc
+      port: 9848
+      targetPort: 9848
+    - name: console
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nacos
+  namespace: md-admin-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nacos
+  template:
+    metadata:
+      labels:
+        app: nacos
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+      containers:
+        - name: nacos
+          image: md-nacos-runtime:v20261206
+          imagePullPolicy: Never
+          workingDir: /opt/nacos
+          command:
+            - /usr/bin/java
+          args:
+            - -Xms64m
+            - -Xmx384m
+            - -Xmn128m
+            - -XX:+UseSerialGC
+            - -XX:MaxMetaspaceSize=192m
+            - -Dnacos.standalone=true
+            - -Dnacos.deployment.type=merged
+            - -Dloader.path=/opt/nacos/plugins
+            - -Dnacos.home=/opt/nacos
+            - --add-opens=java.base/java.lang=ALL-UNNAMED
+            - --add-opens=java.base/java.lang.reflect=ALL-UNNAMED
+            - --add-opens=java.base/java.util=ALL-UNNAMED
+            - -jar
+            - /opt/nacos/target/nacos-server.jar
+            - --nacos.core.auth.enabled=false
+            - --nacos.core.auth.admin.enabled=false
+            - --nacos.core.auth.console.enabled=false
+            - --spring.config.additional-location=file:/opt/nacos/conf/
+            - --logging.config=/opt/nacos/conf/nacos-logback.xml
+            - --server.max-http-request-header-size=524288
+          ports:
+            - name: http
+              containerPort: 8848
+            - name: grpc
+              containerPort: 9848
+            - name: console
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /nacos/actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /nacos/actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /nacos/actuator/health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 2Gi
+          volumeMounts:
+            - name: nacos-home
+              mountPath: /opt/nacos
+      volumes:
+        - name: nacos-home
+          hostPath:
+            path: /apps/nacos/nacos
+            type: Directory

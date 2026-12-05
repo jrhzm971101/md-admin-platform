@@ -8,9 +8,11 @@ import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
+import com.md.agentplatform.server.sandbox.MysqlSandboxExecutionGuard;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.ReActAgent;
@@ -24,6 +26,7 @@ import io.agentscope.core.tool.Toolkit;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.agentscope.extensions.mysql.state.MysqlAgentStateStore;
+import io.agentscope.extensions.sandbox.kubernetes.KubernetesFilesystemSpec;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
@@ -35,10 +38,13 @@ import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.memory.MemoryConfig;
 import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import io.agentscope.harness.agent.memory.compaction.ToolResultEvictionConfig;
+import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import io.agentscope.harness.agent.tool.SkillManageConfig;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import reactor.core.scheduler.Schedulers;
@@ -87,7 +93,22 @@ public class ConfigurableAgentBuilder {
     private AgentPlatformProperties platformProperties;
 
     @Autowired
+    private SandboxProperties sandboxProperties;
+
+    @Autowired
     private DataSource dataSource;
+
+    @Autowired(required = false)
+    @Qualifier("agentSandboxKubernetesClient")
+    private KubernetesClient agentSandboxKubernetesClient;
+
+    @Autowired(required = false)
+    @Qualifier("agentSandboxSnapshotSpec")
+    private SandboxSnapshotSpec agentSandboxSnapshotSpec;
+
+    @Autowired(required = false)
+    @Qualifier("agentSandboxExecutionGuard")
+    private MysqlSandboxExecutionGuard agentSandboxExecutionGuard;
 
     /**
      * 全局运行过程记录中间件。本身无状态，可安全共享给所有 agent 与子 agent
@@ -377,6 +398,10 @@ public class ConfigurableAgentBuilder {
      * 逐条理由与完整映射表见 docs/develop/2026-09-23_harness-workspace-to-mysql.md。
      */
     private void applyFilesystem(HarnessAgent.Builder builder, AgentDefinition def) {
+        if (sandboxProperties.isEnabled()) {
+            applySandboxFilesystem(builder, def);
+            return;
+        }
         if (!isRemoteFs(def)) {
             return;
         }
@@ -397,6 +422,47 @@ public class ConfigurableAgentBuilder {
         builder.filesystemRoute("code/", new LocalFilesystem(
                 Path.of(platformProperties.getWorkspaceRoot(), "code"), false, 10, base));
         log.info("[Agent] {} 工作区文件后端 = REMOTE（KV）；注意：该模式没有 shell", def.getName());
+    }
+
+    private void applySandboxFilesystem(HarnessAgent.Builder builder, AgentDefinition def) {
+        requireSandboxBean(agentSandboxKubernetesClient, "agentSandboxKubernetesClient");
+        requireSandboxBean(agentSandboxSnapshotSpec, "agentSandboxSnapshotSpec");
+        requireSandboxBean(agentSandboxExecutionGuard, "agentSandboxExecutionGuard");
+
+        KubernetesFilesystemSpec sandbox = new KubernetesFilesystemSpec()
+                .kubernetesClient(agentSandboxKubernetesClient)
+                .namespace(sandboxProperties.getNamespace())
+                .warmPoolName(sandboxProperties.getWarmPoolName())
+                .workspaceRoot(sandboxProperties.getWorkspaceRoot())
+                .fileApiBaseDir(sandboxProperties.getFileApiBaseDir())
+                .serverPort(sandboxProperties.getServerPort())
+                .snapshotSpec(agentSandboxSnapshotSpec);
+
+        sandbox.isolationScope(sandboxProperties.getIsolationScope());
+        sandbox.executionGuard(agentSandboxExecutionGuard.scopedToAgent(def.getName()));
+        sandbox.workspaceProjectionEnabled(true);
+        sandbox.workspaceProjectionRoots(sandboxProperties.getWorkspaceProjectionRoots());
+        if (notBlank(sandboxProperties.getRouterUrl())) {
+            sandbox.apiUrl(sandboxProperties.getRouterUrl().trim());
+        }
+        builder.filesystem(sandbox);
+        log.info("[Agent] {} Harness 文件后端 = SANDBOX（ns={}, pool={}, scope={}, router={}）",
+                def.getName(),
+                sandboxProperties.getNamespace(),
+                sandboxProperties.getWarmPoolName(),
+                sandboxProperties.getIsolationScope(),
+                notBlank(sandboxProperties.getRouterUrl())
+                        ? sandboxProperties.getRouterUrl() : "port-forward");
+        if (isRemoteFs(def)) {
+            log.warn("[Agent] {} 的 fs_backend=REMOTE 已被全局沙箱覆盖", def.getName());
+        }
+    }
+
+    private static void requireSandboxBean(Object bean, String beanName) {
+        if (bean == null) {
+            throw new IllegalStateException(
+                    "agent-platform.sandbox.enabled=true，但缺少 Bean: " + beanName);
+        }
     }
 
     /**
@@ -440,7 +506,7 @@ public class ConfigurableAgentBuilder {
      * 否则 md_agent_runtime.state_store 配了也不生效，会话不会留下记忆。
      */
     private void applyStateStore(HarnessAgent.Builder builder, AgentDefinition def) {
-        AgentStateStore store = resolveStateStore(def);
+        AgentStateStore store = resolveStateStore(def, sandboxProperties.isEnabled());
         if (store != null) {
             builder.stateStore(store);
             builder.legacySessionHistory(true);
@@ -1107,7 +1173,11 @@ public class ConfigurableAgentBuilder {
      * </ol>
      */
     private AgentStateStore resolveStateStore(AgentDefinition def) {
-        if (!notBlankStateStore(def.getStateStore())) {
+        return resolveStateStore(def, false);
+    }
+
+    private AgentStateStore resolveStateStore(AgentDefinition def, boolean required) {
+        if (!notBlankStateStore(def.getStateStore()) && !required) {
             return null;
         }
         String table = notBlank(def.getStateTable()) ? def.getStateTable().trim() : def.getName();

@@ -7,37 +7,16 @@ spring:
   webflux:
     base-path: ${SERVER_CONTEXT_PATH:/personnel-platform}
   config:
-    import: "optional:nacos:${spring.application.name}"
+    import: "nacos:${spring.application.name}"
   cloud:
     nacos:
       discovery:
-        enabled: ${NACOS_ENABLED:false}
-        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
-        namespace: ${NACOS_NAMESPACE:md-admin-platform}
+        enabled: ${NACOS_ENABLED:true}
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+        namespace: ${NACOS_NAMESPACE:}
       config:
-        enabled: ${NACOS_CONFIG_ENABLED:false}
-        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+        enabled: ${NACOS_CONFIG_ENABLED:true}
+        server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
-        namespace: ${NACOS_NAMESPACE:md-admin-platform}
+        namespace: ${NACOS_NAMESPACE:}
         fileExtension: yaml
-
-md:
-  security:
-    enabled: ${MD_SECURITY_ENABLED:false}
-    jwks-uri: ${MD_IAM_PUBLIC_JWKS:http://localhost:9090/auth/jwks}
-    issuer: ${MD_IAM_ISSUER:http://localhost:9090}
-    platform-code: personnel
-    role-claim: role
-    role-prefix: ROLE_
-    platform-role-claim: platform_roles
-    platform-role-codes-claim: platform_role_codes
-    platform-permission-claim: platform_permissions
-    permit-all:
-      - /actuator/health
-      - /error
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info

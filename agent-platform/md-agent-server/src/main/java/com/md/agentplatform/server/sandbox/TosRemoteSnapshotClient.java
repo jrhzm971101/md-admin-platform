@@ -1,0 +1,135 @@
+package com.md.agentplatform.server.sandbox;
+
+import com.volcengine.tos.TOSV2;
+import com.volcengine.tos.model.object.DoesObjectExistInput;
+import com.volcengine.tos.model.object.GetObjectV2Input;
+import com.volcengine.tos.model.object.GetObjectV2Output;
+import com.volcengine.tos.model.object.PutObjectInput;
+import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotClient;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.utils.IOUtils;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+
+/**
+ * TOS 快照存储。
+ */
+public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
+
+    private final TOSV2 tosClient;
+    private final String bucket;
+    private final String prefix;
+
+    public TosRemoteSnapshotClient(TOSV2 tosClient, String bucket, String prefix) {
+        this.tosClient = tosClient;
+        this.bucket = requireText(bucket, "TOS bucket");
+        this.prefix = normalizePrefix(prefix);
+    }
+
+    @Override
+    public void upload(String snapshotId, InputStream data) throws Exception {
+        Path temp = Files.createTempFile("agent-sandbox-snapshot-", ".tar");
+        try (InputStream input = data;
+             OutputStream output = Files.newOutputStream(temp)) {
+            normalizeSnapshotArchive(input, output);
+            try (InputStream upload = Files.newInputStream(temp)) {
+                tosClient.putObject(new PutObjectInput()
+                        .setBucket(bucket)
+                        .setKey(objectKey(snapshotId))
+                        .setContent(upload)
+                        .setContentLength(Files.size(temp)));
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    @Override
+    public InputStream download(String snapshotId) throws Exception {
+        GetObjectV2Output output = tosClient.getObject(new GetObjectV2Input()
+                .setBucket(bucket)
+                .setKey(objectKey(snapshotId)));
+        return new FilterInputStream(output.getContent()) {
+            @Override
+            public void close() throws IOException {
+                try {
+                    super.close();
+                } finally {
+                    output.close();
+                }
+            }
+        };
+    }
+
+    @Override
+    public boolean exists(String snapshotId) {
+        return tosClient.doesObjectExist(new DoesObjectExistInput()
+                .setBucket(bucket)
+                .setKey(objectKey(snapshotId)));
+    }
+
+    String objectKey(String snapshotId) {
+        String safeId = snapshotId == null ? "" : snapshotId.trim();
+        if (!safeId.matches("[A-Za-z0-9._-]{1,180}")) {
+            safeId = sha256(safeId);
+        }
+        return prefix + safeId + ".tar";
+    }
+
+    static void normalizeSnapshotArchive(InputStream input, OutputStream output) throws IOException {
+        try (TarArchiveInputStream tarIn = new TarArchiveInputStream(input);
+             TarArchiveOutputStream tarOut = new TarArchiveOutputStream(output)) {
+            tarOut.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
+            TarArchiveEntry entry;
+            while ((entry = tarIn.getNextTarEntry()) != null) {
+                String name = entry.getName();
+                if (".".equals(name) || "./".equals(name) || "/".equals(name)) {
+                    continue;
+                }
+                tarOut.putArchiveEntry(entry);
+                if (!entry.isDirectory()) {
+                    IOUtils.copy(tarIn, tarOut);
+                }
+                tarOut.closeArchiveEntry();
+            }
+            tarOut.finish();
+        }
+    }
+
+    private static String normalizePrefix(String value) {
+        String normalized = value == null ? "" : value.trim();
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        if (!normalized.isEmpty() && !normalized.endsWith("/")) {
+            normalized += "/";
+        }
+        return normalized;
+    }
+
+    private static String requireText(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+        return value.trim();
+    }
+
+    private static String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot hash snapshot id", e);
+        }
+    }
+}

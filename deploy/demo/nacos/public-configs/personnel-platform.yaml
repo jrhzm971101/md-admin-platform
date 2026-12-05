@@ -1,0 +1,24 @@
+md:
+  security:
+    enabled: false
+    jwks-uri: http://md-iam:9090/auth/jwks
+    issuer: http://106.53.145.158:30981
+    platform-code: personnel
+    role-claim: role
+    role-prefix: ROLE_
+    platform-role-claim: platform_roles
+    platform-role-codes-claim: platform_role_codes
+    platform-permission-claim: platform_permissions
+    permit-all:
+      - /actuator/health
+      - /error
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    com.md.personnelplatform: INFO

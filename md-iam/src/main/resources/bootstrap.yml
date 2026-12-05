@@ -20,15 +20,6 @@ spring:
 server:
   port: ${SERVER_PORT:9090}
 
-md:
-  security:
-    platform-code: personnel
-    role-claim: role
-    role-prefix: ROLE_
-    platform-role-claim: platform_roles
-    platform-role-codes-claim: platform_role_codes
-    platform-permission-claim: platform_permissions
-
 ---
 # local：本地开发/单机调试。Nacos 全关，读 jar 内的本地配置，不依赖任何中间件。
 spring:
@@ -62,7 +53,7 @@ spring:
     # 把 optional: 去掉即可（这是唯一要改的地方）。
     # 后果说清楚：带 optional: 时，Nacos 上的改动在"连不上 Nacos"的 Pod 上不会生效，
     # 表现是"改了配置没反应"，日志里会有 get data from Nacos error + 这句才看得出来。
-    import: "optional:nacos:${spring.application.name}.yaml"
+    import: "nacos:${spring.application.name}.yaml"
   cloud:
     nacos:
       discovery:
@@ -71,7 +62,7 @@ spring:
         # 本地想用 prod 起一次、又没有集群 DNS 时：
         #   NACOS_SERVER_ADDR=106.53.145.158:30848（dev 那台的 NodePort）
         server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
-        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        namespace: ${NACOS_NAMESPACE:}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         # fail-fast=false 是有意的。默认 true 的代价实测很硬：Nacos 没起来或地址写错，
         # 应用直接启动失败退出，Pod 进 CrashLoopBackOff；Nacos 一重启，跟着挂一片。
@@ -83,7 +74,7 @@ spring:
         # 拉配置的地址与上面 discovery 是两项配置，必须一起写：
         # 只改一处会出现"注册到了新地址、配置还在拉老地址"，表现是服务在注册表里但配置没生效。
         server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
-        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        namespace: ${NACOS_NAMESPACE:}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         file-extension: yaml
         # ⚠️ 打开之后，Nacos 上 md-iam.yaml 的优先级**高于**本地 application.yml。

@@ -66,6 +66,27 @@ data:
     agent-platform:
       workspace-root: /opt/md-agent-platform/workspace
       verbose-trace-users: []
+      sandbox:
+        enabled: true
+        namespace: md-agent-sandbox
+        warm-pool-name: md-agent-pool
+        workspace-root: /workspace
+        file-api-base-dir: /workspace
+        server-port: 8888
+        router-url: http://sandbox-router-svc.md-agent-sandbox.svc.cluster.local:8080
+        isolation-scope: SESSION
+        snapshot:
+          tos:
+            region: ${TOS_REGION:cn-beijing}
+            endpoint: ${TOS_ENDPOINT:tos-cn-beijing.volces.com}
+            bucket: ${TOS_BUCKET}
+            access-key: ${TOS_ACCESS_KEY}
+            secret-key: ${TOS_SECRET_KEY}
+            prefix: md-agent-platform/sandbox-snapshots
+        mysql-lock:
+          table-name: agent_sandbox_execution_lock
+          lease-duration: 3m
+          retry-interval: 200ms
       messaging:
         bots:
           - name: default

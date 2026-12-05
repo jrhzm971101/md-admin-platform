@@ -1,0 +1,69 @@
+package com.md.agentplatform.server.sandbox;
+
+import com.volcengine.tos.TOSV2;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+class TosRemoteSnapshotClientTest {
+
+    private final TosRemoteSnapshotClient client =
+            new TosRemoteSnapshotClient(mock(TOSV2.class), "bucket", "/snapshots/");
+
+    @Test
+    void objectKeyIsSafe() {
+        assertThat(client.objectKey("normal-id"))
+                .isEqualTo("snapshots/normal-id.tar");
+        assertThat(client.objectKey("../tenant/session"))
+                .matches("snapshots/[0-9a-f]{64}\\.tar");
+    }
+
+    @Test
+    void normalizationRemovesWorkspaceRootEntry() throws Exception {
+        byte[] source;
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             TarArchiveOutputStream tar = new TarArchiveOutputStream(output)) {
+            TarArchiveEntry root = new TarArchiveEntry("./");
+            root.setMode(02755);
+            tar.putArchiveEntry(root);
+            tar.closeArchiveEntry();
+
+            byte[] content = "marker-v1".getBytes(StandardCharsets.UTF_8);
+            TarArchiveEntry marker = new TarArchiveEntry("./e2e-marker.txt");
+            marker.setSize(content.length);
+            tar.putArchiveEntry(marker);
+            tar.write(content);
+            tar.closeArchiveEntry();
+            tar.finish();
+            source = output.toByteArray();
+        }
+
+        ByteArrayOutputStream normalized = new ByteArrayOutputStream();
+        TosRemoteSnapshotClient.normalizeSnapshotArchive(
+                new ByteArrayInputStream(source), normalized);
+
+        List<String> names = new ArrayList<>();
+        try (TarArchiveInputStream tar = new TarArchiveInputStream(
+                new ByteArrayInputStream(normalized.toByteArray()))) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextTarEntry()) != null) {
+                names.add(entry.getName());
+                if (entry.getName().endsWith("e2e-marker.txt")) {
+                    assertThat(tar.readAllBytes())
+                            .isEqualTo("marker-v1".getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        }
+        assertThat(names).containsExactly("./e2e-marker.txt");
+    }
+}

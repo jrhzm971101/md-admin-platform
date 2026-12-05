@@ -1,0 +1,41 @@
+md:
+  gateway:
+    jwks-uri: http://md-iam.md-admin-platform.svc.cluster.local:9090/auth/jwks
+    issuer: http://106.53.145.158:30981
+    routes:
+      - id: md-iam-auth
+        uri: http://md-iam.md-admin-platform.svc.cluster.local:9090
+        predicates:
+          - Path=/api/auth/**,/auth/**,/user/**,/iam/**
+      - id: agent-platform
+        uri: http://md-agent-platform.md-admin-platform.svc.cluster.local:9091
+        predicates:
+          - Path=/agent-platform/**
+      - id: data-platform
+        uri: http://md-data-platform.md-admin-platform.svc.cluster.local:9092
+        predicates:
+          - Path=/data-platform/**
+      - id: personnel-platform
+        uri: http://md-personnel-platform.md-admin-platform.svc.cluster.local:9130
+        predicates:
+          - Path=/personnel-platform/**
+    permit-all:
+      - /api/auth/login
+      - /api/auth/refresh
+      - /api/auth/logout
+      - /api/auth/callback/**
+      - /auth/**
+      - /actuator/health
+    platform-prefixes:
+      /data-platform/: data
+      /agent-platform/: agent
+      /personnel-platform/: personnel
+    revocation:
+      enabled: true
+      iam-base-url: http://md-iam.md-admin-platform.svc.cluster.local:9090
+      internal-token: ${MD_IAM_INTERNAL_TOKEN}
+      refresh-ms: 10000
+
+logging:
+  level:
+    com.md.admin: INFO

@@ -1,0 +1,419 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-iam
+  namespace: md-admin-platform
+spec:
+  selector:
+    app: md-iam
+  ports:
+    - name: http
+      port: 9090
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-iam
+  namespace: md-admin-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: md-iam
+  template:
+    metadata:
+      labels:
+        app: md-iam
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: md-iam
+          image: md-iam:v20261206
+          imagePullPolicy: Never
+          workingDir: /work
+          command:
+            - /usr/bin/java
+          args:
+            - -Xms64m
+            - -Xmx256m
+            - -XX:+UseSerialGC
+            - -XX:MaxMetaspaceSize=160m
+            - -jar
+            - /app/md-iam.jar
+          envFrom:
+            - secretRef:
+                name: md-platform-runtime-secret
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+            - name: NACOS_NAMESPACE
+              value: ""
+          ports:
+            - name: http
+              containerPort: 9090
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 160Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: nacos-cache
+              mountPath: /home/sandbox/nacos
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: nacos-cache
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-gateway
+  namespace: md-admin-platform
+spec:
+  selector:
+    app: md-gateway
+  ports:
+    - name: http
+      port: 18080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-gateway
+  namespace: md-admin-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: md-gateway
+  template:
+    metadata:
+      labels:
+        app: md-gateway
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: md-gateway
+          image: md-gateway:v20261206
+          imagePullPolicy: Never
+          workingDir: /work
+          command:
+            - /usr/bin/java
+          args:
+            - -Xms64m
+            - -Xmx192m
+            - -XX:+UseSerialGC
+            - -XX:MaxMetaspaceSize=128m
+            - -jar
+            - /app/md-gateway.jar
+          envFrom:
+            - secretRef:
+                name: md-platform-runtime-secret
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+            - name: NACOS_NAMESPACE
+              value: ""
+            - name: SERVER_PORT
+              value: "18080"
+          ports:
+            - name: http
+              containerPort: 18080
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 160Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: nacos-cache
+              mountPath: /home/sandbox/nacos
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: nacos-cache
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-personnel-platform
+  namespace: md-admin-platform
+spec:
+  selector:
+    app: md-personnel-platform
+  ports:
+    - name: http
+      port: 9130
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-personnel-platform
+  namespace: md-admin-platform
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: md-personnel-platform
+  template:
+    metadata:
+      labels:
+        app: md-personnel-platform
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: md-personnel-platform
+          image: md-personnel-platform:v20261206
+          imagePullPolicy: Never
+          workingDir: /work
+          command:
+            - /usr/bin/java
+          args:
+            - -Xms64m
+            - -Xmx256m
+            - -XX:+UseSerialGC
+            - -XX:MaxMetaspaceSize=160m
+            - -jar
+            - /app/md-personnel-platform.jar
+          env:
+            - name: NACOS_ENABLED
+              value: "true"
+            - name: NACOS_CONFIG_ENABLED
+              value: "true"
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+            - name: NACOS_NAMESPACE
+              value: ""
+          ports:
+            - name: http
+              containerPort: 9130
+          startupProbe:
+            httpGet:
+              path: /personnel-platform/actuator/health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /personnel-platform/actuator/health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /personnel-platform/actuator/health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 160Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: nacos-cache
+              mountPath: /home/sandbox/nacos
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: nacos-cache
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: md-agent-workspace
+  namespace: md-admin-platform
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: md-agent-platform
+  namespace: md-admin-platform
+spec:
+  selector:
+    app: md-agent-platform
+  ports:
+    - name: http
+      port: 9091
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: md-agent-platform
+  namespace: md-admin-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: md-agent-platform
+  template:
+    metadata:
+      labels:
+        app: md-agent-platform
+    spec:
+      serviceAccountName: md-agent-platform
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: md-agent-platform
+          image: md-agent-platform:v20261206
+          imagePullPolicy: Never
+          workingDir: /work
+          command:
+            - /usr/bin/java
+          args:
+            - -Xms128m
+            - -Xmx512m
+            - -XX:+UseSerialGC
+            - -XX:MaxMetaspaceSize=256m
+            - -jar
+            - /app/md-agent-platform.jar
+          envFrom:
+            - secretRef:
+                name: md-platform-runtime-secret
+          env:
+            - name: NACOS_CONFIG_ENABLED
+              value: "true"
+            - name: NACOS_NS
+              value: ""
+            - name: NACOS_SERVER_ADDR
+              value: nacos:8848
+          ports:
+            - name: http
+              containerPort: 9091
+          startupProbe:
+            httpGet:
+              path: /agent-platform/actuator/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /agent-platform/actuator/health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /agent-platform/actuator/health
+              port: http
+            periodSeconds: 15
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+              ephemeral-storage: 2Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: nacos-cache
+              mountPath: /home/sandbox/nacos
+            - name: workspace
+              mountPath: /work/workspace
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: nacos-cache
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: md-agent-workspace

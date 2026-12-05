@@ -90,6 +90,13 @@
 | 日期 | 文档 | 主题 |
 | --- | --- | --- |
 | 12-05 | [`2026-12-05_context-management-acceptance-cases.md`](2026-12-05_context-management-acceptance-cases.md) | REACT / HARNESS 上下文配置、调用链指标、长会话和页面验收用例 |
+| 12-05 | [`2026-12-05_agent-sandbox-java21-sop.md`](2026-12-05_agent-sandbox-java21-sop.md) | Kubernetes agent-sandbox + Java 21 Runtime 标准部署、升级、回滚与清理 SOP |
+
+## 2026-12-06 · HARNESS 默认沙箱
+
+| 日期 | 文档 | 主题 |
+| --- | --- | --- |
+| 12-06 | [`2026-12-06_harness-default-sandbox-persistence.md`](2026-12-06_harness-default-sandbox-persistence.md) | 默认沙箱、TOS 快照、MySQL StateStore 与执行锁 |
 
 ## 跨阶段资料
 

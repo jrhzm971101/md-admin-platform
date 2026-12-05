@@ -1,0 +1,149 @@
+spring:
+  ssl:
+    bundle:
+      pem:
+        es-ssl-bundle:
+          truststore:
+            certificate: classpath:certs/http_ca.crt
+  datasource:
+    url: jdbc:mysql://mysql.default.svc.cluster.local:3306/md-agent-platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: root
+    password: ${MYSQL_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: redis.default.svc.cluster.local
+      port: 6379
+      database: 0
+      timeout: 10000
+  elasticsearch:
+    uris: https://106.53.145.158:9201
+    username: elastic
+    password: ${ES_PASSWORD}
+    restclient:
+      ssl:
+        bundle: es-ssl-bundle
+  ai:
+    model:
+      api-key: ${MODEL_API_KEY}
+      base-url: https://api.deepseek.com
+      model-name: deepseek-v4-flash
+      reasoning-effort: low
+      embedding-model: doubao-embedding-vision-250615
+
+agent-platform:
+  workspace-root: /work/workspace
+  verbose-trace-users: []
+  sandbox:
+    enabled: true
+    namespace: md-agent-sandbox
+    warm-pool-name: md-agent-pool
+    workspace-root: /workspace
+    file-api-base-dir: /workspace
+    server-port: 8888
+    router-url: http://sandbox-router-svc.md-agent-sandbox.svc.cluster.local:8080
+    kubeconfig-path: ""
+    isolation-scope: SESSION
+    snapshot:
+      tos:
+        region: ${TOS_REGION}
+        endpoint: ${TOS_ENDPOINT}
+        bucket: ${TOS_BUCKET}
+        access-key: ${TOS_ACCESS_KEY}
+        secret-key: ${TOS_SECRET_KEY}
+        prefix: md-agent-platform/sandbox-snapshots
+    mysql-lock:
+      table-name: agent_sandbox_execution_lock
+      lease-duration: 3m
+      retry-interval: 200ms
+  control-plane-skill-database: agentscope
+  state-store-database: md_agent_state
+  workspace-kv-database: md_agent_workspace
+  trace-max-runs: 200
+  trace-archive-enabled: true
+  trace-archive-queue-capacity: 20000
+  trace-archive-batch-size: 500
+  trace-retention-days: 30
+  trace-stream-recovery-interval-ms: 5000
+  trace-stream-heartbeat-ms: 15000
+  chat-heartbeat-ms: 15000
+  instance-id: ""
+  run-lease-ms: 30000
+  run-heartbeat-ms: 10000
+  run-cancel-poll-ms: 1000
+
+md:
+  security:
+    enabled: true
+    jwks-uri: http://md-iam:9090/auth/jwks
+    issuer: http://106.53.145.158:30981
+    role-claim: role
+    role-prefix: ROLE_
+    platform-code: agent
+    platform-role-claim: platform_roles
+    platform-role-codes-claim: platform_role_codes
+    platform-permission-claim: platform_permissions
+    permit-all:
+      - /actuator/health
+      - /error
+
+retrieval:
+  index-name: doc_vector
+  rrf-window: 50
+  rrf-k: 60
+  top-n: 20
+  knn-candidates: 500
+  knn-k: 20
+
+confluence:
+  baseUrl: http://wiki.huojintech.com/
+  username: jinran
+  password: ${CONFLUENCE_PASSWORD}
+  pageSize: 200
+  maxPagesPerSpace: -1
+  wikiFilterMonths: 0
+  wikiSyncStartYear: 2023
+  wikiSyncEndYear: 2026
+  wikiSyncYearStep: 2
+  requestIntervalMs: 500
+
+xxl:
+  job:
+    adminAddresses: http://nlb-280ub5yt9wzy81g1jlj7n3p8a.nlb.ap-southeast-1.bytepluses.com:30981/
+    appName: md-agent-platform
+    accessToken: ${XXL_ACCESS_TOKEN}
+    page:
+      jobGroup: 2
+      triggerStatus: -1
+      start: 0
+      length: 20
+
+gitlab:
+  base-dir: /work/workspace/code
+  timeout-ms: 30000
+  archive-timeout-ms: 300000
+
+grafana:
+  connect-timeout-ms: 5000
+  read-timeout-ms: 60000
+  default-datasource-uid: DmKRmGQvk
+
+skywalking:
+  connect-timeout-ms: 5000
+  read-timeout-ms: 30000
+
+ninedata:
+  timeout-ms: 120000
+  max-retries: 2
+  retry-backoff-ms: 500
+
+management:
+  health:
+    redis:
+      enabled: false
+    elasticsearch:
+      enabled: false
+
+logging:
+  level:
+    com.md.agentplatform: INFO

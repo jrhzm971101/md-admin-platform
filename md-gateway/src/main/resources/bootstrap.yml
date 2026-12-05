@@ -45,14 +45,14 @@ spring:
     #    这一段列表就整体以 Nacos 为准，本地那四条**不会**参与合并。想在 Nacos 上只改一条
     #    路由的 uri，必须把四条**都**写进去 —— 最稳的做法是在 Nacos 上放
     #    md.gateway.routes / permit-all / platform-prefixes 的完整一份。
-    import: "optional:nacos:${spring.application.name}.yaml"
+    import: "nacos:${spring.application.name}.yaml"
   cloud:
     nacos:
       discovery:
         enabled: true
         # 默认值 = 集群内的 Service 名，env 依然可以覆盖。
         server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
-        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        namespace: ${NACOS_NAMESPACE:}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         # 网关是唯一入口，**它起不来等于全站不可用**；而路由解析走 k8s Service DNS，
         # 不依赖注册中心。所以这里绝不能接受"注册失败就退出"。要严格些就删掉这行。
@@ -62,7 +62,7 @@ spring:
         # 拉配置的地址与上面 discovery 是两项配置，必须一起写：
         # 只改一处会出现"注册到了新地址、配置还在拉老地址"，表现是服务在注册表里但配置没生效。
         server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
-        namespace: ${NACOS_NAMESPACE:e6adee77-7108-408c-bba8-6552195b6b80}
+        namespace: ${NACOS_NAMESPACE:}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         file-extension: yaml
         # ⚠️ 打开之后，Nacos 上 md-gateway.yaml 的优先级**高于**本地 application.yml。

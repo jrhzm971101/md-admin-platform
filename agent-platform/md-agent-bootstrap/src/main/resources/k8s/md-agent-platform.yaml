@@ -15,7 +15,7 @@ spec:
       labels:
         app: md-agent-platform
     spec:
-      serviceAccount: cluster-admin
+      serviceAccountName: md-agent-platform-sandbox
       containers:
         - name: md-agent-platform
           image: md-agent-platform:v0.1
@@ -32,6 +32,8 @@ spec:
           envFrom:
             - secretRef:
                 name: md-agent-platform-secret
+            - secretRef:
+                name: md-agent-sandbox-secret
       restartPolicy: Always
       volumes:
         - name: host-workspace-volume

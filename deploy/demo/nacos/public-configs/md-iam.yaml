@@ -1,0 +1,54 @@
+spring:
+  datasource:
+    url: jdbc:mysql://mysql.default.svc.cluster.local:3306/md_iam?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: root
+    password: ${MYSQL_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+md:
+  security:
+    enabled: true
+    jwks-uri: http://md-iam:9090/auth/jwks
+    platform-code: personnel
+    role-claim: role
+    role-prefix: ROLE_
+    platform-role-claim: platform_roles
+    platform-role-codes-claim: platform_role_codes
+    platform-permission-claim: platform_permissions
+    permit-all:
+      - /api/auth/login
+      - /api/auth/refresh
+      - /api/auth/logout
+      - /api/auth/jwks
+      - /auth/jwks
+      - /api/auth/revocations
+      - /actuator/health
+      - /error
+  iam:
+    jwt:
+      issuer: http://106.53.145.158:30981
+      key-id: ""
+      private-key: ${MD_IAM_JWT_PRIVATE_KEY:}
+      key-store-file: /work/md-iam-jwt.pem
+      ttl-seconds: 1800
+      refresh-ttl-seconds: 604800
+      refresh-reuse-grace-seconds: 60
+    cors:
+      allowed-origins: http://106.53.145.158:30981
+    login:
+      max-failures: 5
+      lock-seconds: 600
+      ip-max-per-minute: 20
+    revocation:
+      internal-token: ${MD_IAM_INTERNAL_TOKEN}
+
+logging:
+  level:
+    com.md.admin: INFO

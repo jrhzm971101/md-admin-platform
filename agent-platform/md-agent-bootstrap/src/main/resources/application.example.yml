@@ -54,6 +54,29 @@ agent-platform:
   workspace-root: ${WORKSPACE_ROOT:workspace}
   verbose-trace-users: []              # 详细链路输出白名单（openId/userId）
 
+  sandbox:
+    enabled: ${SANDBOX_ENABLED:true}
+    namespace: ${SANDBOX_NAMESPACE:md-agent-sandbox}
+    warm-pool-name: ${SANDBOX_WARM_POOL:md-agent-pool}
+    workspace-root: ${SANDBOX_WORKSPACE_ROOT:/workspace}
+    file-api-base-dir: ${SANDBOX_FILE_API_BASE_DIR:/workspace}
+    server-port: ${SANDBOX_SERVER_PORT:8888}
+    router-url: ${SANDBOX_ROUTER_URL:http://sandbox-router-svc.md-agent-sandbox.svc.cluster.local:8080}
+    kubeconfig-path: ${SANDBOX_KUBECONFIG_PATH:}
+    isolation-scope: ${SANDBOX_ISOLATION_SCOPE:SESSION}
+    snapshot:
+      tos:
+        region: ${TOS_REGION:cn-beijing}
+        endpoint: ${TOS_ENDPOINT:tos-cn-beijing.volces.com}
+        bucket: ${TOS_BUCKET:}
+        access-key: ${TOS_ACCESS_KEY:}
+        secret-key: ${TOS_SECRET_KEY:}
+        prefix: ${TOS_SANDBOX_SNAPSHOT_PREFIX:md-agent-platform/sandbox-snapshots}
+    mysql-lock:
+      table-name: ${SANDBOX_MYSQL_LOCK_TABLE:agent_sandbox_execution_lock}
+      lease-duration: ${SANDBOX_MYSQL_LOCK_LEASE:3m}
+      retry-interval: ${SANDBOX_MYSQL_LOCK_RETRY:200ms}
+
   # 控制面元数据；建表脚本见 resources/db/control-plane-schema.sql
   control-plane-skill-database: agentscope
 
