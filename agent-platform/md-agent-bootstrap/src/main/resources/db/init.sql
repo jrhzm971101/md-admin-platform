@@ -10,7 +10,7 @@
 --   2) 执行本脚本：
 --        mysql -h <host> -P <port> -u <user> -p md-agent-platform < init.sql
 --
--- 包含 33 张业务表：
+-- 包含 36 张业务表：
 --   控制面 11 张  md_agent / md_agent_ref / md_agent_runtime / md_agent_memory /
 --                 md_agent_workspace / md_agent_sub_agent / md_prompt / md_mcp_server /
 --                 md_skill_meta / md_resource_version / md_model
@@ -821,13 +821,14 @@ CREATE TABLE IF NOT EXISTS `md_agent_run`
     `source`        VARCHAR(32)  DEFAULT NULL COMMENT '触发来源：console | wecom | feishu | schedule | workflow；NULL=入口方没写',
     `workflow_run_id`   VARCHAR(64) DEFAULT NULL COMMENT '所属工作流运行（md_workflow_run.run_id）；NULL=不是工作流发起的',
     `workflow_node_key` VARCHAR(64) DEFAULT NULL COMMENT '所属工作流节点 key；NULL=不是工作流发起的',
-    `status`        VARCHAR(16)  NOT NULL COMMENT 'RUNNING | DONE | ERROR',
+    `status`        VARCHAR(16)  NOT NULL COMMENT 'RUNNING | SUCCESS | FAILED | CANCELLED | TIMEOUT | REJECTED',
     `started_at_ms` BIGINT       NOT NULL COMMENT '开始时刻（epoch millis）',
     `ended_at_ms`   BIGINT       DEFAULT NULL COMMENT '结束时刻；进行中为 NULL',
     `input_tokens`  INT          NOT NULL DEFAULT 0 COMMENT '输入 token 合计',
     `output_tokens` INT          NOT NULL DEFAULT 0 COMMENT '输出 token 合计',
     `cached_tokens` INT          NOT NULL DEFAULT 0 COMMENT '命中缓存的输入 token 合计',
     `error`         TEXT         DEFAULT NULL COMMENT '失败摘要（异常类名 + message）',
+    `error_code`    VARCHAR(64)  DEFAULT NULL COMMENT '稳定错误码；成功和运行中为 NULL',
     `system_prompt` TEXT         DEFAULT NULL COMMENT '本轮生效的系统提示词（run 级属性，不占事件序号）',
     `input`         JSON         DEFAULT NULL COMMENT '顶层输入摘要（消息条数 + 每条消息的简述）',
     `parent_run_id` VARCHAR(255) DEFAULT NULL COMMENT '派发出这条 run 的父 run；NULL=用户直接发起（见上面 parent_run_id 的说明）',
@@ -1276,7 +1277,69 @@ CREATE TABLE IF NOT EXISTS `md_env_instance_binding`
   DEFAULT CHARSET = utf8mb4 COMMENT ='环境目录：环境与分组实例的绑定';
 
 -- #####################################################################################
--- 06. 运行时数据库（表由框架自动创建，这里只预创建库）
+-- 06. 可维护工作区配置（正文在 TOS，本库只存当前指针、版本和审计）
+-- #####################################################################################
+
+CREATE TABLE IF NOT EXISTS `md_workspace_config_catalog`
+(
+    `agent_name`    VARCHAR(128) NOT NULL,
+    `scope_type`    VARCHAR(16)  NOT NULL COMMENT 'AGENT | USER',
+    `scope_id`      VARCHAR(128) NOT NULL COMMENT 'AGENT 时为 agent_name；USER 时为 userId',
+    `revision`      BIGINT       NOT NULL DEFAULT 0,
+    `updated_at_ms` BIGINT       NOT NULL DEFAULT 0,
+    PRIMARY KEY (`agent_name`, `scope_type`, `scope_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='工作区配置 revision 目录';
+
+CREATE TABLE IF NOT EXISTS `md_workspace_config_file`
+(
+    `agent_name`     VARCHAR(128) NOT NULL,
+    `scope_type`     VARCHAR(16)  NOT NULL,
+    `scope_id`       VARCHAR(128) NOT NULL,
+    `logical_path`   VARCHAR(384) NOT NULL,
+    `object_key`     VARCHAR(1024)         DEFAULT NULL,
+    `revision`       BIGINT       NOT NULL,
+    `entity_version` BIGINT       NOT NULL DEFAULT 0,
+    `etag`           VARCHAR(255)          DEFAULT NULL,
+    `sha256`         CHAR(64)              DEFAULT NULL,
+    `size_bytes`     BIGINT       NOT NULL DEFAULT 0,
+    `content_type`   VARCHAR(128)          DEFAULT NULL,
+    `deleted`        TINYINT(1)   NOT NULL DEFAULT 0,
+    `created_by`     VARCHAR(128)          DEFAULT NULL,
+    `updated_by`     VARCHAR(128)          DEFAULT NULL,
+    `created_at_ms`  BIGINT       NOT NULL,
+    `updated_at_ms`  BIGINT       NOT NULL,
+    PRIMARY KEY (`agent_name`, `scope_type`, `scope_id`, `logical_path`),
+    KEY `idx_workspace_config_updated` (`agent_name`, `updated_at_ms`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='工作区配置当前指针；object_key 指向 TOS 不可变对象';
+
+CREATE TABLE IF NOT EXISTS `md_workspace_config_version`
+(
+    `version_id`     VARCHAR(64)   NOT NULL,
+    `agent_name`     VARCHAR(128)  NOT NULL,
+    `scope_type`     VARCHAR(16)   NOT NULL,
+    `scope_id`       VARCHAR(128)  NOT NULL,
+    `logical_path`   VARCHAR(384)  NOT NULL,
+    `revision`       BIGINT        NOT NULL,
+    `entity_version` BIGINT        NOT NULL,
+    `action`         VARCHAR(16)   NOT NULL COMMENT 'CREATE | UPDATE | DELETE | RESTORE',
+    `object_key`     VARCHAR(1024)          DEFAULT NULL,
+    `etag`           VARCHAR(255)           DEFAULT NULL,
+    `sha256`         CHAR(64)               DEFAULT NULL,
+    `size_bytes`     BIGINT        NOT NULL DEFAULT 0,
+    `change_note`    VARCHAR(512)           DEFAULT NULL,
+    `created_by`     VARCHAR(128)           DEFAULT NULL,
+    `created_at_ms`  BIGINT        NOT NULL,
+    PRIMARY KEY (`version_id`),
+    KEY `idx_workspace_config_version_path`
+        (`agent_name`, `scope_type`, `scope_id`, `logical_path`, `revision`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='工作区配置版本与操作审计';
+
+
+-- #####################################################################################
+-- 07. 运行时数据库（表由框架自动创建，这里只预创建库）
 -- #####################################################################################
 -- 库名必须与 application.yml 中以下配置一致；若由 DBA 预先创建，可跳过本节。
 --   agent-platform.control-plane-skill-database -> agentscope

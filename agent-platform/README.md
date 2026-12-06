@@ -129,6 +129,8 @@ cp application.example.yml application.yml
 | `GITLAB_BASE_DIR` | 代码快照目录 |
 | `SERVER_CONTEXT_PATH` | 接口前缀，默认 `/agent-platform` |
 | `WORKSPACE_ROOT` | Agent 工作区根目录 |
+| `TOS_BUCKET` / `TOS_ACCESS_KEY` / `TOS_SECRET_KEY` | 沙盒快照与工作区配置对象存储 |
+| `TOS_WORKSPACE_CONFIG_PREFIX` | 可维护工作区配置前缀，默认 `md-agent-platform/workspace-config` |
 
 ### 4. 构建与启动
 
@@ -147,6 +149,9 @@ mvn -pl md-agent-bootstrap -am spring-boot:run
 
 ```bash
 curl http://localhost:9091/agent-platform/actuator/health
+curl http://localhost:9091/agent-platform/actuator/health/liveness
+curl http://localhost:9091/agent-platform/actuator/health/readiness
+curl http://localhost:9091/agent-platform/actuator/prometheus
 curl -N -X POST http://localhost:9091/agent-platform/api/agents/{agentId}/chat \
   -H "Content-Type: application/json" \
   -d "{\"message\":\"你好\"}"
@@ -192,6 +197,7 @@ mvn -Dtest=MyBatisControlPlaneStoreIT -Dsurefire.failIfNoSpecifiedTests=false te
 - `docs/develop/2026-09-22_channel-and-gateway-control-plane.md`：渠道与网关
 - `docs/develop/2026-09-20_runtime-trace-observability.md`：运行链路观测
 - `docs/develop/2026-09-23_workflow-design.md`：工作流设计
+- `docs/develop/2026-12-06_tos-workspace-config-crud.md`：TOS 工作区配置 CRUD、revision 同步与迁移
 - `docs/agent-production-readiness.md`：生产就绪清单
 - `md-agent-bootstrap/src/main/resources/db/README.md`：数据库脚本与表清单
 

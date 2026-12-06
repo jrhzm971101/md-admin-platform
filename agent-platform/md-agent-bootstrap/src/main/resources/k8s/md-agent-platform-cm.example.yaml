@@ -83,6 +83,7 @@ data:
             access-key: ${TOS_ACCESS_KEY}
             secret-key: ${TOS_SECRET_KEY}
             prefix: md-agent-platform/sandbox-snapshots
+            workspace-config-prefix: md-agent-platform/workspace-config
         mysql-lock:
           table-name: agent_sandbox_execution_lock
           lease-duration: 3m

@@ -22,9 +22,10 @@ pnpm-debug.log*
 # Runtime data and logs
 logs/
 **/logs/
-workspace/
-**/workspace/
-**/.workspace/
+/workspace/
+/.workspace/
+/agent-platform/workspace/
+/agent-platform/md-agent-bootstrap/workspace/
 *.log
 *.hprof
 

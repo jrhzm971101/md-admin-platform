@@ -72,6 +72,7 @@ agent-platform:
         access-key: ${TOS_ACCESS_KEY:}
         secret-key: ${TOS_SECRET_KEY:}
         prefix: ${TOS_SANDBOX_SNAPSHOT_PREFIX:md-agent-platform/sandbox-snapshots}
+        workspace-config-prefix: ${TOS_WORKSPACE_CONFIG_PREFIX:md-agent-platform/workspace-config}
     mysql-lock:
       table-name: ${SANDBOX_MYSQL_LOCK_TABLE:agent_sandbox_execution_lock}
       lease-duration: ${SANDBOX_MYSQL_LOCK_LEASE:3m}
@@ -159,10 +160,28 @@ ninedata:
   retry-backoff-ms: ${NINEDATA_RETRY_BACKOFF_MS:500}
 
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+      group:
+        liveness:
+          include: livenessState,ping
+        readiness:
+          include: readinessState,db
   health:
     redis:
       enabled: false
+    elasticsearch:
+      enabled: false
 
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] %logger{40} - %msg%n"
   level:
     com.md.agentplatform: INFO

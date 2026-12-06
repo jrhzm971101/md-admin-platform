@@ -28,8 +28,12 @@ public class SandboxProperties {
             "http://sandbox-router-svc.md-agent-sandbox.svc.cluster.local:8080";
     private String kubeconfigPath;
     private IsolationScope isolationScope = IsolationScope.SESSION;
+    /**
+     * 新 Sandbox 的初始投影。TOS 配置仓库会在 Agent 调用前按 revision 覆盖这些文件；
+     * 保留宿主模板是从旧部署平滑迁移的兜底，TOS 中显式删除/tombstone 后仍会生效。
+     */
     private List<String> workspaceProjectionRoots = List.of(
-            "AGENTS.md", "skills", "subagents", "knowledge", ".skills-cache");
+            "AGENTS.md", "subagents", "knowledge", ".skills-cache");
 
     private Snapshot snapshot = new Snapshot();
     private MysqlLock mysqlLock = new MysqlLock();
@@ -49,6 +53,8 @@ public class SandboxProperties {
         private String accessKey;
         private String secretKey;
         private String prefix = "md-agent-platform/sandbox-snapshots";
+        /** 可维护工作区配置对象前缀；与运行态会话快照分开。 */
+        private String workspaceConfigPrefix = "md-agent-platform/workspace-config";
     }
 
     @Setter

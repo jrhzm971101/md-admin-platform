@@ -44,6 +44,13 @@ class TosRemoteSnapshotClientTest {
             tar.putArchiveEntry(marker);
             tar.write(content);
             tar.closeArchiveEntry();
+
+            byte[] agents = "agent-config".getBytes(StandardCharsets.UTF_8);
+            TarArchiveEntry config = new TarArchiveEntry("./AGENTS.md");
+            config.setSize(agents.length);
+            tar.putArchiveEntry(config);
+            tar.write(agents);
+            tar.closeArchiveEntry();
             tar.finish();
             source = output.toByteArray();
         }
@@ -65,5 +72,14 @@ class TosRemoteSnapshotClientTest {
             }
         }
         assertThat(names).containsExactly("./e2e-marker.txt");
+    }
+
+    @Test
+    void managedConfigIsExcludedFromSessionSnapshot() {
+        assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("./AGENTS.md")).isTrue();
+        assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("/subagents/planner.md")).isTrue();
+        assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("knowledge/faq.md")).isTrue();
+        assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("./MEMORY.md")).isFalse();
+        assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("./tasks/session.json")).isFalse();
     }
 }

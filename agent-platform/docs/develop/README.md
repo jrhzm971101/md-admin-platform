@@ -97,6 +97,8 @@
 | 日期 | 文档 | 主题 |
 | --- | --- | --- |
 | 12-06 | [`2026-12-06_harness-default-sandbox-persistence.md`](2026-12-06_harness-default-sandbox-persistence.md) | 默认沙箱、TOS 快照、MySQL StateStore 与执行锁 |
+| 12-06 | [`2026-12-06_tos-workspace-config-crud.md`](2026-12-06_tos-workspace-config-crud.md) | TOS 工作区配置仓库、页面 CRUD、revision 同步与旧数据迁移 |
+| 12-06 | [`../../../.docs/develop/2026-12-06-observability-obs03-06.md`](../../../.docs/develop/2026-12-06-observability-obs03-06.md) | OBS-03～06：队列指标、requestId/MDC、上下文传播与健康分组 |
 
 ## 跨阶段资料
 

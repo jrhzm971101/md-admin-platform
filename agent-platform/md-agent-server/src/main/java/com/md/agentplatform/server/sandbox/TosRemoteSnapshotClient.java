@@ -96,6 +96,9 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
                 if (".".equals(name) || "./".equals(name) || "/".equals(name)) {
                     continue;
                 }
+                if (isManagedConfigEntry(name)) {
+                    continue;
+                }
                 tarOut.putArchiveEntry(entry);
                 if (!entry.isDirectory()) {
                     IOUtils.copy(tarIn, tarOut);
@@ -104,6 +107,27 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
             }
             tarOut.finish();
         }
+    }
+
+    /**
+     * 可维护配置由 TOS 配置仓库单独管理，不能进入会话快照。
+     *
+     * <p>否则 Sandbox 停止时会把启动时加载的旧 AGENTS.md 写回快照，下一次恢复时再被配置
+     * revision 覆盖，形成不必要的双写；更糟的是恢复失败时会短暂使用旧配置。
+     */
+    static boolean isManagedConfigEntry(String rawName) {
+        String name = rawName == null ? "" : rawName.replace('\\', '/');
+        while (name.startsWith("./")) {
+            name = name.substring(2);
+        }
+        while (name.startsWith("/")) {
+            name = name.substring(1);
+        }
+        return name.equals("AGENTS.md")
+                || name.equals("tools.json")
+                || name.equals(".workspace-config-revision")
+                || name.startsWith("subagents/")
+                || name.startsWith("knowledge/");
     }
 
     private static String normalizePrefix(String value) {

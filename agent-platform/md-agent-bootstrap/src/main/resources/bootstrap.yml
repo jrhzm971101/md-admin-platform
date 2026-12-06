@@ -4,16 +4,32 @@ server:
 spring:
   application:
     name: md-agent-platform
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
 
   webflux:
     base-path: ${SERVER_CONTEXT_PATH:/agent-platform}
 
+---
+spring:
   config:
+    activate:
+      on-profile: local
+  cloud:
+    nacos:
+      config:
+        enabled: false
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
     import: "nacos:${spring.application.name}"
   cloud:
     nacos:
       config:
-        enabled: ${NACOS_CONFIG_ENABLED:true}
+        enabled: true
         server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
         group: ${NACOS_GROUP:DEFAULT_GROUP}
         namespace: ${NACOS_NS:}

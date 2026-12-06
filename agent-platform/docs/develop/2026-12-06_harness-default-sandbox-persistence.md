@@ -66,11 +66,16 @@ table:    state_table，为空时使用 agent name
 /workspace
   -> tar
   -> 移除根目录 "." 条目
+  -> 排除 TOS 配置仓库管理的 AGENTS.md / tools.json / subagents / knowledge
   -> TOS PutObject
 ```
 
 移除 tar 根条目是因为新 warmpool PVC 的 `/workspace` 可能由 root 持有；保留
 `.` 的 mode/utime 会使非 root 解压失败。
+
+可维护配置由
+[`2026-12-06_tos-workspace-config-crud.md`](2026-12-06_tos-workspace-config-crud.md)
+单独管理，并在每次 Agent 调用前按 revision 注入 Sandbox，避免旧会话快照覆盖页面刚保存的新配置。
 
 ## MySQL 执行锁
 

@@ -13,6 +13,8 @@ import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
 import com.md.agentplatform.server.sandbox.MysqlSandboxExecutionGuard;
+import com.md.agentplatform.server.workspace.WorkspaceConfigService;
+import com.md.agentplatform.server.workspace.WorkspaceConfigSyncMiddleware;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.ReActAgent;
@@ -123,6 +125,9 @@ public class ConfigurableAgentBuilder {
     /** 工具目录：把工具组成员从 Spring bean 名映射成模型侧 @Tool 名。 */
     @Autowired
     private ToolCatalog toolCatalog;
+
+    @Autowired
+    private WorkspaceConfigService workspaceConfigService;
 
     /** 将数据库 PermissionRule 编译为 AgentScope 权限上下文。 */
     @Autowired
@@ -312,7 +317,7 @@ public class ConfigurableAgentBuilder {
         }
         applyStateStore(builder, def);
         applyTuning(builder, def, contextPolicy);
-        applyTrace(builder);
+        applyTrace(builder, def);
         for (String subAgentName : def.getSubAgents()) {
             builder.subagentFactory(subAgentName, subAgentResolver);
         }
@@ -526,6 +531,11 @@ public class ConfigurableAgentBuilder {
 
     private void applyTrace(HarnessAgent.Builder builder) {
         builder.middleware(runTraceMiddleware);
+    }
+
+    private void applyTrace(HarnessAgent.Builder builder, AgentDefinition def) {
+        builder.middleware(runTraceMiddleware);
+        builder.middleware(new WorkspaceConfigSyncMiddleware(workspaceConfigService, def.getName()));
     }
 
     /**
