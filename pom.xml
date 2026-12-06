@@ -13,6 +13,7 @@
 
     <modules>
         <module>md-common</module>
+        <module>md-observability-webflux-spring-boot-starter</module>
         <module>md-security-webflux-spring-boot-starter</module>
         <module>md-iam</module>
         <module>md-gateway</module>
@@ -73,6 +74,11 @@
             <dependency>
                 <groupId>com.md.admin</groupId>
                 <artifactId>md-security-webflux-spring-boot-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.md.admin</groupId>
+                <artifactId>md-observability-webflux-spring-boot-starter</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

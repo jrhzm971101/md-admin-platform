@@ -212,7 +212,8 @@ public class MyBatisTraceStore implements TraceStore {
                 // 行模型用 NULL 表示"进行中"，领域模型用 0 —— 在边界上翻译回来（与落库时的翻译对称）。
                 runEntity.getEndedAtMs() == null ? 0L : runEntity.getEndedAtMs(),
                 runEntity.getStatus(), runEntity.getInputTokens(), runEntity.getOutputTokens(),
-                runEntity.getCachedTokens(), runEntity.getError(), runEntity.getSystemPrompt());
+                runEntity.getCachedTokens(), runEntity.getError(), runEntity.getErrorCode(),
+                runEntity.getSystemPrompt());
         List<AgentTraceEvent> events = new ArrayList<>(eventEntities.size());
         for (AgentRunEventEntity eventEntity : eventEntities) {
             events.add(toEvent(eventEntity));

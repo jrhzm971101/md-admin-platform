@@ -56,10 +56,11 @@ class TraceEntityMappingTest {
         assertNull(running.getEndedAtMs(), "进行中的 run 落库时 ended_at_ms 必须是 NULL，而不是 0");
 
         // --- 收口：状态 / 结束时刻 / token / 错误摘要 / 系统提示词都要跟着走 ---
-        original.finish(AgentTraceRun.STATUS_DONE, 10, 20, 3, null);
+        original.finish(AgentTraceRun.STATUS_SUCCESS, 10, 20, 3, null);
         original.setSystemPrompt("you are a timesheet auditor");
         AgentRunEntity finished = AgentRunEntity.of(original);
-        assertEquals(AgentTraceRun.STATUS_DONE, finished.getStatus());
+        assertEquals(AgentTraceRun.STATUS_SUCCESS, finished.getStatus());
+        assertNull(finished.getErrorCode());
         assertEquals(original.getEndedAtMs(), finished.getEndedAtMs().longValue());
         assertEquals(10, finished.getInputTokens());
         assertEquals(20, finished.getOutputTokens());
@@ -73,7 +74,8 @@ class TraceEntityMappingTest {
         assertEquals(original.getStartedAtMs(), restored.getStartedAtMs(),
                 "开始时刻必须还原成库里的值，不能取回放这一刻的时间");
         assertEquals(original.getEndedAtMs(), restored.getEndedAtMs());
-        assertEquals(AgentTraceRun.STATUS_DONE, restored.getStatus());
+        assertEquals(AgentTraceRun.STATUS_SUCCESS, restored.getStatus());
+        assertNull(restored.getErrorCode());
         assertEquals(10, restored.getInputTokens());
         assertEquals("you are a timesheet auditor", restored.getSystemPrompt());
         assertEquals(2, restored.getInput().get("messageCount"));
@@ -90,6 +92,35 @@ class TraceEntityMappingTest {
 
         assertEquals(0L, restored.getEndedAtMs(), "进行中的 run 回放后 endedAtMs 仍应为 0");
         assertEquals(AgentTraceRun.STATUS_RUNNING, restored.getStatus());
+    }
+
+    @Test
+    void terminalOutcomeAndErrorCodeRoundTrip() {
+        AgentTraceRun original = new AgentTraceRun("t1-timeout", "a", AgentTraceRun.AGENT_KIND_REACT,
+                "s", "u", Map.of(), null);
+        original.finish(AgentTraceRun.STATUS_TIMEOUT, 1, 2, 0,
+                "RuntimeException: timed out", "RUN_TIMEOUT");
+
+        AgentRunEntity row = AgentRunEntity.of(original);
+        assertEquals(AgentTraceRun.STATUS_TIMEOUT, row.getStatus());
+        assertEquals("RUN_TIMEOUT", row.getErrorCode());
+
+        AgentTraceRun restored = MyBatisTraceStore.toDomain(row, List.of());
+        assertEquals(AgentTraceRun.STATUS_TIMEOUT, restored.getStatus());
+        assertEquals("RUN_TIMEOUT", restored.getErrorCode());
+    }
+
+    @Test
+    void legacyDoneAndErrorAreNormalizedOnRead() {
+        AgentTraceRun done = new AgentTraceRun("t1-done", "a", AgentTraceRun.AGENT_KIND_REACT,
+                "s", "u", Map.of(), null);
+        done.restoreState(1, 2, "DONE", 0, 0, 0, null, null);
+        assertEquals(AgentTraceRun.STATUS_SUCCESS, done.getStatus());
+
+        AgentTraceRun error = new AgentTraceRun("t1-error", "a", AgentTraceRun.AGENT_KIND_REACT,
+                "s", "u", Map.of(), null);
+        error.restoreState(1, 2, "ERROR", 0, 0, 0, "boom", null);
+        assertEquals(AgentTraceRun.STATUS_FAILED, error.getStatus());
     }
 
     /**

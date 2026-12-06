@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import signal
 import subprocess
 import tempfile
 import time
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +16,27 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+_REQUEST_ID = ContextVar("request_id", default="-")
+_SANDBOX_ID = ContextVar("sandbox_id", default="-")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
+
+
+class _RequestContextFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = _REQUEST_ID.get()
+        record.sandbox_id = _SANDBOX_ID.get()
+        return True
+
+
 logging.basicConfig(
     level=os.getenv("SANDBOX_LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    format=(
+        "%(asctime)s %(levelname)s %(name)s "
+        "request_id=%(request_id)s sandbox_id=%(sandbox_id)s %(message)s"
+    ),
 )
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_RequestContextFilter())
 logger = logging.getLogger("sandbox-runtime")
 
 
@@ -215,6 +234,25 @@ app = FastAPI(title="AgentScope Sandbox Runtime", version="1.0.0")
 
 
 @app.middleware("http")
+async def bind_request_context(request: Request, call_next):
+    raw_request_id = request.headers.get("x-request-id", "")
+    request_id = (
+        raw_request_id.lower()
+        if _REQUEST_ID_PATTERN.fullmatch(raw_request_id)
+        else uuid.uuid4().hex
+    )
+    request_token = _REQUEST_ID.set(request_id)
+    sandbox_token = _SANDBOX_ID.set(request.headers.get("x-sandbox-id", "-"))
+    try:
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        _SANDBOX_ID.reset(sandbox_token)
+        _REQUEST_ID.reset(request_token)
+
+
+@app.middleware("http")
 async def reject_oversized_requests(request: Request, call_next):
     content_length = request.headers.get("content-length")
     if content_length:
@@ -269,7 +307,9 @@ async def execute(request: ExecuteRequest) -> dict[str, Any]:
 
     import asyncio
 
-    return await asyncio.to_thread(_run_command, request.command, timeout_seconds)
+    result = await asyncio.to_thread(_run_command, request.command, timeout_seconds)
+    result["request_id"] = _REQUEST_ID.get()
+    return result
 
 
 @app.post("/upload")
@@ -304,7 +344,11 @@ async def upload(file: UploadFile = File(...)) -> dict[str, Any]:
     finally:
         await file.close()
 
-    return {"message": f"Uploaded {filename}", "bytes": total}
+    return {
+        "message": f"Uploaded {filename}",
+        "bytes": total,
+        "request_id": _REQUEST_ID.get(),
+    }
 
 
 @app.get("/download/{file_path:path}")

@@ -23,9 +23,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Getter
 public class AgentTraceRun {
 
-    public static final String STATUS_RUNNING = "RUNNING";
-    public static final String STATUS_DONE = "DONE";
-    public static final String STATUS_ERROR = "ERROR";
+    public static final String STATUS_RUNNING = AgentTraceOutcome.RUNNING.name();
+    public static final String STATUS_SUCCESS = AgentTraceOutcome.SUCCESS.name();
+    public static final String STATUS_FAILED = AgentTraceOutcome.FAILED.name();
+    public static final String STATUS_CANCELLED = AgentTraceOutcome.CANCELLED.name();
+    public static final String STATUS_TIMEOUT = AgentTraceOutcome.TIMEOUT.name();
+    public static final String STATUS_REJECTED = AgentTraceOutcome.REJECTED.name();
+
+    /**
+     * 旧代码的兼容别名。新代码必须使用语义明确的 {@link #STATUS_SUCCESS} / {@link #STATUS_FAILED}。
+     */
+    @Deprecated
+    public static final String STATUS_DONE = STATUS_SUCCESS;
+    @Deprecated
+    public static final String STATUS_ERROR = STATUS_FAILED;
 
     /** agent 类型词表，取值与前端 TraceRunInfo.agentKind（'react' | 'harness'）一致。 */
     public static final String AGENT_KIND_REACT = "react";
@@ -122,6 +133,13 @@ public class AgentTraceRun {
     private volatile int outputTokens;
     private volatile int cachedTokens;
     private volatile String error;
+    /**
+     * 稳定的失败码，取值见 {@link AgentTraceErrorCode}。
+     *
+     * <p>成功和运行中为 null；用户取消使用 {@code USER_CANCELLED}，便于运营侧区分
+     * “用户主动停止”和“实现失败”。
+     */
+    private volatile String errorCode;
 
     private final AtomicInteger seq = new AtomicInteger();
     /**
@@ -225,11 +243,17 @@ public class AgentTraceRun {
     }
 
     public void finish(String finalStatus, int inTokens, int outTokens, int cached, String errorMessage) {
-        this.status = finalStatus;
+        finish(finalStatus, inTokens, outTokens, cached, errorMessage, null);
+    }
+
+    public void finish(String finalStatus, int inTokens, int outTokens, int cached,
+                       String errorMessage, String finalErrorCode) {
+        this.status = AgentTraceOutcome.normalizeStored(finalStatus);
         this.inputTokens = inTokens;
         this.outputTokens = outTokens;
         this.cachedTokens = cached;
         this.error = errorMessage;
+        this.errorCode = blankToNull(finalErrorCode);
         this.endedAtMs = System.currentTimeMillis();
     }
 
@@ -247,13 +271,21 @@ public class AgentTraceRun {
     public void restoreState(long startedAtMs, long endedAtMs, String restoredStatus,
                              int inTokens, int outTokens, int cached, String errorMessage,
                              String systemPromptText) {
+        restoreState(startedAtMs, endedAtMs, restoredStatus, inTokens, outTokens, cached,
+                errorMessage, null, systemPromptText);
+    }
+
+    public void restoreState(long startedAtMs, long endedAtMs, String restoredStatus,
+                             int inTokens, int outTokens, int cached, String errorMessage,
+                             String restoredErrorCode, String systemPromptText) {
         this.startedAtMs = startedAtMs;
         this.endedAtMs = endedAtMs;
-        this.status = restoredStatus;
+        this.status = AgentTraceOutcome.normalizeStored(restoredStatus);
         this.inputTokens = inTokens;
         this.outputTokens = outTokens;
         this.cachedTokens = cached;
         this.error = errorMessage;
+        this.errorCode = blankToNull(restoredErrorCode);
         this.systemPrompt = systemPromptText;
     }
 

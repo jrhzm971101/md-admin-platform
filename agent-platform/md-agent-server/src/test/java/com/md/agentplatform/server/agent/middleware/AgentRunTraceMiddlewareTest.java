@@ -81,7 +81,8 @@ class AgentRunTraceMiddlewareTest {
         assertNotNull(ctx.get("md.trace.runState"), "per-run 状态必须挂在 RuntimeContext 上");
 
         AgentTraceRun run = newestRun();
-        assertEquals(AgentTraceRun.STATUS_DONE, run.getStatus());
+        assertEquals(AgentTraceRun.STATUS_SUCCESS, run.getStatus());
+        assertNull(run.getErrorCode());
         assertEquals("t_agent", run.getAgentName());
         assertEquals("s1", run.getSessionId());
         assertEquals("u1", run.getUserId());
@@ -108,10 +109,68 @@ class AgentRunTraceMiddlewareTest {
                 .blockLast(), "中间件只观察，不得吞掉 error");
 
         AgentTraceRun run = newestRun();
-        assertEquals(AgentTraceRun.STATUS_ERROR, run.getStatus(),
-                "异常必须收口成 ERROR，而不是永远停在 RUNNING");
+        assertEquals(AgentTraceRun.STATUS_FAILED, run.getStatus(),
+                "异常必须收口成 FAILED，而不是永远停在 RUNNING");
+        assertEquals("INTERNAL_ERROR", run.getErrorCode());
         assertEquals("RuntimeException: boom", run.getError());
         assertEquals("ON_ERROR", rootCompletedOf(run).output().get("signal"), "signal 记的是 Reactor 的终止信号名");
+    }
+
+    @Test
+    void cancellationIsNotRecordedAsSuccess() {
+        RuntimeContext ctx = newContext("s1", "u1");
+
+        Disposable subscription = middleware
+                .onAgent(agent, ctx, new AgentInput(List.of()), in -> Flux.never())
+                .subscribe();
+        subscription.dispose();
+
+        AgentTraceRun run = newestRun();
+        assertEquals(AgentTraceRun.STATUS_CANCELLED, run.getStatus());
+        assertEquals("USER_CANCELLED", run.getErrorCode());
+        assertEquals(AgentTraceEvent.STATUS_CANCELLED, rootCompletedOf(run).status());
+    }
+
+    @Test
+    void timeoutIsClassifiedSeparatelyFromOrdinaryFailure() {
+        RuntimeContext ctx = newContext("s1", "u1");
+
+        assertThrows(RuntimeException.class, () -> middleware
+                .onAgent(agent, ctx, new AgentInput(List.of()),
+                        in -> Flux.error(new RuntimeException("model timed out")))
+                .blockLast());
+
+        AgentTraceRun run = newestRun();
+        assertEquals(AgentTraceRun.STATUS_TIMEOUT, run.getStatus());
+        assertEquals("RUN_TIMEOUT", run.getErrorCode());
+    }
+
+    @Test
+    void contextOverflowHasStableErrorCode() {
+        RuntimeContext ctx = newContext("s1", "u1");
+
+        assertThrows(ReactContextOverflowException.class, () -> middleware
+                .onAgent(agent, ctx, new AgentInput(List.of()),
+                        in -> Flux.error(new ReactContextOverflowException("上下文超出预算")))
+                .blockLast());
+
+        AgentTraceRun run = newestRun();
+        assertEquals(AgentTraceRun.STATUS_FAILED, run.getStatus());
+        assertEquals("CONTEXT_OVERFLOW", run.getErrorCode());
+    }
+
+    @Test
+    void rateLimitIsRecordedAsRejected() {
+        RuntimeContext ctx = newContext("s1", "u1");
+
+        assertThrows(RuntimeException.class, () -> middleware
+                .onAgent(agent, ctx, new AgentInput(List.of()),
+                        in -> Flux.error(new RuntimeException("upstream rate limit exceeded")))
+                .blockLast());
+
+        AgentTraceRun run = newestRun();
+        assertEquals(AgentTraceRun.STATUS_REJECTED, run.getStatus());
+        assertEquals("RATE_LIMITED", run.getErrorCode());
     }
 
     // ==================== token 计量（hook 时代拿不到） ====================
@@ -318,7 +377,7 @@ class AgentRunTraceMiddlewareTest {
         // token 既累加到 run 上（顶层汇总），也由推理节点在收口事件里带走（逐轮核对），两处用途不同
         assertEquals(10, run.getInputTokens(), "run 级 inputTokens 应由 MODEL_CALL 累加");
         assertEquals(20, run.getOutputTokens(), "run 级 outputTokens 应由 MODEL_CALL 累加");
-        assertEquals(AgentTraceRun.STATUS_DONE, run.getStatus(), "正常结束应记为 DONE");
+        assertEquals(AgentTraceRun.STATUS_SUCCESS, run.getStatus(), "正常结束应记为 SUCCESS");
 
         // 新模型的核心差异：入参只写在 STARTED 事件上、出参只写在 COMPLETED 事件上，两者靠 stageSeq 配对。
         // 工具入参来自请求侧，结果来自 delta 拼接 —— 这两条是 ACTING 必须成立的前提。

@@ -32,8 +32,11 @@ public interface OverviewMapper {
 
     /** 时间窗内的执行统计；窗口内没有数据时各项为 0（COALESCE 兜住 SUM 的 NULL）。 */
     @Select("SELECT COUNT(*) AS runs,"
-            + " SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) AS done,"
-            + " SUM(CASE WHEN status = 'ERROR' THEN 1 ELSE 0 END) AS failed,"
+            + " SUM(CASE WHEN status IN ('SUCCESS', 'DONE') THEN 1 ELSE 0 END) AS success,"
+            + " SUM(CASE WHEN status IN ('FAILED', 'ERROR') THEN 1 ELSE 0 END) AS failed,"
+            + " SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled,"
+            + " SUM(CASE WHEN status = 'TIMEOUT' THEN 1 ELSE 0 END) AS timedOut,"
+            + " SUM(CASE WHEN status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected,"
             + " SUM(CASE WHEN status = 'RUNNING' THEN 1 ELSE 0 END) AS running,"
             + " COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens,"
             + " COALESCE(SUM(input_tokens), 0) AS inputTokens,"
@@ -61,7 +64,9 @@ public interface OverviewMapper {
      */
     @Select("SELECT agent_name AS agentName, COUNT(*) AS failed"
             + " FROM md_agent_run"
-            + " WHERE started_at_ms >= #{fromMs} AND status = 'ERROR' AND agent_name IS NOT NULL"
+            + " WHERE started_at_ms >= #{fromMs}"
+            + " AND status IN ('FAILED', 'ERROR', 'TIMEOUT', 'REJECTED')"
+            + " AND agent_name IS NOT NULL"
             + " GROUP BY agent_name ORDER BY failed DESC, agentName ASC LIMIT #{limit}")
     List<OverviewRows.RunFailureRow> failuresSince(@Param("fromMs") long fromMs, @Param("limit") int limit);
 

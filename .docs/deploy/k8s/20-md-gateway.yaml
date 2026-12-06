@@ -79,18 +79,20 @@ spec:
               value: nacos:8848
             - name: SPRING_PROFILES_ACTIVE
               value: prod
-          # 同上：md-gateway 没有引 actuator（实测 /actuator/health 是 404），只能探端口。
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: 8080
             periodSeconds: 3
             failureThreshold: 40
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: 8080
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: 8080
             periodSeconds: 20
       restartPolicy: Always

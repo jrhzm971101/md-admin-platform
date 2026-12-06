@@ -102,18 +102,18 @@ spec:
           # 实测 /actuator/health 是 404，/data-platform/actuator/health 才是 200。
           startupProbe:
             httpGet:
-              path: /data-platform/actuator/health
+              path: /data-platform/actuator/health/liveness
               port: 9092
             periodSeconds: 3
             failureThreshold: 40
           readinessProbe:
             httpGet:
-              path: /data-platform/actuator/health
+              path: /data-platform/actuator/health/readiness
               port: 9092
             periodSeconds: 10
           livenessProbe:
             httpGet:
-              path: /data-platform/actuator/health
+              path: /data-platform/actuator/health/liveness
               port: 9092
             periodSeconds: 20
       restartPolicy: Always

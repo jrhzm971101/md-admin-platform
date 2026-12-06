@@ -75,7 +75,7 @@ public class AgentRunEntity {
     /** 框架后台任务号；null = 不是后台任务跑起来的。 */
     private String taskId;
 
-    /** RUNNING | DONE | ERROR。 */
+    /** RUNNING | SUCCESS | FAILED | CANCELLED | TIMEOUT | REJECTED。 */
     private String status;
 
     private long startedAtMs;
@@ -90,6 +90,9 @@ public class AgentRunEntity {
     private int cachedTokens;
 
     private String error;
+
+    /** 稳定的失败码，取值见 AgentTraceErrorCode；成功和运行中为 null。 */
+    private String errorCode;
 
     private String systemPrompt;
 
@@ -127,6 +130,7 @@ public class AgentRunEntity {
         entity.setOutputTokens(run.getOutputTokens());
         entity.setCachedTokens(run.getCachedTokens());
         entity.setError(run.getError());
+        entity.setErrorCode(run.getErrorCode());
         entity.setSystemPrompt(run.getSystemPrompt());
         entity.setInput(run.getInput());
         return entity;

@@ -95,19 +95,20 @@ spec:
             # 临时要让某个 Pod 不连 Nacos(例如 Nacos 正在迁移)，不改镜像加这行即可：
             # - name: SPRING_PROFILES_ACTIVE
             #   value: local
-          # md-iam 没有引 actuator，/actuator/health 是 404。不能写 httpGet 探针：
-          # k8s 把非 2xx/3xx 当失败，会直接 CrashLoopBackOff。
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: 9090
             periodSeconds: 3
             failureThreshold: 40
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: 9090
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: 9090
             periodSeconds: 20
           volumeMounts:

@@ -21,6 +21,10 @@
             <artifactId>md-agent-model</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>com.md.admin</groupId>
+            <artifactId>md-observability-webflux-spring-boot-starter</artifactId>
+        </dependency>
 
         <!--
           WebFlux（而非 starter-web）：与官方 agentscope-service 保持同一技术栈，
@@ -37,6 +41,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
         <dependency>

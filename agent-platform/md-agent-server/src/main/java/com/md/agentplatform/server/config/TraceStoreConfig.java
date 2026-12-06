@@ -6,6 +6,7 @@ import com.md.agentplatform.server.trace.store.TraceStore;
 import com.md.agentplatform.server.trace.store.TraceRetentionJob;
 import com.md.agentplatform.server.trace.store.mapper.AgentRunEventMapper;
 import com.md.agentplatform.server.trace.store.mapper.AgentRunMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,10 +54,11 @@ public class TraceStoreConfig {
     @Bean
     public TraceStore traceStore(AgentRunMapper runMapper, AgentRunEventMapper eventMapper,
                                  SqlSessionFactory sqlSessionFactory,
-                                 AgentPlatformProperties properties) {
+                                 AgentPlatformProperties properties, MeterRegistry meterRegistry) {
         MyBatisTraceStore mybatisStore = new MyBatisTraceStore(runMapper, eventMapper, sqlSessionFactory);
         AsyncTraceStore store = new AsyncTraceStore(mybatisStore,
-                properties.getTraceArchiveQueueCapacity(), properties.getTraceArchiveBatchSize());
+                properties.getTraceArchiveQueueCapacity(), properties.getTraceArchiveBatchSize(),
+                meterRegistry);
         log.info("运行链路归档已启用：队列容量={} 批量上限={} 保留天数={}（<=0 表示永久保留）",
                 properties.getTraceArchiveQueueCapacity(), properties.getTraceArchiveBatchSize(),
                 properties.getTraceRetentionDays());

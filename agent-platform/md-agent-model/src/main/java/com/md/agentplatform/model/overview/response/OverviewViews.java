@@ -46,7 +46,8 @@ public final class OverviewViews {
      *
      * @param yesterdayTotal 昨日同一口径的执行次数：页面用它自己算增量（见类注释第二节）
      */
-    public record ExecutionStats(long total, long success, long failed, long running, long yesterdayTotal) {
+    public record ExecutionStats(long total, long success, long failed, long cancelled,
+                                 long timedOut, long rejected, long running, long yesterdayTotal) {
     }
 
     /**

@@ -26,6 +26,10 @@
             <artifactId>md-data-model</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>com.md.admin</groupId>
+            <artifactId>md-observability-webflux-spring-boot-starter</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

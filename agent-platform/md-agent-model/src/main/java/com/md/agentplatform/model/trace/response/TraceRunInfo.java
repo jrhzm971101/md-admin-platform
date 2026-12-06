@@ -38,7 +38,11 @@ public record TraceRunInfo(
         String workflowRunId,
         String workflowNodeKey,
         String parentRunId,
-        String taskId) {
+        String taskId,
+        String status,
+        String tone,
+        String errorCode,
+        String error) {
 
     public static TraceRunInfo from(AgentTraceRun run) {
         return new TraceRunInfo(
@@ -54,7 +58,11 @@ public record TraceRunInfo(
                 run.getWorkflowRunId(),
                 run.getWorkflowNodeKey(),
                 run.getParentRunId(),
-                run.getTaskId());
+                run.getTaskId(),
+                AgentRunStatus.wire(run.getStatus()),
+                AgentRunStatus.tone(run.getStatus()),
+                run.getErrorCode(),
+                run.getError());
     }
 
     /**

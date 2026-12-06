@@ -160,7 +160,8 @@ public class OverviewService {
         return new OverviewViews.Metrics(
                 new OverviewViews.AgentStats(bundles.size(), harness, react, published, enabled),
                 new OverviewViews.ToolStats(localTools, mcpServers.size(), mcpEnabled),
-                new OverviewViews.ExecutionStats(today.getRuns(), today.getDone(), today.getFailed(),
+                new OverviewViews.ExecutionStats(today.getRuns(), today.getSuccess(), today.getFailed(),
+                        today.getCancelled(), today.getTimedOut(), today.getRejected(),
                         today.getRunning(), yesterday.getRuns()),
                 latency(todayStart, now),
                 new OverviewViews.TokenStats(today.getTokens(), cacheHitRate(today)),

@@ -4,6 +4,7 @@ import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.entity.AgentRunEntity;
 import com.md.agentplatform.model.trace.entity.AgentRunEventEntity;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -70,8 +71,9 @@ class AsyncTraceStoreTest {
     @Timeout(20)
     void fullQueueDropsObservationDataInsteadOfBlockingTheProducer() {
         BlockingStore delegate = new BlockingStore();
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         // 容量 2、批量 1：消费者一取到任务就会带着 1 条去调 insertEvents 并阻塞住。
-        AsyncTraceStore store = new AsyncTraceStore(delegate, 2, 1);
+        AsyncTraceStore store = new AsyncTraceStore(delegate, 2, 1, meterRegistry);
         AgentTraceRun run = newRun("t2-bbb");
 
         for (int seq = 1; seq <= 50; seq++) {
@@ -80,6 +82,9 @@ class AsyncTraceStoreTest {
 
         assertTrue(store.droppedTasks() >= 40,
                 "队列满时必须丢弃并累计计数，实际丢弃 " + store.droppedTasks() + " 条");
+        assertEquals(store.droppedTasks(),
+                (long) meterRegistry.get("agent.trace.archive.dropped.tasks").counter().count(),
+                "内部丢弃计数与 Micrometer counter 必须一致");
 
         delegate.release();
         store.shutdown();
@@ -118,6 +123,28 @@ class AsyncTraceStoreTest {
         store.saveRun(run);
 
         assertEquals(2, store.droppedTasks(), "关停后的两次写入都应计入丢弃数");
+    }
+
+    @Test
+    @Timeout(20)
+    void publishesQueueAndWriteMetrics() {
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        AsyncTraceStore store = new AsyncTraceStore(
+                new RecordingStore(), 1000, 500, meterRegistry);
+        AgentTraceRun run = newRun("t5-eee");
+
+        store.appendEvent(run, event(1));
+        store.shutdown();
+
+        assertEquals(1000.0,
+                meterRegistry.get("agent.trace.archive.queue.capacity").gauge().value());
+        assertEquals(0.0,
+                meterRegistry.get("agent.trace.archive.queue.depth").gauge().value());
+        assertEquals(1.0,
+                meterRegistry.get("agent.trace.archive.accepted.tasks").counter().count());
+        assertEquals(1L,
+                meterRegistry.get("agent.trace.archive.write.duration")
+                        .tag("operation", "events").timer().count());
     }
 
     // ==================== 夹具 ====================

@@ -3,6 +3,7 @@ package com.md.agentplatform.server.service.impl;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.md.admin.observability.webflux.MdcTaskDecorator;
 import com.md.agentplatform.model.rsp.DoubaoEmbeddingRsp;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
@@ -39,6 +40,9 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
     @Autowired
     private ElasticsearchClient esClient;
 
+    @Autowired
+    private MdcTaskDecorator mdcTaskDecorator;
+
     @Override
     public String search(String query) {
         return doSearch(query);
@@ -61,12 +65,14 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
 
         long start = System.currentTimeMillis();
 
-        CompletableFuture<List<Hit<ElasticDocRsp>>> bm25Future = CompletableFuture.supplyAsync(() ->
-                searchBM25(query));
-        CompletableFuture<List<Hit<ElasticDocRsp>>> sparseFuture = CompletableFuture.supplyAsync(() ->
-                searchSparseVector(embeddingRsp.getSpareEmbeddings()));
-        CompletableFuture<List<Hit<ElasticDocRsp>>> knnFuture = CompletableFuture.supplyAsync(() ->
-                searchKnn(embeddingRsp.getDenseEmbeddings()));
+        CompletableFuture<List<Hit<ElasticDocRsp>>> bm25Future = CompletableFuture.supplyAsync(
+                mdcTaskDecorator.wrapSupplier(() -> searchBM25(query)));
+        CompletableFuture<List<Hit<ElasticDocRsp>>> sparseFuture = CompletableFuture.supplyAsync(
+                mdcTaskDecorator.wrapSupplier(
+                        () -> searchSparseVector(embeddingRsp.getSpareEmbeddings())));
+        CompletableFuture<List<Hit<ElasticDocRsp>>> knnFuture = CompletableFuture.supplyAsync(
+                mdcTaskDecorator.wrapSupplier(
+                        () -> searchKnn(embeddingRsp.getDenseEmbeddings())));
 
         CompletableFuture.allOf(bm25Future, sparseFuture, knnFuture).join();
 

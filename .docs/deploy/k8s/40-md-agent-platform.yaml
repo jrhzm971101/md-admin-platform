@@ -29,6 +29,10 @@ spec:
       name: md-agent-platform
       labels:
         app: md-agent-platform
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /agent-platform/actuator/prometheus
+        prometheus.io/port: "9091"
     spec:
       containers:
         - name: md-agent-platform
@@ -54,6 +58,23 @@ spec:
               value: nacos:8848
             - name: NACOS_NAMESPACE
               value: agent_namespace
+          startupProbe:
+            httpGet:
+              path: /agent-platform/actuator/health/liveness
+              port: 9091
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /agent-platform/actuator/health/readiness
+              port: 9091
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /agent-platform/actuator/health/liveness
+              port: 9091
+            periodSeconds: 15
+            failureThreshold: 6
           volumeMounts:
             - name: host-workspace-volume
               mountPath: /opt/md-agent-platform/workspace

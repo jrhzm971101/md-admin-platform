@@ -6,6 +6,7 @@ import com.md.agentplatform.model.alert.request.Text;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceErrorCode;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -832,10 +833,15 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         String error = failure == null
                 ? null
                 : failure.getClass().getSimpleName() + ": " + failure.getMessage();
+        TerminalOutcome terminal = classifyTerminal(failure, signal);
 
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("result", digest(result, TEXT_LIMIT));
         output.put("signal", signal.name());
+        output.put("status", terminal.status());
+        if (terminal.errorCode() != null) {
+            output.put("errorCode", terminal.errorCode());
+        }
         // 整轮推理轮次 = 父 agent + 各子 agent 分桶之和（分桶见 RunState.iterationsByAgent）
         output.put("iterations", state.totalIterations());
         output.put("inputTokens", state.inputTokens.get());
@@ -846,12 +852,93 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         output.put("eventCounts", new LinkedHashMap<>(state.eventCounts));
 
         // 根节点的 input 刻意留空：消息列表已经挂在 AgentTraceRun.input 上，避免同一份数据存两遍。
-        // 状态词表暂时只有 DONE / ERROR。cancel（下游取消）既不是异常，也不能让 run
-        // 永远停在 RUNNING，所以同样记为 DONE，真实原因由上面的 signal 字段保留。
+        // 取消、超时、限流不能混进成功或普通失败，否则成功率与告警口径都会被污染。
         traceRegistry.finish(state.traceRun,
-                error == null ? AgentTraceRun.STATUS_DONE : AgentTraceRun.STATUS_ERROR,
+                terminal.status(),
                 (int) state.inputTokens.get(), (int) state.outputTokens.get(),
-                (int) state.cachedTokens.get(), error, output);
+                (int) state.cachedTokens.get(), error, terminal.errorCode(), output);
+    }
+
+    /**
+     * 把 Reactor 终止信号和异常链收敛成稳定终态。
+     *
+     * <p>异常文案只用于兜底分类，落库的 {@code errorCode} 始终是闭集值。分类顺序很重要：
+     * 上下文溢出优先于普通异常；取消优先于任何错误，因为取消期间的中断异常不代表实现故障。
+     */
+    private static TerminalOutcome classifyTerminal(Throwable failure, SignalType signal) {
+        if (signal == SignalType.CANCEL) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_CANCELLED,
+                    AgentTraceErrorCode.USER_CANCELLED.name());
+        }
+        if (failure == null) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_SUCCESS, null);
+        }
+        if (hasCauseType(failure, "cancellation")) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_CANCELLED,
+                    AgentTraceErrorCode.USER_CANCELLED.name());
+        }
+
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof ReactContextOverflowException) {
+                return new TerminalOutcome(AgentTraceRun.STATUS_FAILED,
+                        AgentTraceErrorCode.CONTEXT_OVERFLOW.name());
+            }
+            current = current.getCause();
+        }
+        if (hasCauseText(failure, "context_length_exceeded", "maximum context",
+                "token limit", "too many tokens")) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_FAILED,
+                    AgentTraceErrorCode.CONTEXT_OVERFLOW.name());
+        }
+        if (hasCauseType(failure, "timeout") || hasCauseText(failure,
+                "timed out", "timeout", "deadline exceeded")) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_TIMEOUT,
+                    AgentTraceErrorCode.RUN_TIMEOUT.name());
+        }
+        if (hasCauseText(failure, "rate limit", "too many requests", "http 429",
+                "throttled", "throttling")) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_REJECTED,
+                    AgentTraceErrorCode.RATE_LIMITED.name());
+        }
+        if (hasCauseText(failure, "quota", "budget exhausted", "budget exceeded")) {
+            return new TerminalOutcome(AgentTraceRun.STATUS_REJECTED,
+                    AgentTraceErrorCode.QUOTA_EXCEEDED.name());
+        }
+        return new TerminalOutcome(AgentTraceRun.STATUS_FAILED,
+                AgentTraceErrorCode.INTERNAL_ERROR.name());
+    }
+
+    private static boolean hasCauseType(Throwable failure, String typeText) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT)
+                    .contains(typeText)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static boolean hasCauseText(Throwable failure, String... needles) {
+        Throwable current = failure;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase(java.util.Locale.ROOT);
+                for (String needle : needles) {
+                    if (lower.contains(needle)) {
+                        return true;
+                    }
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private record TerminalOutcome(String status, String errorCode) {
     }
 
     /**

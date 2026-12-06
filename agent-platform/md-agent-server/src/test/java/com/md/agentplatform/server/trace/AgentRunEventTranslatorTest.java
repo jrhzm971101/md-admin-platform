@@ -81,6 +81,25 @@ class AgentRunEventTranslatorTest {
         assertThat(events.get(1).payload().note()).isEqualTo("RuntimeException: boom");
     }
 
+    @Test
+    void cancelledRunClosesAsWaitWithStableErrorCode() {
+        AgentTraceRun run = runningRun();
+        run.finish(AgentTraceRun.STATUS_CANCELLED, 10, 5, 0, null, "USER_CANCELLED");
+        run.addEvent(AgentTraceEvent.completed(run.nextSeq(), 1, AgentTraceEvent.PHASE_AGENT,
+                "t_agent", run.getStartedAtMs(), run.getCostMs(),
+                AgentTraceEvent.STATUS_CANCELLED, Map.of(), null));
+
+        List<AgentRunEvent> events = AgentRunEventTranslator.translate(run);
+
+        assertThat(events).extracting(AgentRunEvent::type)
+                .containsExactly("run.started", "run.completed");
+        assertThat(events.get(1).status()).isEqualTo(AgentRunEvent.STATUS_WAIT);
+        assertThat(events.get(1).payload().note()).isEqualTo("USER_CANCELLED");
+        assertThat(events.get(1).payload().metrics())
+                .containsEntry("runStatus", AgentTraceRun.STATUS_CANCELLED)
+                .containsEntry("errorCode", "USER_CANCELLED");
+    }
+
     /**
      * 本次改造的核心用例：事件流的发射顺序 = 事件真实发生的顺序。
      *

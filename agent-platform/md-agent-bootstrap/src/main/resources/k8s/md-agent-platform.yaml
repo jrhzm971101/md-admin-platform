@@ -14,6 +14,10 @@ spec:
       name: md-agent-platform
       labels:
         app: md-agent-platform
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /agent-platform/actuator/prometheus
+        prometheus.io/port: "9081"
     spec:
       serviceAccountName: md-agent-platform-sandbox
       containers:
@@ -34,6 +38,23 @@ spec:
                 name: md-agent-platform-secret
             - secretRef:
                 name: md-agent-sandbox-secret
+          startupProbe:
+            httpGet:
+              path: /agent-platform/actuator/health/liveness
+              port: 9081
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /agent-platform/actuator/health/readiness
+              port: 9081
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /agent-platform/actuator/health/liveness
+              port: 9081
+            periodSeconds: 15
+            failureThreshold: 6
       restartPolicy: Always
       volumes:
         - name: host-workspace-volume

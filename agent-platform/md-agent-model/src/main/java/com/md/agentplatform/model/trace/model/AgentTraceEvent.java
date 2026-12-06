@@ -39,7 +39,9 @@ import java.util.Map;
  * @param eventType    {@link #EVENT_STARTED} / {@link #EVENT_COMPLETED}
  * @param phase        阶段名，取值见本类 PHASE_* 常量（除 PHASE_MODEL_CALL 外都会产事件）
  * @param title        一句话摘要，列表直接展示
- * @param status       STARTED 恒为 {@link #STATUS_RUNNING}；COMPLETED 为 {@link #STATUS_OK} 或 {@link #STATUS_ERROR}
+ * @param status       STARTED 恒为 {@link #STATUS_RUNNING}；COMPLETED 为 {@link #STATUS_OK}、
+ *                     {@link #STATUS_ERROR}、{@link #STATUS_CANCELLED}、{@link #STATUS_TIMEOUT}
+ *                     或 {@link #STATUS_REJECTED}
  * @param stageStartMs 阶段开始时刻（epoch millis）。<b>两种事件都带它</b>：读时要靠"时间区间包含"
  *                     推算树的父子关系，而配对后的结束时刻 = stageStartMs + costMs，缺了它就算不出来
  * @param costMs       阶段耗时；STARTED 恒为 0
@@ -101,6 +103,9 @@ public record AgentTraceEvent(
     public static final String STATUS_RUNNING = "RUNNING";
     public static final String STATUS_OK = "OK";
     public static final String STATUS_ERROR = "ERROR";
+    public static final String STATUS_CANCELLED = "CANCELLED";
+    public static final String STATUS_TIMEOUT = "TIMEOUT";
+    public static final String STATUS_REJECTED = "REJECTED";
 
     /**
      * 造一条阶段开始事件。
@@ -122,8 +127,15 @@ public record AgentTraceEvent(
     public static AgentTraceEvent completed(int seq, int stageSeq, String phase, String title,
                                             long stageStartMs, long costMs,
                                             Map<String, Object> output, String error) {
+        return completed(seq, stageSeq, phase, title, stageStartMs, costMs,
+                error == null ? STATUS_OK : STATUS_ERROR, output, error);
+    }
+
+    public static AgentTraceEvent completed(int seq, int stageSeq, String phase, String title,
+                                            long stageStartMs, long costMs, String terminalStatus,
+                                            Map<String, Object> output, String error) {
         return new AgentTraceEvent(seq, stageSeq, EVENT_COMPLETED, phase, title,
-                error == null ? STATUS_OK : STATUS_ERROR,
+                terminalStatus,
                 stageStartMs, costMs, null, output, error);
     }
 

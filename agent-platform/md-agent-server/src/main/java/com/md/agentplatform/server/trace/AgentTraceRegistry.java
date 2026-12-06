@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.trace;
 
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceOutcome;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 
 import com.md.agentplatform.server.config.AgentPlatformProperties;
@@ -363,13 +364,28 @@ public class AgentTraceRegistry {
      */
     public void finish(AgentTraceRun run, String status, int inputTokens, int outputTokens,
                        int cachedTokens, String error, Map<String, Object> output) {
+        finish(run, status, inputTokens, outputTokens, cachedTokens, error, null, output);
+    }
+
+    public void finish(AgentTraceRun run, String status, int inputTokens, int outputTokens,
+                       int cachedTokens, String error, String errorCode,
+                       Map<String, Object> output) {
         if (run == null) {
             return;
         }
-        run.finish(status, inputTokens, outputTokens, cachedTokens, error);
+        run.finish(status, inputTokens, outputTokens, cachedTokens, error, errorCode);
+        AgentTraceOutcome outcome = AgentTraceOutcome.parse(run.getStatus());
+        String eventStatus = switch (outcome) {
+            case SUCCESS -> AgentTraceEvent.STATUS_OK;
+            case CANCELLED -> AgentTraceEvent.STATUS_CANCELLED;
+            case TIMEOUT -> AgentTraceEvent.STATUS_TIMEOUT;
+            case REJECTED -> AgentTraceEvent.STATUS_REJECTED;
+            case FAILED -> AgentTraceEvent.STATUS_ERROR;
+            case RUNNING -> throw new IllegalStateException("收口 run 不能仍处于 RUNNING");
+        };
         AgentTraceEvent rootCompleted = AgentTraceEvent.completed(run.nextSeq(), ROOT_STAGE_SEQ,
                 AgentTraceEvent.PHASE_AGENT, run.getAgentName(), run.getStartedAtMs(), run.getCostMs(),
-                output, error);
+                eventStatus, output, error);
         record(run, rootCompleted);
         // 最后再刷一次 run 行：它承载状态、结束时刻、token 汇总与错误摘要 —— 这四样都只在
         // finish 之后才确定，是"重启后列表页仍然正确"的关键。顺序必须在根节点事件之后，

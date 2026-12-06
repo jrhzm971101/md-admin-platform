@@ -11,9 +11,8 @@ import java.util.List;
  * <h2>为什么这些行模型与输出模型分开</h2>
  * 这一层是"SQL 的产物"，输出模型是"页面的形状"：
  * <ul>
- *   <li>{@link RunStatsRow} 里的 {@code done / failed / running} 是三个计数，页面要的是
- *       {@code {total, success, failed, running}} 这一组（连字段名都不一样：页面说 success，
- *       SQL 说 DONE）；</li>
+ *   <li>{@link RunStatsRow} 里的终态计数与页面字段一一对应，但 SQL 还要兼容历史
+ *       {@code DONE / ERROR} 状态；</li>
  *   <li>{@link RunDurationRow} 每行是"一次执行的耗时"，而页面要的是"平均/P95/最慢的那一个" ——
  *       那是聚合，不是映射。</li>
  * </ul>
@@ -29,9 +28,12 @@ public final class OverviewRows {
     @Setter
     public static class RunStatsRow {
         private long runs;
-        /** 后端状态 DONE 的次数（页面上叫"成功"）。 */
-        private long done;
+        /** SUCCESS（兼容历史 DONE）的次数。 */
+        private long success;
         private long failed;
+        private long cancelled;
+        private long timedOut;
+        private long rejected;
         private long running;
         /** 输入 + 输出 token 合计。 */
         private long tokens;

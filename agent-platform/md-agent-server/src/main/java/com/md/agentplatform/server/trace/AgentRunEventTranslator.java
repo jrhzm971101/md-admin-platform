@@ -3,6 +3,7 @@ package com.md.agentplatform.server.trace;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.model.trace.model.AgentTraceOutcome;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.response.AgentRunEvent;
 
@@ -269,12 +270,17 @@ public final class AgentRunEventTranslator {
      * 页面不用再单独找错误。
      */
     private static AgentRunEvent runTerminal(AgentTraceRun run, AgentTraceEvent event) {
-        boolean failed = AgentTraceEvent.STATUS_ERROR.equals(event.status());
+        AgentRunStatusView status = AgentRunStatusView.of(run.getStatus());
+        boolean failed = status.failed();
 
         Map<String, Object> metrics = new LinkedHashMap<>();
         metrics.put("inputTokens", run.getInputTokens());
         metrics.put("outputTokens", run.getOutputTokens());
         metrics.put("cachedTokens", run.getCachedTokens());
+        metrics.put("runStatus", run.getStatus());
+        if (run.getErrorCode() != null) {
+            metrics.put("errorCode", run.getErrorCode());
+        }
 
         return new AgentRunEvent(
                 eventId(run.getRunId(), event.seq()), event.seq(), run.getRunId(),
@@ -283,13 +289,34 @@ public final class AgentRunEventTranslator {
                 // 事件内容必须只由已落地的数据决定，否则同一个 run 两次读取会得到不同结果。
                 iso(event.stageEndMs()), ROOT_PATH, null, AgentRunEvent.KIND_AGENT,
                 run.getAgentName(), null,
-                failed ? AgentRunEvent.STATUS_ERR : AgentRunEvent.STATUS_OK,
+                status.tone(),
                 event.costMs(),
                 // tokens 刻意留空：前端 projectRunMeta 会把所有事件的 tokens 求和当 run 总量，
                 // 根节点再报一次就翻倍了。run 级用量走上面的 metrics（详情面板里能看到）。
                 null,
                 new AgentRunEvent.Payload(null, event.output(),
-                        failed ? event.error() : null, metrics));
+                        terminalNote(run, event, failed), metrics));
+    }
+
+    private static String terminalNote(AgentTraceRun run, AgentTraceEvent event, boolean failed) {
+        if (event.error() != null) {
+            return event.error();
+        }
+        return failed || AgentTraceRun.STATUS_CANCELLED.equals(run.getStatus())
+                ? run.getErrorCode()
+                : null;
+    }
+
+    private record AgentRunStatusView(String tone, boolean failed) {
+
+        static AgentRunStatusView of(String raw) {
+            return switch (AgentTraceOutcome.parse(raw)) {
+                case RUNNING -> new AgentRunStatusView(AgentRunEvent.STATUS_RUN, false);
+                case SUCCESS -> new AgentRunStatusView(AgentRunEvent.STATUS_OK, false);
+                case CANCELLED -> new AgentRunStatusView(AgentRunEvent.STATUS_WAIT, false);
+                case FAILED, TIMEOUT, REJECTED -> new AgentRunStatusView(AgentRunEvent.STATUS_ERR, true);
+            };
+        }
     }
 
     // ==================================================================================
