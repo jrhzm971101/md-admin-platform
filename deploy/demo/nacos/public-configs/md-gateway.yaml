@@ -26,6 +26,10 @@ md:
       - /api/auth/callback/**
       - /auth/**
       - /actuator/health
+      - /actuator/health/**
+      - /agent-platform/actuator/health/**
+      - /data-platform/actuator/health/**
+      - /personnel-platform/actuator/health/**
     platform-prefixes:
       /data-platform/: data
       /agent-platform/: agent
@@ -36,6 +40,24 @@ md:
       internal-token: ${MD_IAM_INTERNAL_TOKEN}
       refresh-ms: 10000
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+      group:
+        liveness:
+          include: livenessState,ping
+        readiness:
+          include: readinessState
+
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] %logger{40} - %msg%n"
   level:
     com.md.admin: INFO

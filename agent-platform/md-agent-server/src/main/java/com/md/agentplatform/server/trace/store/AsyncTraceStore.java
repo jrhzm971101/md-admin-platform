@@ -4,6 +4,11 @@ import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.entity.AgentRunEntity;
 import com.md.agentplatform.model.trace.entity.AgentRunEventEntity;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,7 +21,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 归档写入器 —— 把"写库"从 agent 线程上摘下来：调用线程只做「取快照 + 入队」，
@@ -79,14 +83,19 @@ public class AsyncTraceStore implements TraceStore {
 
     /** 关停闸：置 false 后不再接受新任务，消费者把队列排空即退出。 */
     private final AtomicBoolean accepting = new AtomicBoolean(true);
-    /** 丢弃计数。丢一条只记日志不够 —— 页面会静默少一个节点，必须有个可观测的累计值。 */
-    private final AtomicLong droppedTasks = new AtomicLong();
+    private final TraceArchiveMetrics metrics;
 
     public AsyncTraceStore(TraceStore delegate, int queueCapacity, int batchSize) {
+        this(delegate, queueCapacity, batchSize, new SimpleMeterRegistry());
+    }
+
+    public AsyncTraceStore(TraceStore delegate, int queueCapacity, int batchSize,
+                           MeterRegistry meterRegistry) {
         this.delegate = delegate;
         this.queueCapacity = Math.max(1, queueCapacity);
         this.queue = new LinkedBlockingQueue<>(this.queueCapacity);
         this.batchSize = Math.max(1, batchSize);
+        this.metrics = new TraceArchiveMetrics(meterRegistry, queue, this.queueCapacity);
         // 单线程：写入必须串行（见类注释第一节）。
         // daemon = true：本线程不该成为阻止 JVM 退出的理由；正常关停由 @PreDestroy 负责刷盘。
         this.consumer = Executors.newSingleThreadExecutor(runnable -> {
@@ -201,9 +210,10 @@ public class AsyncTraceStore implements TraceStore {
             } catch (Throwable t) {
                 // 兜底：队列/批处理层面的意外（例如 OOM 之外的 RuntimeException）。
                 log.error("trace 归档批次处理失败，丢弃本批 {} 条", batch.size(), t);
+                metrics.batchFailed(batch.size());
             }
         }
-        log.info("trace 归档线程退出，累计丢弃 {} 条", droppedTasks.get());
+        log.info("trace 归档线程退出，累计丢弃 {} 条", metrics.droppedTasks());
     }
 
     /**
@@ -238,8 +248,9 @@ public class AsyncTraceStore implements TraceStore {
         List<AgentRunEventEntity> copy = List.copyOf(pendingEvents);
         pendingEvents.clear();
         try {
-            delegate.insertEvents(copy);
+            metrics.writeEvents(() -> delegate.insertEvents(copy));
         } catch (Throwable t) {
+            metrics.eventsFailed(copy.size());
             log.error("trace 事件批量落库失败，本批 {} 条已丢弃（run={}..{})",
                     copy.size(), copy.get(0).getRunId(), copy.get(copy.size() - 1).getRunId(), t);
         }
@@ -247,8 +258,9 @@ public class AsyncTraceStore implements TraceStore {
 
     private void quietPersistRun(AgentRunEntity entity) {
         try {
-            delegate.persistRun(entity);
+            metrics.writeRun(() -> delegate.persistRun(entity));
         } catch (Throwable t) {
+            metrics.runFailed();
             log.error("trace run 落库失败，已丢弃（run={}）", entity.getRunId(), t);
         }
     }
@@ -272,13 +284,14 @@ public class AsyncTraceStore implements TraceStore {
      */
     private void offer(Task task) {
         if (!accepting.get()) {
-            droppedTasks.incrementAndGet();
+            metrics.dropped();
             return;
         }
         if (queue.offer(task)) {
+            metrics.accepted();
             return;
         }
-        long dropped = droppedTasks.incrementAndGet();
+        long dropped = metrics.dropped();
         // 告警但不刷屏：队列满时每秒可能丢几百条，逐条打日志会把日志文件挤爆并掩盖真正的错误。
         // 第一次必打，之后每 1000 条打一次，其余靠累计值（日志里能算出总丢弃量）。
         if (dropped == 1L || dropped % 1000L == 0L) {
@@ -301,6 +314,7 @@ public class AsyncTraceStore implements TraceStore {
         try {
             if (!consumer.awaitTermination(SHUTDOWN_FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                 consumer.shutdownNow();
+                metrics.dropped(queue.size());
                 log.warn("trace 归档线程未在 {}ms 内排空队列，剩余 {} 条被放弃",
                         SHUTDOWN_FLUSH_TIMEOUT_MS, queue.size());
             }
@@ -312,12 +326,111 @@ public class AsyncTraceStore implements TraceStore {
 
     /** 累计丢弃条数 —— 暴露出来是为了让测试与运维能回答"到底丢了多少"。 */
     public long droppedTasks() {
-        return droppedTasks.get();
+        return metrics.droppedTasks();
     }
 
     /** 待写任务数（队列长度），供测试断言"关停后队列确实空了"。 */
     public int pendingTasks() {
         return queue.size();
+    }
+
+    /**
+     * 归档器自监控。
+     *
+     * <p>丢弃数是 counter，队列深度是 gauge；落库失败按任务条数累加，避免“日志里看到了但监控看不到”。
+     */
+    private static final class TraceArchiveMetrics {
+
+        private final MeterRegistry registry;
+        private final Counter acceptedTasks;
+        private final Counter droppedTasks;
+        private final Counter failedBatches;
+        private final Counter failedEvents;
+        private final Counter failedRuns;
+        private final Timer eventWriteTimer;
+        private final Timer runWriteTimer;
+
+        private TraceArchiveMetrics(MeterRegistry registry, BlockingQueue<?> queue, int capacity) {
+            this.registry = registry;
+            this.acceptedTasks = Counter.builder("agent.trace.archive.accepted.tasks")
+                    .description("Accepted trace archive tasks")
+                    .register(registry);
+            this.droppedTasks = Counter.builder("agent.trace.archive.dropped.tasks")
+                    .description("Dropped trace archive tasks")
+                    .register(registry);
+            this.failedBatches = Counter.builder("agent.trace.archive.failed.batches")
+                    .description("Failed trace archive batches")
+                    .register(registry);
+            this.failedEvents = Counter.builder("agent.trace.archive.failed.events")
+                    .description("Trace events dropped after write failure")
+                    .register(registry);
+            this.failedRuns = Counter.builder("agent.trace.archive.failed.runs")
+                    .description("Trace run snapshots dropped after write failure")
+                    .register(registry);
+            this.eventWriteTimer = Timer.builder("agent.trace.archive.write.duration")
+                    .description("Trace event batch write duration")
+                    .tag("operation", "events")
+                    .register(registry);
+            this.runWriteTimer = Timer.builder("agent.trace.archive.write.duration")
+                    .description("Trace run snapshot write duration")
+                    .tag("operation", "run")
+                    .register(registry);
+            Gauge.builder("agent.trace.archive.queue.depth", () -> (double) queue.size())
+                    .description("Pending trace archive tasks")
+                    .register(registry);
+            Gauge.builder("agent.trace.archive.queue.capacity", () -> (double) capacity)
+                    .description("Configured trace archive queue capacity")
+                    .register(registry);
+        }
+
+        private void accepted() {
+            acceptedTasks.increment();
+        }
+
+        private long dropped() {
+            droppedTasks.increment();
+            return droppedTasks();
+        }
+
+        private void dropped(long count) {
+            if (count > 0) {
+                droppedTasks.increment(count);
+            }
+        }
+
+        private void batchFailed(int tasks) {
+            failedBatches.increment();
+            failedEvents.increment(tasks);
+        }
+
+        private void eventsFailed(int count) {
+            failedEvents.increment(count);
+        }
+
+        private void runFailed() {
+            failedRuns.increment();
+        }
+
+        private void writeEvents(Runnable write) {
+            time(eventWriteTimer, write);
+        }
+
+        private void writeRun(Runnable write) {
+            time(runWriteTimer, write);
+        }
+
+        private long droppedTasks() {
+            return (long) droppedTasks.count();
+        }
+
+        private void time(Timer timer, Runnable action) {
+            Timer.Sample sample = Timer.start(registry);
+            try {
+                action.run();
+            } finally {
+                sample.stop(timer);
+            }
+        }
     }
 
     // ==================================================================================

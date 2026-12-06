@@ -276,14 +276,20 @@ Gateway 和 IAM 本轮补齐 `spring-boot-starter-actuator`，不再使用 TCP �
 | Data | 是 | 是 | 否 | 是 |
 | Personnel | 是 | 是 | 否 | 是 |
 
-## 8. 发布步骤
+## 8. 发布与线上部署记录
+
+### 8.1 发布步骤
 
 1. 执行 OBS-01 的数据库迁移：`trace-outcome-upgrade-2026-12-06.sql`。
 2. 更新 Nacos 配置：
-   - `md-agent-platform.yaml`
-   - `md-gateway.yaml`
-   - `md-iam.yaml`
-   - `personnel-platform.yaml`
+   - `md-agent-platform` 和 `md-agent-platform.yaml`
+   - `md-gateway` 和 `md-gateway.yaml`
+   - `md-iam` 和 `md-iam.yaml`
+   - `personnel-platform` 和 `personnel-platform.yaml`
+
+   运行时实际订阅不带 `.yaml` 的 dataId，但环境中同时存在带扩展名的历史副本。
+   两套 dataId 必须同步更新，否则控制台修改与运行时读取的配置可能不一致。
+
 3. 重新构建并发布 IAM、Gateway、Agent、Data、Personnel 和前端镜像。
 4. 应用新的 K8s Deployment 与 Frontend ConfigMap/Ingress。
 5. 确认 Prometheus 能抓取 Agent annotations。
@@ -295,6 +301,30 @@ Gateway 和 IAM 本轮补齐 `spring-boot-starter-actuator`，不再使用 TCP �
 /agent-platform/actuator/prometheus
 ```
 
+### 8.2 2026-12-06 实际部署结果
+
+部署目标：
+
+```text
+主机：ubuntu@106.53.145.158
+命名空间：md-admin-platform
+入口：http://106.53.145.158:30981/
+备份目录：/apps/md-admin-platform/backups/obs03-06-20261206-103113
+```
+
+| Deployment | 实际镜像 | 状态 |
+| --- | --- | --- |
+| md-iam | `md-iam:v20261206-obs1` | 1/1 Ready |
+| md-gateway | `md-gateway:v20261206-obs2` | 1/1 Ready |
+| md-agent-platform | `md-agent-platform:v20261206-obs2` | 1/1 Ready |
+| md-frontend | `md-frontend:v20261206-obs1` | 1/1 Ready |
+| md-personnel-platform | `md-personnel-platform:v20261206-obs1` | 保持原配置 0 副本 |
+| nacos | `md-nacos-runtime:v20261206` | 1/1 Ready |
+
+数据库已执行 `trace-outcome-upgrade-2026-12-06.sql`，确认
+`md_agent_run.error_code` 字段存在。部署前已备份后端 JAR、K8s/Nacos 配置和
+前端 HTML；备份不包含数据库数据，数据库回滚需按第 11 节单独处理。
+
 ## 9. 验收用例
 
 ### requestId
@@ -304,6 +334,8 @@ Gateway 和 IAM 本轮补齐 `spring-boot-starter-actuator`，不再使用 TCP �
 - Gateway 生成后 Agent 不重新生成；
 - Reactor `boundedElastic` 中的日志仍带 requestId；
 - AgentExecutor 执行线程日志仍带 requestId。
+- Nginx 使用 `proxy_hide_header` 清理上游同名头，外部最终只收到一个
+  `X-Request-ID`。
 
 ### 指标
 
@@ -318,6 +350,40 @@ Gateway 和 IAM 本轮补齐 `spring-boot-starter-actuator`，不再使用 TCP �
 - liveness 仍 UP，Pod 不被数据库故障反复重启；
 - 恢复数据库后 readiness 自动恢复；
 - 应用启动期间 startup 未通过前，liveness 不提前杀容器。
+
+### 2026-12-06 线上验收
+
+公共入口验证：
+
+| 路径 | 状态 |
+| --- | --- |
+| `/` | 200 |
+| `/agent/` | 200 |
+| `/data/` | 200 |
+| `/personnel/` | 200 |
+| `/agent-platform/actuator/health/liveness` | 200 |
+| `/agent-platform/actuator/health/readiness` | 200 |
+| `/agent-platform/actuator/prometheus` | 404，符合管理端点保护设计 |
+
+requestId 实测：
+
+```text
+响应头 X-Request-ID：c823ab57c4ecd03e9479e5e0da75b92f
+响应头数量：1
+Nginx：request_id=c823ab57c4ecd03e9479e5e0da75b92f
+```
+
+Agent Deployment 已带 Prometheus annotations，直接访问 Pod/Service 的
+`/agent-platform/actuator/prometheus` 可取得以下指标，值为有效数字：
+
+```text
+agent_executor_active
+agent_executor_queue_capacity
+agent_executor_rejected_tasks_total
+agent_trace_archive_queue_capacity
+agent_trace_archive_queue_depth
+agent_trace_archive_dropped_tasks_total
+```
 
 ## 10. 自动验证
 
@@ -344,7 +410,10 @@ Gateway 和 IAM 本轮补齐 `spring-boot-starter-actuator`，不再使用 TCP �
 - 服务：暂时移除 observability starter 依赖即可停止 Filter/TaskDecorator；
 - Prometheus：移除 Agent annotations，不影响业务；
 - 探针：临时回退到 TCP Socket，但这会重新丢失依赖健康语义；
-- 本轮不修改业务表结构，无需数据库回滚。
+- 数据库：`trace-outcome-upgrade-2026-12-06.sql` 新增了
+  `md_agent_run.error_code`；若确认无代码读取该字段，可执行
+  `ALTER TABLE md_agent_run DROP COLUMN error_code` 回滚。执行前应先备份
+  `md_agent_run` 并停止新版本写入。
 
 ## 12. 已知限制与下一步
 

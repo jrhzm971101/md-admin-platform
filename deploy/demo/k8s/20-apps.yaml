@@ -36,7 +36,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-iam
-          image: md-iam:v20261206
+          image: md-iam:v20261206-obs1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -62,16 +62,19 @@ spec:
             - name: http
               containerPort: 9090
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: http
             periodSeconds: 3
             failureThreshold: 40
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: http
             periodSeconds: 5
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: http
             periodSeconds: 10
             failureThreshold: 6
@@ -135,7 +138,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-gateway
-          image: md-gateway:v20261206
+          image: md-gateway:v20261206-obs2
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -163,16 +166,19 @@ spec:
             - name: http
               containerPort: 18080
           startupProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: http
             periodSeconds: 3
             failureThreshold: 40
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: http
             periodSeconds: 5
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: http
             periodSeconds: 10
             failureThreshold: 6
@@ -236,7 +242,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-personnel-platform
-          image: md-personnel-platform:v20261206
+          image: md-personnel-platform:v20261206-obs1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -262,18 +268,18 @@ spec:
               containerPort: 9130
           startupProbe:
             httpGet:
-              path: /personnel-platform/actuator/health
+              path: /personnel-platform/actuator/health/liveness
               port: http
             periodSeconds: 3
             failureThreshold: 40
           readinessProbe:
             httpGet:
-              path: /personnel-platform/actuator/health
+              path: /personnel-platform/actuator/health/readiness
               port: http
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /personnel-platform/actuator/health
+              path: /personnel-platform/actuator/health/liveness
               port: http
             periodSeconds: 10
             failureThreshold: 6
@@ -340,6 +346,10 @@ spec:
     metadata:
       labels:
         app: md-agent-platform
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /agent-platform/actuator/prometheus
+        prometheus.io/port: "9091"
     spec:
       serviceAccountName: md-agent-platform
       securityContext:
@@ -349,7 +359,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-agent-platform
-          image: md-agent-platform:v20261206
+          image: md-agent-platform:v20261206-obs2
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -376,18 +386,18 @@ spec:
               containerPort: 9091
           startupProbe:
             httpGet:
-              path: /agent-platform/actuator/health
+              path: /agent-platform/actuator/health/liveness
               port: http
             periodSeconds: 5
             failureThreshold: 60
           readinessProbe:
             httpGet:
-              path: /agent-platform/actuator/health
+              path: /agent-platform/actuator/health/readiness
               port: http
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /agent-platform/actuator/health
+              path: /agent-platform/actuator/health/liveness
               port: http
             periodSeconds: 15
             failureThreshold: 6
