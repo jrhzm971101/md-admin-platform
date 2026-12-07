@@ -49,7 +49,10 @@ public class WorkspaceConfigController {
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             return service.listAgents().stream()
                     .filter(row -> authorization.canAccess(
-                            access, DataRoleResourceType.AGENT, row.agentName(), row.agentName()))
+                            access,
+                            DataRoleResourceType.AGENT,
+                            row.agentName(),
+                            authorization.ownerOf(DataRoleResourceType.AGENT, row.agentName())))
                     .toList();
         });
     }

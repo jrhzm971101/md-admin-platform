@@ -114,7 +114,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: nginx
-          image: md-frontend:v20261206-obs1
+          image: md-frontend:v20261206-workspace1
           imagePullPolicy: Never
           ports:
             - name: http

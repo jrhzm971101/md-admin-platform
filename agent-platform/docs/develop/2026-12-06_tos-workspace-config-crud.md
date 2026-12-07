@@ -101,6 +101,26 @@ active sandbox
 
 建议先 dry-run 核对文件数和路径，再执行正式迁移；旧 MySQL KV 和本地模板保留一个回滚周期。
 
+## 代码评审与修复
+
+部署前复查了管理端权限、TOS/MySQL 一致性、路径保护、乐观锁和 Sandbox 同步失败语义。
+
+已修复两个阻断问题：
+
+1. `/api/workspace` 直接操作运行态工作区的接口只受平台级权限保护，没有校验调用方能否访问具体
+   Agent。现在所有按 Agent 读取、写入、删除的入口都经过 `resourceAccessAuthorizer`，Agent 列表也按
+   创建人/数据角色过滤。
+2. Sandbox 配置同步原先只捕获命令异常，没有检查 `ExecResult.exitCode`。`rm`、`mkdir` 或 revision
+   marker 写入返回非零时可能继续执行 Agent，违反“同步失败中止本次调用”的约定。现在这些命令失败会
+   抛出 `UNAVAILABLE`，并补充了失败路径测试。
+
+Review 后保留的非阻断限制：
+
+- `/api/workspace` 是运行态文件管理入口，直接修改的是当前 Sandbox/工作区副本，不产生版本历史；
+  需要版本、回滚和下一次调用生效的配置应使用 `/api/workspace/config`。
+- diff 目前使用 LCS 矩阵，最大 4,000 行；并发大文件 diff 会产生较高瞬时内存，后续可换增量 diff 库。
+- `TosWorkspaceObjectStore#get` 将 TOS 读取异常统一映射为 `NOT_FOUND`，网络/权限错误的具体语义后续可细化。
+
 ## 部署
 
 执行增量 DDL：
@@ -121,3 +141,66 @@ agent-platform:
 
 Git 忽略规则只允许忽略明确的运行时目录，不能再使用 `**/workspace/`，否则会忽略 Java
 `controller/workspace`、`server/workspace` 和 `model/workspace` 源码包。
+
+## 2026-12-06 部署记录
+
+目标环境：
+
+```text
+主机：ubuntu@106.53.145.158
+命名空间：md-admin-platform
+入口：http://106.53.145.158:30981/
+镜像：md-agent-platform:v20261206-workspace1
+前端镜像：md-frontend:v20261206-workspace1
+备份：/apps/md-admin-platform/backups/workspace-20261206-182228
+```
+
+发布前确认以下表已存在：
+
+```text
+md_workspace_config_catalog
+md_workspace_config_file
+md_workspace_config_version
+```
+
+部署过程中发现 Agent Deployment 缺少 `SPRING_PROFILES_ACTIVE=prod`，新 Pod 会以 `local`
+启动，导致 Nacos 配置未加载、健康探针因鉴权返回 401。已在 K8s 清单和线上 Deployment 中补上
+该环境变量；最终启动日志确认：
+
+```text
+profile=prod
+Nacos dataId=md-agent-platform 加载成功
+workspace-config TOS endpoint=tos-cn-beijing.volces.com bucket=jinran
+security issuer=http://106.53.145.158:30981
+permit-all=4
+```
+
+`md-agent-platform` 和 `md-agent-platform.yaml` 两套 Nacos dataId 均已更新并包含：
+
+```yaml
+agent-platform:
+  sandbox:
+    snapshot:
+      tos:
+        workspace-config-prefix: md-agent-platform/workspace-config
+```
+
+发布后验收：
+
+- Agent Deployment 1/1 Ready；
+- `/agent-platform/actuator/health/liveness`、`readiness` 均返回 200；
+- 响应均只有一个 `X-Request-ID`；
+- 工作区接口无 JWT 时返回 401，资源级权限已生效；
+- 工作区前端已切换到 `/api/workspace/config/**`，线上 bundle 不再引用运行态
+  `/api/workspace/files`；
+- `/agent-platform/actuator/prometheus` 通过公共入口仍返回 404，Prometheus 继续走集群内抓取。
+
+首次 `MYSQL_KV` 迁移曾因运行 Secret 中仍是 MinIO 占位 endpoint、占位 AK/SK 和错误 bucket
+失败。修正为实际 TOS endpoint、凭证和 `jinran` bucket 后，`monitoring_agent` 的
+USER scope `console` 成功导入 `MEMORY.md`（17,499 bytes），revision 为 `r4`、实体版本为 `v2`，
+随后通过配置读取接口返回 200。
+
+回滚点：使用备份目录中的旧 JAR 和 Deployment YAML 恢复；Nacos 旧内容也保存在同目录的
+`nacos-md-agent-platform*.json`。前端回滚点为
+`/apps/md-admin-platform/backups/frontend-workspace-20261206-183700` 和旧镜像
+`md-frontend:v20261206-obs1`。

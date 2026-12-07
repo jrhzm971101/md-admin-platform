@@ -178,6 +178,49 @@ class WorkspaceConfigServiceTest {
                 eq("rm -f -- '/workspace/knowledge/private.md'"), eq(10));
     }
 
+    @Test
+    void syncFailsWhenSandboxDeleteCommandFails() throws Exception {
+        WorkspaceConfigCatalogRow agentCatalog = new WorkspaceConfigCatalogRow();
+        agentCatalog.setRevision(7L);
+        when(mapper.findCatalog("writer", "AGENT", "writer")).thenReturn(agentCatalog);
+        WorkspaceConfigFileRow deleted = file("AGENTS.md", 3);
+        deleted.setDeleted(true);
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of(deleted));
+
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(sandbox.exec(any(), any(), any())).thenReturn(
+                new ExecResult(1, "", "cat: missing marker", false),
+                new ExecResult(1, "", "rm: permission denied", false));
+
+        assertThatThrownBy(() -> service.syncToSandbox("writer", null, sandbox))
+                .isInstanceOf(WorkspaceConfigException.class)
+                .extracting("kind")
+                .isEqualTo(WorkspaceConfigException.Kind.UNAVAILABLE);
+    }
+
+    @Test
+    void syncFailsWhenRevisionMarkerCannotBeWritten() throws Exception {
+        WorkspaceConfigCatalogRow agentCatalog = new WorkspaceConfigCatalogRow();
+        agentCatalog.setRevision(7L);
+        when(mapper.findCatalog("writer", "AGENT", "writer")).thenReturn(agentCatalog);
+        WorkspaceConfigFileRow file = file("AGENTS.md", 3);
+        file.setObjectKey("obj/agents");
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of(file));
+        when(objectStore.get("obj/agents")).thenReturn("# Agent\n".getBytes(StandardCharsets.UTF_8));
+
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(sandbox.exec(any(), any(), any())).thenReturn(
+                new ExecResult(1, "", "cat: missing marker", false),
+                new ExecResult(1, "", "printf: read-only file system", false));
+
+        assertThatThrownBy(() -> service.syncToSandbox("writer", null, sandbox))
+                .isInstanceOf(WorkspaceConfigException.class)
+                .extracting("kind")
+                .isEqualTo(WorkspaceConfigException.Kind.UNAVAILABLE);
+    }
+
     private static WorkspaceConfigFileRow file(String path, long version) {
         WorkspaceConfigFileRow row = new WorkspaceConfigFileRow();
         row.setAgentName("writer");

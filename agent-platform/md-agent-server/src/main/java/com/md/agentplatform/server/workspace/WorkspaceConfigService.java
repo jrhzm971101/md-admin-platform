@@ -449,26 +449,42 @@ public class WorkspaceConfigService {
             for (WorkspaceConfigFileRow file : effective.values()) {
                 String absolute = root + "/" + file.getLogicalPath();
                 if (Boolean.TRUE.equals(file.getDeleted())) {
-                    sandbox.exec(io.agentscope.core.agent.RuntimeContext.empty(),
-                            "rm -f -- " + shellQuote(absolute), 10);
+                    requireSandboxSuccess(
+                            sandbox.exec(io.agentscope.core.agent.RuntimeContext.empty(),
+                                    "rm -f -- " + shellQuote(absolute), 10),
+                            "删除 Sandbox 配置 " + file.getLogicalPath());
                 } else {
                     int slash = absolute.lastIndexOf('/');
                     if (slash > root.length()) {
-                        sandbox.exec(io.agentscope.core.agent.RuntimeContext.empty(),
-                                "mkdir -p -- " + shellQuote(absolute.substring(0, slash)), 10);
+                        requireSandboxSuccess(
+                                sandbox.exec(io.agentscope.core.agent.RuntimeContext.empty(),
+                                        "mkdir -p -- " + shellQuote(absolute.substring(0, slash)), 10),
+                                "创建 Sandbox 配置目录 " + absolute.substring(0, slash));
                     }
                     transfer.uploadFile(absolute, store().get(file.getObjectKey()));
                 }
             }
-            sandbox.exec(io.agentscope.core.agent.RuntimeContext.empty(),
-                    "mkdir -p " + shellQuote(root)
-                            + " && printf %s " + shellQuote(marker)
-                            + " > " + shellQuote(markerPath), 10);
+            requireSandboxSuccess(
+                    sandbox.exec(io.agentscope.core.agent.RuntimeContext.empty(),
+                            "mkdir -p " + shellQuote(root)
+                                    + " && printf %s " + shellQuote(marker)
+                                    + " > " + shellQuote(markerPath), 10),
+                    "写入 Sandbox 配置 revision marker");
             return marker;
         } catch (Exception e) {
             throw new WorkspaceConfigException(
                     WorkspaceConfigException.Kind.UNAVAILABLE,
                     "同步工作区配置到 Sandbox 失败: " + agentName, e);
+        }
+    }
+
+    private static void requireSandboxSuccess(
+            io.agentscope.harness.agent.sandbox.ExecResult result, String operation) {
+        if (result == null || !result.ok()) {
+            String detail = result == null ? "无执行结果" : result.combinedOutput();
+            throw new WorkspaceConfigException(
+                    WorkspaceConfigException.Kind.UNAVAILABLE,
+                    operation + "失败: " + (detail == null || detail.isBlank() ? "未知错误" : detail));
         }
     }
 
