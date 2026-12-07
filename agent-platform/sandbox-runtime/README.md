@@ -45,11 +45,14 @@ curl http://localhost:8888/healthz
 curl -X POST http://localhost:8888/execute \
   -H 'Content-Type: application/json' \
   -H 'X-Request-ID: req-local-0001' \
+  -H 'X-Trace-ID: trc-local-0001' \
   -d '{"command":"pwd && echo hello"}'
 ```
 
-Every HTTP response contains `X-Request-ID`. Incoming IDs are reused when they
-match the safe request-id format; otherwise the runtime generates one. Runtime
-logs also carry `sandbox_id` from the mandatory SDK header `X-Sandbox-ID`.
+Every HTTP response contains `X-Request-ID` and `X-Trace-ID`. Incoming IDs are
+reused when they match the safe ID format; otherwise the runtime generates IDs
+such as `req-20261207t184512123+0800-sandbox-runtime-post-...` and
+`trc-...`. Runtime logs carry requestId, traceId, and `sandbox_id` from the
+mandatory SDK header `X-Sandbox-ID`.
 
 Use the pushed registry image in `SandboxTemplate.spec.podTemplate.spec.containers[].image`.

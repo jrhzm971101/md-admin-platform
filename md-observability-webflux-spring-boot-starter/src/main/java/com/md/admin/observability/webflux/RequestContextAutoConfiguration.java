@@ -16,22 +16,27 @@ public class RequestContextAutoConfiguration {
     @PostConstruct
     void enableReactorContextPropagation() {
         ContextRegistry registry = ContextRegistry.getInstance();
+        registerMdcAccessor(registry, RequestIdentity.MDC_KEY);
+        registerMdcAccessor(registry, RequestIdentity.TRACE_MDC_KEY);
+        Hooks.enableAutomaticContextPropagation();
+    }
+
+    private static void registerMdcAccessor(ContextRegistry registry, String key) {
         boolean registered = registry.getThreadLocalAccessors().stream()
-                .anyMatch(accessor -> RequestIdentity.MDC_KEY.equals(accessor.key()));
+                .anyMatch(accessor -> key.equals(accessor.key()));
         if (!registered) {
             registry.registerThreadLocalAccessor(
-                    RequestIdentity.MDC_KEY,
-                    () -> MDC.get(RequestIdentity.MDC_KEY),
+                    key,
+                    () -> MDC.get(key),
                     value -> {
                         if (value == null || value.isBlank()) {
-                            MDC.remove(RequestIdentity.MDC_KEY);
+                            MDC.remove(key);
                         } else {
-                            MDC.put(RequestIdentity.MDC_KEY, value);
+                            MDC.put(key, value);
                         }
                     },
-                    () -> MDC.remove(RequestIdentity.MDC_KEY));
+                    () -> MDC.remove(key));
         }
-        Hooks.enableAutomaticContextPropagation();
     }
 
     @Bean

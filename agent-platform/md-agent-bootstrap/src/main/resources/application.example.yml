@@ -23,6 +23,18 @@ spring:
     password: ${MYSQL_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
+  # 定时任务：本地默认内存存储；生产切 jdbc 后需先执行 db/quartz-schema-2026-12-07.sql
+  quartz:
+    auto-startup: false
+    job-store-type: ${QUARTZ_JOB_STORE_TYPE:memory}
+    jdbc:
+      initialize-schema: never
+    properties:
+      org.quartz.scheduler.instanceId: AUTO
+      org.quartz.jobStore.isClustered: ${QUARTZ_CLUSTERED:false}
+      org.quartz.jobStore.clusterCheckinInterval: 10000
+      org.quartz.threadPool.threadCount: ${QUARTZ_THREADS:4}
+
   # ── Redis（检索权限 / 缓存）──
   data:
     redis:
@@ -100,6 +112,23 @@ agent-platform:
   run-lease-ms: ${RUN_LEASE_MS:30000}
   run-heartbeat-ms: ${RUN_HEARTBEAT_MS:10000}
   run-cancel-poll-ms: ${RUN_CANCEL_POLL_MS:1000}
+
+md:
+  security:
+    enabled: ${SECURITY_ENABLED:true}
+    jwks-uri: ${JWKS_URI:http://localhost:9090/auth/jwks}
+    issuer: ${JWT_ISSUER:}
+    role-claim: role
+    role-prefix: ROLE_
+    platform-code: agent
+    platform-role-claim: platform_roles
+    platform-role-codes-claim: platform_role_codes
+    platform-permission-claim: platform_permissions
+    permit-all:
+      - /actuator/health
+      - /actuator/health/**
+      - /actuator/prometheus
+      - /error
 
 # ── 检索（RRF 参数）──
 retrieval:
@@ -182,6 +211,6 @@ management:
 
 logging:
   pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] %logger{40} - %msg%n"
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] [traceId=%X{traceId:-}] [runId=%X{runId:-}] [agent=%X{agentName:-}] %logger{40} - %msg%n"
   level:
     com.md.agentplatform: INFO

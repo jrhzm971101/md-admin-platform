@@ -36,6 +36,7 @@
         <ve-tos.version>2.9.8</ve-tos.version>
         <jetbrains-annotations.version>26.0.2-1</jetbrains-annotations.version>
         <maven-compiler-plugin.version>3.11.0</maven-compiler-plugin.version>
+        <quartz.version>2.5.2</quartz.version>
     </properties>
 
     <dependencies>
@@ -85,6 +86,11 @@
                 <groupId>com.squareup.okio</groupId>
                 <artifactId>okio</artifactId>
                 <version>${okio.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.quartz-scheduler</groupId>
+                <artifactId>quartz</artifactId>
+                <version>${quartz.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

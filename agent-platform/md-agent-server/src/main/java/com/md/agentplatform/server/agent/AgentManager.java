@@ -6,6 +6,7 @@ import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.server.permission.RuleContextCompiler;
 import com.md.agentplatform.server.runtime.AgentRunCoordinator;
+import com.md.agentplatform.server.schedule.ScheduleToolContext;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -240,6 +241,10 @@ public class AgentManager {
         Agent a = agents.get(name);
         if (a == null) {
             throw new IllegalStateException("Agent 不存在: " + name);
+        }
+        if (ctx != null && ctx.get(ScheduleToolContext.class) == null) {
+            ctx.put(ScheduleToolContext.class,
+                    new ScheduleToolContext(name, ctx.getUserId()));
         }
         return runCoordinator.execute(
                 name,

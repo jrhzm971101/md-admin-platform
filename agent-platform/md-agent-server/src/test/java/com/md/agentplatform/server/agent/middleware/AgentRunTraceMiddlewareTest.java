@@ -245,7 +245,8 @@ class AgentRunTraceMiddlewareTest {
                 "先到的那次保留建议的 id");
         AgentTraceRun fallback = runBySession("s2");
         assertNotEquals("manual-dup", fallback.getRunId(), "后到的那次必须换用现生成的 id");
-        assertTrue(fallback.getRunId().matches("[0-9a-z]{8}-[0-9a-z]{6}"),
+        assertTrue(fallback.getRunId().matches(
+                        "run-\\d{8}t\\d{9}[+-]\\d{4}-[0-9a-z]{6}"),
                 "换用的 id 应当是生成器产出的形状，实际: " + fallback.getRunId());
     }
 
@@ -258,7 +259,8 @@ class AgentRunTraceMiddlewareTest {
         startRun(ctx);
 
         assertEquals(1, traceRegistry.size());
-        assertTrue(newestRun().getRunId().matches("[0-9a-z]{8}-[0-9a-z]{6}"),
+        assertTrue(newestRun().getRunId().matches(
+                        "run-\\d{8}t\\d{9}[+-]\\d{4}-[0-9a-z]{6}"),
                 "不合法的建议值应当被换成现生成的 id，实际: " + newestRun().getRunId());
     }
 

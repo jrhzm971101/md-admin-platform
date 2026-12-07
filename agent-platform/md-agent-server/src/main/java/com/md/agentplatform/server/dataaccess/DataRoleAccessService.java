@@ -5,6 +5,7 @@ import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.agent.ToolCatalog;
+import com.md.agentplatform.server.schedule.store.ScheduleMapper;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
@@ -46,6 +47,7 @@ public class DataRoleAccessService {
     private final DataRoleResourceMapper resourceMapper;
     private final ControlPlaneStore controlPlaneStore;
     private final ToolGroupMapper toolGroupMapper;
+    private final ScheduleMapper scheduleMapper;
     private final ToolCatalog toolCatalog;
     private final AgentDefinitionResolver definitionResolver;
 
@@ -54,12 +56,14 @@ public class DataRoleAccessService {
             DataRoleResourceMapper resourceMapper,
             ControlPlaneStore controlPlaneStore,
             ToolGroupMapper toolGroupMapper,
+            ScheduleMapper scheduleMapper,
             ToolCatalog toolCatalog,
             AgentDefinitionResolver definitionResolver) {
         this.securityEnabled = securityEnabled;
         this.resourceMapper = resourceMapper;
         this.controlPlaneStore = controlPlaneStore;
         this.toolGroupMapper = toolGroupMapper;
+        this.scheduleMapper = scheduleMapper;
         this.toolCatalog = toolCatalog;
         this.definitionResolver = definitionResolver;
     }
@@ -209,6 +213,10 @@ public class DataRoleAccessService {
             case TOOL_GROUP -> {
                 ToolGroupEntity group = toolGroupMapper.selectById(key);
                 yield group == null ? null : group.getCreatedBy();
+            }
+            case SCHEDULE -> {
+                var schedule = scheduleMapper.selectById(key);
+                yield schedule == null ? null : schedule.getCreatedBy();
             }
             case TOOL, MIDDLEWARE, ENVIRONMENT -> null;
         };

@@ -88,8 +88,9 @@ public class IamSecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(origins);
         config.setAllowedMethods(java.util.List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(java.util.List.of("Authorization", "Content-Type", "X-Internal-Token"));
-        config.setExposedHeaders(java.util.List.of("X-Trace-Id"));
+        config.setAllowedHeaders(java.util.List.of(
+                "Authorization", "Content-Type", "X-Internal-Token", "X-Request-ID", "X-Trace-ID"));
+        config.setExposedHeaders(java.util.List.of("X-Request-ID", "X-Trace-ID"));
         // 不用 cookie，凭据走 Authorization 头，所以不开 allowCredentials。
         config.setAllowCredentials(false);
         config.setMaxAge(Duration.ofHours(1));

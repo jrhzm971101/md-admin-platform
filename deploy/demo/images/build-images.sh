@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=/apps/md-admin-platform
 DEMO_ROOT="$ROOT/demo"
-TAG="${IMAGE_TAG:-v20261206}"
+TAG="${IMAGE_TAG:-v20261207}"
 NERDCTL=(sudo nerdctl --address /run/k3s/containerd/containerd.sock --namespace k8s.io)
 
 build_java_image() {

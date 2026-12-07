@@ -7,11 +7,11 @@ memory and ephemeral-storage requests and limits.
 
 | Service | Image |
 |---|---|
-| IAM | `md-iam:v20261206` |
-| Gateway | `md-gateway:v20261206` |
-| Agent | `md-agent-platform:v20261206` |
-| Personnel | `md-personnel-platform:v20261206` |
-| Frontend | `md-frontend:v20261206` |
+| IAM | `md-iam:v20261207` |
+| Gateway | `md-gateway:v20261207` |
+| Agent | `md-agent-platform:v20261207` |
+| Personnel | `md-personnel-platform:v20261207` |
+| Frontend | `md-frontend:v20261207` |
 | Nacos | `md-nacos-runtime:v20261206`, a no-build tag over the cached Java 21 runtime, directly running `/apps/nacos` |
 
 Nacos is not rebuilt. Its existing installation and embedded data remain under

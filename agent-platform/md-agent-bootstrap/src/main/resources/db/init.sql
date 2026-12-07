@@ -10,7 +10,7 @@
 --   2) 执行本脚本：
 --        mysql -h <host> -P <port> -u <user> -p md-agent-platform < init.sql
 --
--- 包含 36 张业务表：
+-- 包含 38 张业务表：
 --   控制面 11 张  md_agent / md_agent_ref / md_agent_runtime / md_agent_memory /
 --                 md_agent_workspace / md_agent_sub_agent / md_prompt / md_mcp_server /
 --                 md_skill_meta / md_resource_version / md_model
@@ -23,6 +23,7 @@
 --   工作流  4 张  md_workflow / md_workflow_node_ref / md_workflow_run / md_workflow_run_node
 --   环境    6 张  md_environment / md_env_group / md_env_group_key /
 --                 md_env_group_instance / md_env_instance_config / md_env_instance_binding
+--   定时任务 2 张  md_agent_schedule / md_agent_schedule_run
 --
 -- 由框架自动建表的库（本脚本末尾只预创建库）：
 --   agentscope          官方 MysqlSkillRepository 的技能内容表
@@ -1337,9 +1338,75 @@ CREATE TABLE IF NOT EXISTS `md_workspace_config_version`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='工作区配置版本与操作审计';
 
+-- #####################################################################################
+-- 07. 定时任务（定义在平台库，Quartz 负责 Trigger）
+-- #####################################################################################
+
+CREATE TABLE IF NOT EXISTS `md_agent_schedule`
+(
+    `schedule_key`       VARCHAR(64)   NOT NULL,
+    `display_name`       VARCHAR(128)  NOT NULL,
+    `description`        VARCHAR(512)           DEFAULT NULL,
+    `agent_name`         VARCHAR(128)  NOT NULL,
+    `prompt_key`         VARCHAR(128)           DEFAULT NULL,
+    `task_text`          MEDIUMTEXT             DEFAULT NULL,
+    `schedule_mode`      VARCHAR(24)   NOT NULL,
+    `cron_expression`    VARCHAR(128)           DEFAULT NULL,
+    `fixed_rate_ms`      BIGINT                 DEFAULT NULL,
+    `fixed_delay_ms`     BIGINT                 DEFAULT NULL,
+    `initial_delay_ms`   BIGINT        NOT NULL DEFAULT 0,
+    `zone_id`            VARCHAR(64)   NOT NULL DEFAULT 'Asia/Shanghai',
+    `misfire_policy`     VARCHAR(24)   NOT NULL DEFAULT 'DO_NOTHING',
+    `concurrency_policy` VARCHAR(24)   NOT NULL DEFAULT 'SKIP',
+    `session_policy`     VARCHAR(24)   NOT NULL DEFAULT 'SAME_DAY',
+    `run_timeout_ms`     BIGINT        NOT NULL DEFAULT 1800000,
+    `state`              VARCHAR(24)   NOT NULL DEFAULT 'DISABLED',
+    `sync_error`         TEXT                   DEFAULT NULL,
+    `next_fire_at_ms`    BIGINT                 DEFAULT NULL,
+    `last_run_at_ms`     BIGINT                 DEFAULT NULL,
+    `last_run_status`    VARCHAR(32)            DEFAULT NULL,
+    `last_schedule_run_id` VARCHAR(64)          DEFAULT NULL,
+    `created_by`         VARCHAR(128)           DEFAULT NULL,
+    `updated_by`         VARCHAR(128)           DEFAULT NULL,
+    `created_at_ms`      BIGINT        NOT NULL,
+    `updated_at_ms`      BIGINT        NOT NULL,
+    PRIMARY KEY (`schedule_key`),
+    KEY `idx_schedule_owner` (`created_by`, `updated_at_ms`),
+    KEY `idx_schedule_agent` (`agent_name`, `state`),
+    KEY `idx_schedule_next` (`state`, `next_fire_at_ms`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='Agent 定时任务定义';
+
+CREATE TABLE IF NOT EXISTS `md_agent_schedule_run`
+(
+    `schedule_run_id`      VARCHAR(64)  NOT NULL,
+    `schedule_key`         VARCHAR(64)  NOT NULL,
+    `agent_name`           VARCHAR(128) NOT NULL,
+    `trace_run_id`         VARCHAR(128)          DEFAULT NULL,
+    `trigger_type`         VARCHAR(24)  NOT NULL,
+    `scheduled_fire_at_ms` BIGINT       NOT NULL,
+    `started_at_ms`        BIGINT       NOT NULL,
+    `ended_at_ms`          BIGINT                DEFAULT NULL,
+    `duration_ms`          BIGINT                DEFAULT NULL,
+    `status`               VARCHAR(24)  NOT NULL,
+    `user_id`              VARCHAR(255)          DEFAULT NULL,
+    `session_id`           VARCHAR(255)          DEFAULT NULL,
+    `error_code`           VARCHAR(64)           DEFAULT NULL,
+    `error_message`        TEXT                  DEFAULT NULL,
+    `output_preview`       MEDIUMTEXT            DEFAULT NULL,
+    `active_lock_key`      VARCHAR(64)           DEFAULT NULL,
+    `created_at_ms`        BIGINT       NOT NULL,
+    PRIMARY KEY (`schedule_run_id`),
+    UNIQUE KEY `uk_schedule_active_lock` (`active_lock_key`),
+    KEY `idx_schedule_run_key_created` (`schedule_key`, `created_at_ms`),
+    KEY `idx_schedule_run_status` (`status`, `created_at_ms`),
+    KEY `idx_schedule_run_trace` (`trace_run_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='Agent 定时任务运行记录';
+
 
 -- #####################################################################################
--- 07. 运行时数据库（表由框架自动创建，这里只预创建库）
+-- 08. 运行时数据库（表由框架自动创建，这里只预创建库）
 -- #####################################################################################
 -- 库名必须与 application.yml 中以下配置一致；若由 DBA 预先创建，可跳过本节。
 --   agent-platform.control-plane-skill-database -> agentscope

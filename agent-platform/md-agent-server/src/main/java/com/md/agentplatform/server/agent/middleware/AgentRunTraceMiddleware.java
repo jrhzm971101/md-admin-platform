@@ -3,6 +3,7 @@ package com.md.agentplatform.server.agent.middleware;
 import com.md.agentplatform.model.alert.request.Text;
 
 
+import com.md.admin.common.core.web.RequestIdentity;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
@@ -34,6 +35,7 @@ import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.SignalType;
@@ -487,7 +489,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         StringBuilder result = new StringBuilder();
         AtomicReference<Throwable> failure = new AtomicReference<>();
 
-        return next.apply(input)
+        return Flux.defer(() -> {
+                    if (owner) {
+                        MDC.put(RequestIdentity.RUN_MDC_KEY, state.traceRun.getRunId());
+                        MDC.put(RequestIdentity.AGENT_MDC_KEY, agent.getName());
+                    }
+                    return next.apply(input);
+                })
                 .doOnNext(event -> {
                     // 事件计数随 run 的 output 一起落库（见 finishRun），不再打日志。
                     state.eventCounts.merge(event.getType().name(), 1, Integer::sum);
@@ -498,6 +506,8 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                 .doFinally(signal -> {
                     if (owner) {
                         finishRun(state, result.toString(), failure.get(), signal);
+                        MDC.remove(RequestIdentity.RUN_MDC_KEY);
+                        MDC.remove(RequestIdentity.AGENT_MDC_KEY);
                     }
                     // 不是 owner 时故意什么都不做：子 agent 与父 agent 共用同一个 RunState，
                     // 它的 doFinally 触发时整轮 run 往往还没结束，

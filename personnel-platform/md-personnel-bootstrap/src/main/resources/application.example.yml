@@ -19,6 +19,6 @@ management:
 
 logging:
   pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] %logger{40} - %msg%n"
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] [traceId=%X{traceId:-}] [runId=%X{runId:-}] [agent=%X{agentName:-}] %logger{40} - %msg%n"
   level:
     com.md.personnelplatform: INFO

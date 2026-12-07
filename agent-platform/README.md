@@ -27,6 +27,7 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 | 会话与状态 | 会话记录、按 Agent 隔离的 State Store、工作区 KV（可切换本地 / 远端后端） |
 | 工具生态 | MySQL/SQL、Elasticsearch/RAG、SkyWalking、Grafana、GitLab、Nacos、NineData、Workday、RabbitMQ、XXL-Job、容器日志等 |
 | 工作流与子 Agent | agent / condition / join 节点编排，子 Agent 支持同步与异步执行形态 |
+| 定时任务 | Quartz Cluster 调度、页面 CRUD、运行记录、执行链路关联、Agent 原生 schedule 工具 |
 | 环境目录 | 环境 → 分组 → 实例三级元数据，为工具提供多环境连接信息与凭据引用 |
 
 ## 项目演进
@@ -97,13 +98,16 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 
 ### 2. 初始化数据库
 
-创建业务库后执行 `init.sql`（包含 26 张表与 3 个运行时库）：
+创建业务库后执行 `init.sql`（包含 38 张表与 3 个运行时库）：
 
 ```bash
 mysql -h <host> -P <port> -u <user> -p \
   -e "CREATE DATABASE IF NOT EXISTS \`md-agent-platform\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 mysql -h <host> -P <port> -u <user> -p md-agent-platform < md-agent-bootstrap/src/main/resources/db/init.sql
 ```
+
+生产启用 Quartz JDBC Cluster 前，再执行一次
+`md-agent-bootstrap/src/main/resources/db/quartz-schema-2026-12-07.sql`。
 
 可选种子数据（默认模型 + 示例渠道）见 `md-agent-bootstrap/src/main/resources/db/seed.example.sql`，执行前替换 `REPLACE_WITH_*` 占位符。
 
@@ -190,6 +194,9 @@ mvn -Dtest=MyBatisControlPlaneStoreIT -Dsurefire.failIfNoSpecifiedTests=false te
 
 ## 文档
 
+项目统一文档入口：[`../docs/README.md`](../docs/README.md)
+Agent 专题导航：[`../docs/agent-platform.md`](../docs/agent-platform.md)
+
 - `docs/TIMELINE.md`：项目演进时间线
 - `docs/develop/README.md`：开发文档索引
 - `docs/develop/2026-09-22_architecture-overview.md`：架构总览与关键取舍
@@ -198,6 +205,7 @@ mvn -Dtest=MyBatisControlPlaneStoreIT -Dsurefire.failIfNoSpecifiedTests=false te
 - `docs/develop/2026-09-20_runtime-trace-observability.md`：运行链路观测
 - `docs/develop/2026-09-23_workflow-design.md`：工作流设计
 - `docs/develop/2026-12-06_tos-workspace-config-crud.md`：TOS 工作区配置 CRUD、revision 同步与迁移
+- `docs/develop/2026-12-07_agent-schedule-runtime.md`：页面与 Agent 对话共用的 Quartz 定时任务
 - `docs/agent-production-readiness.md`：生产就绪清单
 - `md-agent-bootstrap/src/main/resources/db/README.md`：数据库脚本与表清单
 

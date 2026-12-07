@@ -1,5 +1,8 @@
 # 开发文档索引
 
+> 项目唯一总入口：[根级文档中心](../../../docs/README.md)
+> Agent 专题导航：[Agent 平台文档导航](../../../docs/agent-platform.md)
+
 > 按时间顺序整理。文件名前缀为 `YYYY-MM-DD`，目录内排序即时间线。
 > 跨阶段的整体演进见 [../TIMELINE.md](../TIMELINE.md)。
 
@@ -99,6 +102,13 @@
 | 12-06 | [`2026-12-06_harness-default-sandbox-persistence.md`](2026-12-06_harness-default-sandbox-persistence.md) | 默认沙箱、TOS 快照、MySQL StateStore 与执行锁 |
 | 12-06 | [`2026-12-06_tos-workspace-config-crud.md`](2026-12-06_tos-workspace-config-crud.md) | TOS 工作区配置仓库、页面 CRUD、revision 同步与旧数据迁移 |
 | 12-06 | [`../../../.docs/develop/2026-12-06-observability-obs03-06.md`](../../../.docs/develop/2026-12-06-observability-obs03-06.md) | OBS-03～06：队列指标、requestId/MDC、上下文传播与健康分组 |
+
+## 2026-12-07 · Agent 定时任务
+
+| 日期 | 文档 | 主题 |
+| --- | --- | --- |
+| 12-07 | [`2026-12-07_agent-schedule-runtime.md`](2026-12-07_agent-schedule-runtime.md) | 页面与 Agent 对话共用的 Quartz 定时任务、运行记录和执行链路 |
+| 12-07 | [`../../../.docs/develop/2026-12-07-context-observability-acceptance.md`](../../../.docs/develop/2026-12-07-context-observability-acceptance.md) | 上下文管理与可观测联合验收：配置、裁剪、Flush、链路指标与异常定位 |
 
 ## 跨阶段资料
 

@@ -4,12 +4,14 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `init.sql` | 全新环境初始化：36 张业务表 + 3 个运行时数据库 |
+| `init.sql` | 全新环境初始化：38 张业务表 + 3 个运行时数据库 |
 | `runtime-execution-schema-2026-12-04.sql` | 既有库补建运行执行状态机与租约表；可重复执行 |
 | `runtime-confirmation-schema-2026-12-04.sql` | 既有库补建待审批工具调用工单表；可重复执行 |
 | `context-policy-config-upgrade-2026-12-04.sql` | 既有库补充上下文策略、辅助模型和简化记忆 Flush 字段；增量 DDL，不幂等 |
 | `trace-outcome-upgrade-2026-12-06.sql` | 既有链路表补充稳定错误码；历史 DONE / ERROR 由应用兼容读取，增量 DDL，不幂等 |
 | `workspace-config-schema-2026-12-06.sql` | 可维护工作区配置的 revision、当前指针和版本审计表；可重复执行 |
+| `schedule-schema-2026-12-07.sql` | 定时任务定义和运行记录；可重复执行 |
+| `quartz-schema-2026-12-07.sql` | Quartz JDBC Cluster 所需表；生产环境首次部署执行一次 |
 | `seed.example.sql` | 可选种子数据：默认模型 + 示例渠道（含占位符） |
 
 ## 初始化步骤
@@ -38,6 +40,7 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform < seed.example.sql
 | 工作流（4） | `md_workflow` `md_workflow_node_ref` `md_workflow_run` `md_workflow_run_node` |
 | 环境（6） | `md_environment` `md_env_group` `md_env_group_key` `md_env_group_instance` `md_env_instance_config` `md_env_instance_binding` |
 | 工作区配置（3） | `md_workspace_config_catalog` `md_workspace_config_file` `md_workspace_config_version` |
+| 定时任务（2） | `md_agent_schedule` `md_agent_schedule_run` |
 
 ## 由框架自动建表
 

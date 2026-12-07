@@ -1,7 +1,9 @@
 package com.md.agentplatform.server.trace;
 
+import com.md.admin.common.core.web.StructuredId;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -24,22 +26,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TraceRunIdGeneratorTest {
 
     /**
-     * 期望格式：8 位 base36 时间前缀 + "-" + 6 位 base36 随机后缀。
+     * 期望格式：run 前缀 + 毫秒时间/时区 + 6 位 base36 随机后缀。
      *
      * <p>这里写死 8 位是刻意的：定长是"字典序等于时间序"的前提（见生成器类的注释）。
      * 这条断言同时起到了"提醒 2059 年的人来做迁移"的作用——它一旦变红，说明前缀长度变了，
      * 下游所有依赖排序的地方都要重新评估。
      */
-    private static final String EXPECTED_FORMAT = "[0-9a-z]{8}-[0-9a-z]{6}";
+    private static final String EXPECTED_FORMAT =
+            "run-\\d{8}t\\d{9}[+-]\\d{4}-[0-9a-z]{6}";
 
     @Test
     void matchesExpectedFormat() {
         String runId = TraceRunIdGenerator.next();
 
         assertThat(runId).matches(EXPECTED_FORMAT);
-        // 前缀解 base36 后必须能还原成一个合理的毫秒时间戳（不是随便凑的字符串）
-        long millis = Long.parseLong(runId.substring(0, runId.indexOf('-')), 36);
-        assertThat(millis).isBetween(1_700_000_000_000L, 2_600_000_000_000L);
+        // 时间段必须能还原成一个合理时间，而不是随便凑的字符串
+        Instant timestamp = StructuredId.parseTimestamp(runId);
+        assertThat(timestamp).isNotNull();
+        assertThat(timestamp.toEpochMilli()).isBetween(1_700_000_000_000L, 2_600_000_000_000L);
     }
 
     @Test
@@ -86,7 +90,8 @@ class TraceRunIdGeneratorTest {
      */
     @Test
     void acceptsCallerSuppliedIdsThatAreSafeInUrlLogAndDatabase() {
-        assertThat(TraceRunIdGenerator.isWellFormed("t3k9f2a1-x7b2q9")).isTrue();
+        assertThat(TraceRunIdGenerator.isWellFormed(
+                "run-20261207t184512123+0800-x7b2q9")).isTrue();
         assertThat(TraceRunIdGenerator.isWellFormed("manual-20260921-checkout")).isTrue();
         assertThat(TraceRunIdGenerator.isWellFormed("A_b.c-1")).isTrue();
     }

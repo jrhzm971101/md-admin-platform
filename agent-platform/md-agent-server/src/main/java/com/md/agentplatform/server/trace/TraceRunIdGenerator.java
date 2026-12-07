@@ -1,5 +1,8 @@
 package com.md.agentplatform.server.trace;
 
+import com.md.admin.common.core.web.StructuredId;
+
+import java.time.Instant;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -16,13 +19,12 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <h2>本实现的格式</h2>
  * <pre>
- *   {base36(epochMillis)}-{6 位 base36 随机}
- *   例：t3k9f2a1-x7b2q9
+ *   run-{yyyyMMdd}t{HHmmssSSS}{offset}-{6 位 base36 随机}
+ *   例：run-20261207t184512123+0800-x7b2q9
  * </pre>
  *
- * <p><b>时间前缀定长 8 位</b>：36^8 ≈ 2.82e12，覆盖到 2059 年。定长这一点不是巧合而是前提——
- * 变长会让字典序不再等于数值序（"1abc" &lt; "zzzz" 但数值上更大），整个"按 runId 排序"
- * 的设计就塌了。所以 2059 年之后要么扩位并做一次性数据迁移，要么换方案，不能直接放开长度。
+ * <p><b>时间段定长</b>：包含毫秒和时区偏移。定长是"字典序等于时间序"的前提；
+ * 时间段一旦变成变长，按 runId 排序就不再可靠。
  *
  * <p>由此得到最关键的性质：<b>字典序等于时间序</b>，{@code ORDER BY run_id DESC} 就是
  * "最近的 run 在前"，读路径不需要额外的排序列。
@@ -65,7 +67,7 @@ public final class TraceRunIdGenerator {
     /**
      * 调用方自带的 runId 允许的最大长度。
      *
-     * <p>取 64：本生成器给出的是 15 位，留出余量给"带业务前缀的人工 id"
+     * <p>取 64：本生成器给出约 35 位，留出余量给"带业务前缀的人工 id"
      * （例如 {@code manual-20260921-checkout}），同时不至于让它在 URL 与日志里占太宽。
      */
     public static final int MAX_LENGTH = 64;
@@ -96,7 +98,7 @@ public final class TraceRunIdGenerator {
             boolean safe = (c >= 'a' && c <= 'z')
                     || (c >= 'A' && c <= 'Z')
                     || (c >= '0' && c <= '9')
-                    || c == '-' || c == '_' || c == '.';
+                    || c == '-' || c == '_' || c == '.' || c == '+';
             if (!safe) {
                 return false;
             }
@@ -115,8 +117,9 @@ public final class TraceRunIdGenerator {
      */
     public static String next() {
         long millis = monotonicMillis();
-        StringBuilder id = new StringBuilder(16);
-        id.append(Long.toString(millis, 36));
+        StringBuilder id = new StringBuilder(40);
+        id.append("run-");
+        id.append(StructuredId.timestamp(Instant.ofEpochMilli(millis)));
         id.append('-');
         ThreadLocalRandom random = ThreadLocalRandom.current();
         for (int i = 0; i < RANDOM_LENGTH; i++) {

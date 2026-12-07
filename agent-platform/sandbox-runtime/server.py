@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,13 +18,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 _REQUEST_ID = ContextVar("request_id", default="-")
+_TRACE_ID = ContextVar("trace_id", default="-")
 _SANDBOX_ID = ContextVar("sandbox_id", default="-")
-_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:+\-]{7,127}$")
 
 
 class _RequestContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.request_id = _REQUEST_ID.get()
+        record.trace_id = _TRACE_ID.get()
         record.sandbox_id = _SANDBOX_ID.get()
         return True
 
@@ -32,12 +35,25 @@ logging.basicConfig(
     level=os.getenv("SANDBOX_LOG_LEVEL", "INFO").upper(),
     format=(
         "%(asctime)s %(levelname)s %(name)s "
-        "request_id=%(request_id)s sandbox_id=%(sandbox_id)s %(message)s"
+        "request_id=%(request_id)s trace_id=%(trace_id)s "
+        "sandbox_id=%(sandbox_id)s %(message)s"
     ),
 )
 for _handler in logging.getLogger().handlers:
     _handler.addFilter(_RequestContextFilter())
 logger = logging.getLogger("sandbox-runtime")
+
+
+def _timestamp_tag() -> str:
+    now = datetime.now().astimezone()
+    return f"{now:%Y%m%dt%H%M%S}{now.microsecond // 1000:03d}{now:%z}"
+
+
+def _new_structured_id(kind: str, scope: str, method: str) -> str:
+    return (
+        f"{kind}-{_timestamp_tag()}-sandbox-{scope}-"
+        f"{method.lower()}-{uuid.uuid4().hex}"
+    )
 
 
 def _positive_float(raw: str | None, fallback: float) -> float:
@@ -239,16 +255,25 @@ async def bind_request_context(request: Request, call_next):
     request_id = (
         raw_request_id.lower()
         if _REQUEST_ID_PATTERN.fullmatch(raw_request_id)
-        else uuid.uuid4().hex
+        else _new_structured_id("req", "runtime", request.method)
+    )
+    raw_trace_id = request.headers.get("x-trace-id", "")
+    trace_id = (
+        raw_trace_id.lower()
+        if _REQUEST_ID_PATTERN.fullmatch(raw_trace_id)
+        else _new_structured_id("trc", "runtime", request.method)
     )
     request_token = _REQUEST_ID.set(request_id)
+    trace_token = _TRACE_ID.set(trace_id)
     sandbox_token = _SANDBOX_ID.set(request.headers.get("x-sandbox-id", "-"))
     try:
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Trace-ID"] = trace_id
         return response
     finally:
         _SANDBOX_ID.reset(sandbox_token)
+        _TRACE_ID.reset(trace_token)
         _REQUEST_ID.reset(request_token)
 
 

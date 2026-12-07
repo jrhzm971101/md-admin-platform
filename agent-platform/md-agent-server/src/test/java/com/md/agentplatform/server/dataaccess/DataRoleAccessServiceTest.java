@@ -7,6 +7,7 @@ import com.md.agentplatform.server.agent.ToolCatalog;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleResourceMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.ToolGroupMapper;
+import com.md.agentplatform.server.schedule.store.ScheduleMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -29,6 +30,7 @@ class DataRoleAccessServiceTest {
                 resourceMapper,
                 mock(ControlPlaneStore.class),
                 mock(ToolGroupMapper.class),
+                mock(ScheduleMapper.class),
                 mock(ToolCatalog.class),
                 mock(AgentDefinitionResolver.class));
         Jwt jwt = Jwt.withTokenValue("token")

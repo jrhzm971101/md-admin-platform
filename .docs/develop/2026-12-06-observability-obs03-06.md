@@ -48,14 +48,17 @@ IAM / Agent / Data / Personnel
 AgentExecutor / Reactor boundedElastic / CompletableFuture
 ```
 
-Nginx 使用 `$request_id` 生成入口 id，并同时写请求头和响应头。下游 `RequestContextWebFilter` 读取安全格式的 `X-Request-ID`；缺失或非法时重新生成。这样可以避免外部请求头把换行或伪造字段注入日志。
+Nginx 使用 `$request_id` 结合时间、来源、业务域和 HTTP 方法生成结构化
+`X-Request-ID / X-Trace-ID`，并同时写请求头和响应头。下游 `RequestContextWebFilter`
+读取安全格式的值；缺失或非法时生成同构 ID。这样可以避免外部请求头把换行或伪造字段注入日志。
 
 ### 2.3 Reactor 与 MDC
 
-`RequestContextWebFilter` 将 requestId 同时放入：
+`RequestContextWebFilter` 将 requestId 和 traceId 同时放入：
 
 - Reactor Context：`RequestIdentity.CONTEXT_KEY`
-- MDC：`requestId`
+- Reactor Context：`RequestIdentity.TRACE_CONTEXT_KEY`
+- MDC：`requestId` / `traceId`
 - 当前 exchange attributes
 
 公共 auto-configuration 注册 Micrometer `ThreadLocalAccessor`，并启用：
@@ -75,7 +78,7 @@ Hooks.enableAutomaticContextPropagation();
 各服务 console pattern 增加：
 
 ```text
-[requestId=%X{requestId:-}]
+[requestId=%X{requestId:-}] [traceId=%X{traceId:-}] [runId=%X{runId:-}] [agent=%X{agentName:-}]
 ```
 
 没有 requestId 的启动日志、定时任务或后台线程该字段为空，不会伪装成某一次 HTTP 请求。
@@ -196,7 +199,7 @@ K8s Demo 实际会用 `deploy/demo/k8s/30-frontend.yaml` 里的 ConfigMap 覆盖
 `RequestIdentity.resolve` 只接受：
 
 ```text
-[A-Za-z0-9][A-Za-z0-9._:-]{7,127}
+[A-Za-z0-9][A-Za-z0-9._:+\-]{7,127}
 ```
 
 规则目的：
@@ -402,7 +405,7 @@ agent_trace_archive_dropped_tasks_total
 - `/actuator/health/liveness` 返回 200/UP；
 - 带 `X-Request-ID: REQ-OBS-12345678` 请求时，响应头统一为小写后的
   `req-obs-12345678`；
-- 不带头时自动生成 UUID 并写回响应头。
+- 不带头时自动生成结构化 ID 并写回响应头。
 
 ## 11. 回滚
 
@@ -419,5 +422,39 @@ agent_trace_archive_dropped_tasks_total
 
 1. Sandbox Java SDK 尚无自定义 header hook，上游 requestId 暂不能自动传到 Runtime。
 2. 本轮只暴露 Agent Prometheus endpoint；其它服务指标统一接入留给 OBS-07 公共 observability starter。
-3. MDC 目前主要携带 requestId；OTEL traceId/spanId 接入后由同一个 TaskDecorator 自动复制。
+3. MDC 当前携带 requestId、traceId、runId、agentName；OTEL spanId 接入后由同一个 TaskDecorator 自动复制。
 4. 后续需要补充 Prometheus 告警规则和 Grafana Dashboard，不在本轮代码范围。
+
+## 13. 2026-12-07：可解析 ID 规范升级
+
+新 ID 格式：
+
+```text
+req-<时间>-edge-<业务域>-<HTTP方法>-<32位随机>
+trc-<时间>-edge-<业务域>-<HTTP方法>-<32位随机>
+run-<时间>-<6位随机>
+```
+
+时间段：
+
+```text
+yyyyMMddtHHmmssSSS+0800
+例：20261207t184512123+0800
+```
+
+示例：
+
+```text
+req-20261207t055531444+0000-edge-web-head-652e960923e6d93f39acdf44db5a6b9f
+trc-20261207t055531444+0000-edge-web-head-652e960923e6d93f39acdf44db5a6b9f
+run-20261207t135248526+0800-aeqnno
+```
+
+实现结果：
+
+- Nginx 负责生成入口 `req` / `trc`，并记录到 access log；
+- Java 公共 `StructuredId` 提供同构兜底和 `parseTimestamp`；
+- Agent runId 改为 `run + 毫秒时间 + 随机段`；
+- Sandbox Runtime 在 SDK 未透传 Header 时生成同构 `req` / `trc`；
+- 日志 pattern 统一展示 requestId、traceId、runId、agentName；
+- 旧 UUID、旧 runId 继续兼容读取。

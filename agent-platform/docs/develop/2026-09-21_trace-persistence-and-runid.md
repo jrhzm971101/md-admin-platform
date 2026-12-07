@@ -1,6 +1,8 @@
 # 运行链路观测：Step 2（落库）与 runId 改造
 
 > 记录时间：2026-09-21
+> 后续更新：2026-12-07 runId 已升级为
+> `run-{yyyyMMdd}t{HHmmssSSS}{offset}-{随机段}`，旧格式继续兼容读取。
 > 涉及仓库：后端 `D:\jinran\code\Md-Agent-Platform`（前端 `D:\jinran\code\agent-contro-plane` 本次无需改动）
 > 覆盖范围：事件模型修正（D1 缺陷）→ runId 改造 → Step 2 落库（DDL / MyBatis-Plus / 异步归档 / 读路径）
 > 验证状态：后端 `Tests run: 217, Failures: 0, Errors: 0` + `BUILD SUCCESS`；真库集成测试 `MyBatisTraceStoreIT` 6/6 通过

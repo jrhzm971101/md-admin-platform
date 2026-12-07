@@ -14,7 +14,8 @@ public enum DataRoleResourceType {
     WORKFLOW,
     CHANNEL,
     ENVIRONMENT,
-    TOOL_GROUP;
+    TOOL_GROUP,
+    SCHEDULE;
 
     public static DataRoleResourceType parse(String raw) {
         if (raw == null || raw.isBlank()) {

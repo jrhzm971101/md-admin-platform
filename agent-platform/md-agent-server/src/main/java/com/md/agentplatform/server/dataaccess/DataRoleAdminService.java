@@ -18,10 +18,12 @@ import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.model.resource.entity.PromptEntity;
 import com.md.agentplatform.model.resource.entity.SkillMetaEntity;
+import com.md.agentplatform.model.schedule.entity.AgentScheduleEntity;
 import com.md.agentplatform.model.toolgroup.entity.ToolGroupEntity;
 import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.controlplane.MiddlewareCatalog;
 import com.md.agentplatform.server.environment.EnvironmentAdminService;
+import com.md.agentplatform.server.schedule.store.ScheduleMapper;
 import com.md.agentplatform.model.environment.response.EnvironmentViews;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.DataRoleResourceMapper;
@@ -55,6 +57,7 @@ public class DataRoleAdminService {
     private final MiddlewareCatalog middlewareCatalog;
     private final ToolGroupMapper toolGroupMapper;
     private final EnvironmentAdminService environmentAdminService;
+    private final ScheduleMapper scheduleMapper;
 
     public DataRoleAdminService(
             DataRoleMapper roleMapper,
@@ -64,7 +67,8 @@ public class DataRoleAdminService {
             ToolCatalog toolCatalog,
             MiddlewareCatalog middlewareCatalog,
             ToolGroupMapper toolGroupMapper,
-            EnvironmentAdminService environmentAdminService) {
+            EnvironmentAdminService environmentAdminService,
+            ScheduleMapper scheduleMapper) {
         this.roleMapper = roleMapper;
         this.resourceMapper = resourceMapper;
         this.userMapper = userMapper;
@@ -73,6 +77,7 @@ public class DataRoleAdminService {
         this.middlewareCatalog = middlewareCatalog;
         this.toolGroupMapper = toolGroupMapper;
         this.environmentAdminService = environmentAdminService;
+        this.scheduleMapper = scheduleMapper;
     }
 
     public List<DataRoleViews.RoleView> list() {
@@ -167,6 +172,11 @@ public class DataRoleAdminService {
                     environment.displayName(), environment.description(),
                     environment.enabled() ? "AVAILABLE" : "DISABLED",
                     null, actor));
+        }
+        for (AgentScheduleEntity schedule : scheduleMapper.selectList(null)) {
+            result.add(databaseOption(DataRoleResourceType.SCHEDULE, schedule.getScheduleKey(),
+                    schedule.getDisplayName(), schedule.getDescription(),
+                    schedule.getState(), schedule.getCreatedBy(), actor));
         }
         return result;
     }

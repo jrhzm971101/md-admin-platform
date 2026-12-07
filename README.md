@@ -14,11 +14,24 @@ md-admin-platform/
 ├── agent-platform/                            业务平台①后端
 ├── data-platform/                             业务平台②(骨架就绪:md-data-bootstrap/server/model)
 ├── personnel-platform/                        人事/管理平台③:用户、成员、角色、权限
+├── docs/                                      项目文档唯一总入口与分类导航
 └── .docs/
     ├── ARCHITECTURE.md                        架构与约定
     ├── deploy/k8s/                            四个服务的 Deployment/Service 清单
     └── db/md_iam.sql                          md-iam 中心库 DDL
 ```
+
+## 文档入口
+
+项目文档统一从 [docs/README.md](docs/README.md) 开始：
+
+- [Agent 平台文档导航](docs/agent-platform.md)
+- [部署与可观测](docs/operations.md)
+- [验收与测试](docs/acceptance.md)
+- [文档管理规范](docs/DOCUMENTATION.md)
+
+`.docs/`、`agent-platform/docs/` 和 `data-platform/docs/` 继续作为领域文档路径保留，
+但新增和查找文档统一以根级 `docs/` 为入口。
 
 ## 构建 / 运行
 
