@@ -173,9 +173,10 @@ public class WorkspaceAdminService {
         List<WorkspaceViews.EntryRow> rows = new ArrayList<>();
         // 根级文件：只报存在性。size 留 0 而不是先 read 一遍 —— 那是为了显示一个数字
         // 把 AGENTS.md 整份读进内存，代价与收益不成比例；页面把 0 显示成 "-"。
-        for (String file : guard.managedRootFiles()) {
+        for (String file : guard.visibleRootFiles()) {
             if (fs.exists(rc, "/" + file)) {
-                rows.add(new WorkspaceViews.EntryRow(file, file, false, 0L, "", true));
+                rows.add(new WorkspaceViews.EntryRow(
+                        file, file, false, 0L, "", guard.isManaged(file)));
             }
         }
         for (String dir : guard.visibleRootDirs()) {

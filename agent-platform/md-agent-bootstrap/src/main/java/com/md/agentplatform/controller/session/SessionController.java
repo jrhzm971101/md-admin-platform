@@ -63,7 +63,7 @@ public class SessionController {
             @RequestParam(name = "to", required = false) Long to,
             @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "hasState", required = false) Boolean hasState,
-            @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @RequestParam(name = "limit", defaultValue = "10") int limit,
             @RequestParam(name = "offset", defaultValue = "0") int offset) {
         return blocking(() -> service.list(agentId, source, from, to, keyword, hasState, limit, offset));
     }

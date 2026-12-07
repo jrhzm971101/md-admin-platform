@@ -11,7 +11,7 @@
 --   那个报错本身无害（说明已经升过了），看到它可以直接跳过。
 --
 -- 执行方式：在有 mysql 客户端的环境里 source 本文件，或用下方的等价语句手工执行。
---   本项目当前没有 mysql CLI，是用一次性 JDBC 探针执行的（见 docs/develop/2026-09-23_session-management.md）。
+--   本项目当前没有 mysql CLI，是用一次性 JDBC 探针执行的（见 docs/changelog/agent/2026-09-23_session-management.md）。
 --
 -- ALTER TABLE `md_agent_run`
 --     ADD COLUMN `source` VARCHAR(32) DEFAULT NULL

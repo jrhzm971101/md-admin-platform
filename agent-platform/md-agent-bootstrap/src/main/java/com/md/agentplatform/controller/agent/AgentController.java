@@ -2,6 +2,7 @@ package com.md.agentplatform.controller.agent;
 
 import com.md.agentplatform.server.agent.AgentAdminService;
 import com.md.agentplatform.model.agent.response.AgentRowView;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.model.common.request.PublishRequest;
 import com.md.agentplatform.model.common.request.RollbackRequest;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
@@ -42,8 +44,15 @@ public class AgentController {
     }
 
     @GetMapping
-    public Mono<List<AgentRowView>> list(@AuthenticationPrincipal Jwt jwt) {
-        return service.list(jwt);
+    public Mono<PageResult<AgentRowView>> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String agentType,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String category,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return service.listPage(jwt, keyword, agentType, status, category, page, size);
     }
 
     @GetMapping("/tools/available")

@@ -3,6 +3,8 @@ package com.md.agentplatform.server.permission;
 import com.md.agentplatform.model.permission.model.PermissionRuleTargetRef;
 import com.md.agentplatform.model.permission.request.PermissionRuleUpsert;
 import com.md.agentplatform.model.permission.response.PermissionRuleView;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.server.common.PageQuery;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.server.agent.ToolCatalog;
@@ -79,6 +81,33 @@ public class PermissionRuleAdminService {
             result.add(toView(rule, targets.getOrDefault(rule.getRuleKey(), List.of())));
         }
         return result;
+    }
+
+    public PageResult<PermissionRuleView> listPage(
+            String keyword, String behavior, int page, int size) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        var query = Wrappers.<PermissionRuleEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(PermissionRuleEntity::getRuleKey, keyword.trim())
+                        .or().like(PermissionRuleEntity::getDisplayName, keyword.trim())
+                        .or().like(PermissionRuleEntity::getDescription, keyword.trim())
+                        .or().like(PermissionRuleEntity::getRuleContent, keyword.trim()))
+                .eq(behavior != null && !behavior.isBlank(),
+                        PermissionRuleEntity::getBehavior,
+                        behavior == null ? null : behavior.trim());
+        long total = ruleMapper.selectCount(query);
+        List<PermissionRuleEntity> rules = ruleMapper.selectList(query
+                .orderByDesc(PermissionRuleEntity::getUpdatedAtMs)
+                .orderByAsc(PermissionRuleEntity::getRuleKey)
+                .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+        Set<String> keys = rules.stream()
+                .map(PermissionRuleEntity::getRuleKey)
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Map<String, List<PermissionRuleTargetRef>> targets = targetsByRule(keys);
+        List<PermissionRuleView> rows = rules.stream()
+                .map(rule -> toView(rule, targets.getOrDefault(rule.getRuleKey(), List.of())))
+                .toList();
+        return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
     }
 
     public PermissionRuleView find(String ruleKey) {

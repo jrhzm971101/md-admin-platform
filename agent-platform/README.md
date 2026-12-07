@@ -38,7 +38,7 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 - **2026-11-03 ~ 11-13**：环境目录实例化、GitLab 工具全 API 化、生产链路分析与就绪检查。
 - **2026-11-17**：仓库工程化，SQL 收敛为 `init.sql`，补齐示例配置与时间线。
 
-完整记录见 [`docs/TIMELINE.md`](docs/TIMELINE.md)。
+完整记录见 [`docs/agent/TIMELINE.md`](../docs/agent/TIMELINE.md)。
 
 ## 架构
 
@@ -111,7 +111,7 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform < md-agent-bootstrap/sr
 
 可选种子数据（默认模型 + 示例渠道）见 `md-agent-bootstrap/src/main/resources/db/seed.example.sql`，执行前替换 `REPLACE_WITH_*` 占位符。
 
-历史增量脚本已归档到 `docs/archive/db-migrations/`，只用于既有库升级。
+历史增量脚本已归档到 `docs/agent/archive/db-migrations/`，只用于既有库升级。
 
 ### 3. 配置
 
@@ -195,17 +195,17 @@ mvn -Dtest=MyBatisControlPlaneStoreIT -Dsurefire.failIfNoSpecifiedTests=false te
 ## 文档
 
 项目统一文档入口：[`../docs/README.md`](../docs/README.md)
-Agent 专题导航：[`../docs/agent-platform.md`](../docs/agent-platform.md)
+Agent 专题导航：[`../docs/agent/README.md`](../docs/agent/README.md)
 
-- `docs/TIMELINE.md`：项目演进时间线
-- `docs/develop/README.md`：开发文档索引
-- `docs/develop/2026-09-22_architecture-overview.md`：架构总览与关键取舍
-- `docs/develop/2026-09-21_control-plane-metadata.md`：控制面元数据设计
-- `docs/develop/2026-09-22_channel-and-gateway-control-plane.md`：渠道与网关
-- `docs/develop/2026-09-20_runtime-trace-observability.md`：运行链路观测
-- `docs/develop/2026-09-23_workflow-design.md`：工作流设计
-- `docs/develop/2026-12-06_tos-workspace-config-crud.md`：TOS 工作区配置 CRUD、revision 同步与迁移
-- `docs/develop/2026-12-07_agent-schedule-runtime.md`：页面与 Agent 对话共用的 Quartz 定时任务
+- `../docs/agent/TIMELINE.md`：项目演进时间线
+- `../docs/changelog/agent/README.md`：开发文档索引
+- `../docs/changelog/agent/2026-09-22_architecture-overview.md`：架构总览与关键取舍
+- `../docs/changelog/agent/2026-09-21_control-plane-metadata.md`：控制面元数据设计
+- `../docs/changelog/agent/2026-09-22_channel-and-gateway-control-plane.md`：渠道与网关
+- `../docs/changelog/agent/2026-09-20_runtime-trace-observability.md`：运行链路观测
+- `../docs/changelog/agent/2026-09-23_workflow-design.md`：工作流设计
+- `../docs/changelog/agent/2026-12-06_tos-workspace-config-crud.md`：TOS 工作区配置 CRUD、revision 同步与迁移
+- `../docs/changelog/agent/2026-12-07_agent-schedule-runtime.md`：页面与 Agent 对话共用的 Quartz 定时任务
 - `docs/agent-production-readiness.md`：生产就绪清单
 - `md-agent-bootstrap/src/main/resources/db/README.md`：数据库脚本与表清单
 

@@ -7,7 +7,9 @@ import com.md.agentplatform.model.schedule.request.AgentScheduleUpsertRequest;
 import com.md.agentplatform.model.schedule.response.AgentScheduleRunView;
 import com.md.agentplatform.model.schedule.response.AgentScheduleValidationView;
 import com.md.agentplatform.model.schedule.response.AgentScheduleView;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
+import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.schedule.store.ScheduleMapper;
 import com.md.agentplatform.server.schedule.store.ScheduleRunMapper;
@@ -24,6 +26,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -73,6 +76,52 @@ public class ScheduleAdminService {
                         || contains(row.getDescription(), search))
                 .map(AgentScheduleView::of)
                 .toList();
+    }
+
+    public PageResult<AgentScheduleView> listPage(
+            String keyword,
+            String state,
+            String agentName,
+            int page,
+            int size,
+            Set<String> grantedKeys,
+            String username) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        var query = Wrappers.<AgentScheduleEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(AgentScheduleEntity::getScheduleKey, keyword.trim())
+                        .or().like(AgentScheduleEntity::getDisplayName, keyword.trim())
+                        .or().like(AgentScheduleEntity::getAgentName, keyword.trim())
+                        .or().like(AgentScheduleEntity::getDescription, keyword.trim()))
+                .eq(state != null && !state.isBlank(),
+                        AgentScheduleEntity::getState, state == null ? null : state.trim())
+                .eq(agentName != null && !agentName.isBlank(),
+                        AgentScheduleEntity::getAgentName,
+                        agentName == null ? null : agentName.trim());
+        if (grantedKeys != null || (username != null && !username.isBlank())) {
+            query.and(wrapper -> {
+                boolean hasOwner = username != null && !username.isBlank();
+                if (hasOwner) {
+                    wrapper.eq(AgentScheduleEntity::getCreatedBy, username);
+                }
+                if (grantedKeys != null && !grantedKeys.isEmpty()) {
+                    if (hasOwner) {
+                        wrapper.or();
+                    }
+                    wrapper.in(AgentScheduleEntity::getScheduleKey, grantedKeys);
+                }
+                if (!hasOwner && (grantedKeys == null || grantedKeys.isEmpty())) {
+                    wrapper.apply("1 = 0");
+                }
+            });
+        }
+        long total = scheduleMapper.selectCount(query);
+        List<AgentScheduleView> rows = scheduleMapper.selectList(query
+                        .orderByDesc(AgentScheduleEntity::getUpdatedAtMs)
+                        .orderByAsc(AgentScheduleEntity::getScheduleKey)
+                        .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()))
+                .stream().map(AgentScheduleView::of).toList();
+        return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
     }
 
     public AgentScheduleEntity find(String scheduleKey) {

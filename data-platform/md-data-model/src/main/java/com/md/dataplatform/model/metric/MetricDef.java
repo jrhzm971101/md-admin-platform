@@ -13,7 +13,7 @@ import lombok.EqualsAndHashCode;
  * <p>字段名与 DDL 逐列对应（下划线转驼峰由 MyBatis 配置负责），枚举列的取值就是枚举的 {@code name()}。
  *
  * <p><b>只读的列</b>：{@code domainCode}。领域归属由业务确认后直接在库里维护
- * （见 {@code docs/db/md_data.sql} 头部 [4]），平台读它（同步链路要把它展开进事实表的冗余列），
+ * （见 {@code docs/data/db/md_data.sql} 头部 [4]），平台读它（同步链路要把它展开进事实表的冗余列），
  * 但插入与更新都写不到它 —— 见该字段上的策略说明。
  *
  * <p>与 {@link MetricFactRow} 之类事实行的区别：本类是**平台自己维护的元数据**，

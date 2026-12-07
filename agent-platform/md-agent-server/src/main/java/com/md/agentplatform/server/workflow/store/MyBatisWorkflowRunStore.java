@@ -58,12 +58,19 @@ public class MyBatisWorkflowRunStore implements WorkflowRunStore {
     }
 
     @Override
-    public List<WorkflowRunEntity> findRecent(String workflowKey, int limit) {
+    public List<WorkflowRunEntity> findRecent(String workflowKey, int limit, int offset) {
         int capped = limit <= 0 ? 20 : Math.min(limit, MAX_RECENT);
+        int safeOffset = Math.max(0, offset);
         return runMapper.selectList(Wrappers.<WorkflowRunEntity>lambdaQuery()
                 .eq(WorkflowRunEntity::getWorkflowKey, workflowKey)
                 .orderByDesc(WorkflowRunEntity::getStartedAtMs)
-                .last("LIMIT " + capped));
+                .last("LIMIT " + capped + " OFFSET " + safeOffset));
+    }
+
+    @Override
+    public long countRecent(String workflowKey) {
+        return runMapper.selectCount(Wrappers.<WorkflowRunEntity>lambdaQuery()
+                .eq(WorkflowRunEntity::getWorkflowKey, workflowKey));
     }
 
     @Override

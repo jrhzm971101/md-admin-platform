@@ -172,6 +172,22 @@ public class DataRoleAccessService {
         return access.granted().contains(key(type, key));
     }
 
+    /** 当前用户按资源类型显式授予的 key；superAdmin 返回 null 表示无需过滤。 */
+    public Set<String> grantedKeys(AccessSnapshot access, DataRoleResourceType type) {
+        if (access == null || access.superAdmin()) {
+            return null;
+        }
+        String prefix = type.name() + ":";
+        return access.granted().stream()
+                .filter(value -> value.startsWith(prefix))
+                .map(value -> value.substring(prefix.length()))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    public String username(AccessSnapshot access) {
+        return access == null ? null : access.username();
+    }
+
     public boolean canAccess(
             Jwt jwt,
             DataRoleResourceType type,

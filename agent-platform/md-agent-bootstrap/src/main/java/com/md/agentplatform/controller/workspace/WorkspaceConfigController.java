@@ -5,6 +5,7 @@ import com.md.agentplatform.model.workspace.request.WorkspaceConfigRequests;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigViews;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.workspace.WorkspaceConfigService;
+import com.md.agentplatform.model.common.response.PageResult;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -44,16 +45,20 @@ public class WorkspaceConfigController {
     }
 
     @GetMapping("/agents")
-    public Mono<List<WorkspaceConfigViews.AgentRow>> agents(@AuthenticationPrincipal Jwt jwt) {
+    public Mono<PageResult<WorkspaceConfigViews.AgentRow>> agents(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
         return blocking(() -> {
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return service.listAgents().stream()
-                    .filter(row -> authorization.canAccess(
-                            access,
-                            DataRoleResourceType.AGENT,
-                            row.agentName(),
-                            authorization.ownerOf(DataRoleResourceType.AGENT, row.agentName())))
-                    .toList();
+            return service.listAgentsPage(
+                    keyword,
+                    page,
+                    size,
+                    authorization.username(access),
+                    authorization.grantedKeys(access, DataRoleResourceType.AGENT),
+                    access.superAdmin());
         });
     }
 

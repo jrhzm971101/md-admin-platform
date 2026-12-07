@@ -3,6 +3,7 @@ package com.md.agentplatform.controller.toolgroup;
 import com.md.agentplatform.model.toolgroup.request.ToolGroupUpsertRequest;
 import com.md.agentplatform.server.toolgroup.ToolGroupAdminService;
 import com.md.agentplatform.model.toolgroup.response.ToolGroupViews;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -44,13 +46,21 @@ public class ToolGroupController {
     }
 
     @GetMapping
-    public Mono<List<ToolGroupViews.ToolGroupView>> list(@AuthenticationPrincipal Jwt jwt) {
+    public Mono<PageResult<ToolGroupViews.ToolGroupView>> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean enabled,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
         return blocking(() -> {
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return service.list().stream()
-                    .filter(group -> authorization.canAccess(
-                            access, DataRoleResourceType.TOOL_GROUP, group.groupKey(), group.createdBy()))
-                    .toList();
+            return service.listPage(
+                    keyword,
+                    enabled,
+                    page,
+                    size,
+                    authorization.grantedKeys(access, DataRoleResourceType.TOOL_GROUP),
+                    access.superAdmin() ? null : authorization.username(access));
         });
     }
 

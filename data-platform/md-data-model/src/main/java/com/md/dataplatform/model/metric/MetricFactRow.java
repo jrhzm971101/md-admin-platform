@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 /**
  * 指标取值事实行（{@code md-data-platform.metric_fact}）。
  *
- * <p>字段分组与 {@code docs/db/metric_fact_field_mapping.md} 一一对应：
+ * <p>字段分组与 {@code docs/data/db/metric_fact_field_mapping.md} 一一对应：
  * A 业务键与维度 / B 取值 / C 溯源 / D 本地时区附加 / E 字典冗余 / F 审计。
  *
  * <p>不做业务转换：本类的数值字段与 Doris 契约表是**同一个数**（比率存百分数，98.5 表示 98.5%）。

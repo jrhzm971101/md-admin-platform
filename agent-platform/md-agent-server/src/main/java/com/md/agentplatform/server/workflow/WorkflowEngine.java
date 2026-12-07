@@ -187,8 +187,12 @@ public class WorkflowEngine {
     }
 
     /** 某个工作流最近的执行（不含节点明细）；给列表页用。 */
-    public List<WorkflowRunEntity> recentRuns(String workflowKey, int limit) {
-        return runStore.findRecent(workflowKey, limit);
+    public List<WorkflowRunEntity> recentRuns(String workflowKey, int limit, int offset) {
+        return runStore.findRecent(workflowKey, limit, offset);
+    }
+
+    public long countRuns(String workflowKey) {
+        return runStore.countRecent(workflowKey);
     }
 
     /** 一次执行的节点明细，按 nodeKey 升序；给详情页用。 */

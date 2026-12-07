@@ -3,6 +3,7 @@ package com.md.agentplatform.server.model;
 import com.md.agentplatform.model.resource.response.ModelAgentCountRow;
 import com.md.agentplatform.model.resource.response.ModelUsageRow;
 import com.md.agentplatform.model.resource.response.ModelViews;
+import com.md.agentplatform.model.common.response.PageResult;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -12,6 +13,9 @@ import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.ModelMapper;
+import com.md.agentplatform.server.common.PageQuery;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,6 +30,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 模型管理面 —— 列表 / 详情 / 默认值 / 连通性探测。
@@ -62,17 +67,20 @@ public class ModelAdminService {
     private final ControlPlaneStore store;
     private final DbModelFactory modelFactory;
     private final ModelConfigProperties fallbackConfig;
+    private final DataRoleAccessService authorization;
     private final ObjectMapper json = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
 
     public ModelAdminService(ModelMapper modelMapper, ControlPlaneStore store,
-                             DbModelFactory modelFactory, ModelConfigProperties fallbackConfig) {
+                             DbModelFactory modelFactory, ModelConfigProperties fallbackConfig,
+                             DataRoleAccessService authorization) {
         this.modelMapper = modelMapper;
         this.store = store;
         this.modelFactory = modelFactory;
         this.fallbackConfig = fallbackConfig;
+        this.authorization = authorization;
     }
 
     // ==================================================================================
@@ -83,6 +91,44 @@ public class ModelAdminService {
     public List<ModelViews.ModelRow> list() {
         List<ModelEntity> rows = modelMapper.selectList(Wrappers.<ModelEntity>lambdaQuery()
                 .orderByAsc(ModelEntity::getDisplayName));
+        return toRows(rows);
+    }
+
+    public PageResult<ModelViews.ModelRow> listPage(
+            org.springframework.security.oauth2.jwt.Jwt jwt,
+            String keyword,
+            Boolean enabled,
+            Boolean isDefault,
+            String purpose,
+            String status,
+            int page,
+            int size) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+        var query = Wrappers.<ModelEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(ModelEntity::getModelKey, keyword.trim())
+                        .or().like(ModelEntity::getDisplayName, keyword.trim())
+                        .or().like(ModelEntity::getDescription, keyword.trim())
+                        .or().like(ModelEntity::getModelName, keyword.trim())
+                        .or().like(ModelEntity::getBaseUrl, keyword.trim())
+                        .or().like(ModelEntity::getProvider, keyword.trim()))
+                .eq(enabled != null, ModelEntity::getEnabled, enabled)
+                .eq(isDefault != null, ModelEntity::getIsDefault, isDefault)
+                .eq(purpose != null && !purpose.isBlank(),
+                        ModelEntity::getPurpose, purpose == null ? null : purpose.trim())
+                .eq(status != null && !status.isBlank(),
+                        ModelEntity::getStatus, status == null ? null : status.trim());
+        applyAccess(query, access);
+        long total = modelMapper.selectCount(query);
+        List<ModelEntity> rows = modelMapper.selectList(query
+                .orderByDesc(ModelEntity::getUpdatedAtMs)
+                .orderByAsc(ModelEntity::getDisplayName)
+                .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+        return PageResult.of(toRows(rows), total, pageQuery.page(), pageQuery.size());
+    }
+
+    private List<ModelViews.ModelRow> toRows(List<ModelEntity> rows) {
         Map<String, Integer> counts = agentCounts();
         Map<String, ModelUsageRow> usage = usage7d();
         // 「有几个 agent 在靠兜底」——这一格不加，默认模型的卡片上会出现
@@ -392,5 +438,30 @@ public class ModelAdminService {
 
     private static String blankToDash(String value) {
         return blank(value) ? "未设置" : value;
+    }
+
+    private void applyAccess(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ModelEntity> query,
+            DataRoleAccessService.AccessSnapshot access) {
+        if (access.superAdmin()) {
+            return;
+        }
+        Set<String> granted = authorization.grantedKeys(access, DataRoleResourceType.MODEL);
+        String username = authorization.username(access);
+        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(wrapper -> {
+            if (username != null && !username.isBlank()) {
+                wrapper.eq(ModelEntity::getCreatedBy, username);
+            }
+            if (granted != null && !granted.isEmpty()) {
+                if (username != null && !username.isBlank()) {
+                    wrapper.or();
+                }
+                wrapper.in(ModelEntity::getModelKey, granted);
+            }
+        });
     }
 }

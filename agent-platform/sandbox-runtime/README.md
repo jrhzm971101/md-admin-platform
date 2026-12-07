@@ -3,7 +3,7 @@
 This Java 21 image implements the AgentScope Kubernetes sandbox runtime contract:
 
 For the complete build/deploy/upgrade/rollback runbook, see
-[`../docs/develop/2026-12-05_agent-sandbox-java21-sop.md`](../docs/develop/2026-12-05_agent-sandbox-java21-sop.md).
+[`../../docs/changelog/agent/2026-12-05_agent-sandbox-java21-sop.md`](../../docs/changelog/agent/2026-12-05_agent-sandbox-java21-sop.md).
 
 - `GET /capabilities`
 - `POST /execute`

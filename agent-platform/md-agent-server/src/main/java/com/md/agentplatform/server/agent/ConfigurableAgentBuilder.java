@@ -400,7 +400,7 @@ public class ConfigurableAgentBuilder {
      *
      * <p>下面三条额外路由是 REMOTE 模式下必须补的：官方内置路由只覆盖 10 个固定前缀，
      * 落在这三条路径上的写入会<b>绕过 KV 直接写本地盘</b>，形成"一半在库、一半在盘"的分裂视图。
-     * 逐条理由与完整映射表见 docs/develop/2026-09-23_harness-workspace-to-mysql.md。
+     * 逐条理由与完整映射表见 docs/changelog/agent/2026-09-23_harness-workspace-to-mysql.md。
      */
     private void applyFilesystem(HarnessAgent.Builder builder, AgentDefinition def) {
         if (sandboxProperties.isEnabled()) {

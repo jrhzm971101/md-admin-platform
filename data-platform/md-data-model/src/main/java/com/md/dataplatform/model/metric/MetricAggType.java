@@ -35,7 +35,7 @@ public enum MetricAggType {
      * <p>这是默认值而非定论：快照型与流量型的区分是语义判断（在贷余额不该求和、
      * 交易总额该求和），两者单位可能完全一样，光看分类推不出来。
      * 因此推导结果只用于让草稿有个合理起点，发布前必须由大数据团队复核 ——
-     * 见 docs/db/md_data.sql 文件头的 [2]。
+     * 见 docs/data/db/md_data.sql 文件头的 [2]。
      */
     public static MetricAggType derive(IndicatorKind kind, String unit) {
         if (kind == IndicatorKind.STATE) {

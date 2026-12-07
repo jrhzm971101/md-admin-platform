@@ -3,6 +3,7 @@ package com.md.agentplatform.controller.channel;
 import com.md.agentplatform.model.channel.model.ChannelPropertySpec;
 import com.md.agentplatform.model.channel.request.ChannelUpsertRequest;
 import com.md.agentplatform.model.channel.response.ChannelView;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.common.request.PublishRequest;
 import com.md.agentplatform.model.common.request.RollbackRequest;
 import com.md.agentplatform.server.channel.ChannelRuntime;
@@ -16,7 +17,10 @@ import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.channel.entity.ChannelEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.common.PageQuery;
+import com.md.agentplatform.server.controlplane.store.mapper.ChannelMapper;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -30,6 +34,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
@@ -97,6 +102,9 @@ public class ChannelController {
     @Autowired
     private DataRoleAccessService authorization;
 
+    @Autowired
+    private ChannelMapper channelMapper;
+
     // ==================================================================================
     // 读
     // ==================================================================================
@@ -108,20 +116,66 @@ public class ChannelController {
      * 而不是"每个渠道查一次绑定"—— 渠道数量是个位数，但 N+1 的写法会随渠道数线性变慢。
      */
     @GetMapping
-    public List<ChannelView> list(@AuthenticationPrincipal Jwt jwt) {
+    public PageResult<ChannelView> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String channelType,
+            @RequestParam(required = false) String kind,
+            @RequestParam(required = false) String runState,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        PageQuery pageQuery = PageQuery.of(page, size);
         DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-        Map<String, ChannelRuntimeStatus> runtime = channelRuntime.statuses().stream()
-                .collect(Collectors.toMap(ChannelRuntimeStatus::channelId, status -> status));
-        List<ChannelView> rows = new ArrayList<>();
-        for (ChannelDefinitionBundle bundle : store.loadAllChannelBundles()) {
-            ChannelEntity channel = bundle.channel();
-            if (authorization.canAccess(
-                    access, DataRoleResourceType.CHANNEL,
-                    channel.getChannelId(), channel.getCreatedBy())) {
-                rows.add(view(bundle, runtime.get(channel.getChannelId()), true));
+        List<ChannelRuntimeStatus> statuses = channelRuntime.statuses();
+        var query = Wrappers.<ChannelEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(ChannelEntity::getChannelId, keyword.trim())
+                        .or().like(ChannelEntity::getDisplayName, keyword.trim())
+                        .or().like(ChannelEntity::getDescription, keyword.trim()))
+                .eq(channelType != null && !channelType.isBlank(),
+                        ChannelEntity::getChannelType,
+                        channelType == null ? null : channelType.trim());
+        if (kind != null && !kind.isBlank()) {
+            Set<String> matchingTypes = typeRegistry.descriptors().stream()
+                    .filter(descriptor -> kind.equalsIgnoreCase(String.valueOf(descriptor.kind())))
+                    .map(ChannelTypeDescriptor::typeId)
+                    .collect(Collectors.toSet());
+            if (matchingTypes.isEmpty()) {
+                query.apply("1 = 0");
+            } else {
+                query.in(ChannelEntity::getChannelType, matchingTypes);
             }
         }
-        return rows;
+        if (runState != null && !runState.isBlank()) {
+            Set<String> matchingIds = statuses.stream()
+                    .filter(status -> switch (runState.toLowerCase()) {
+                        case "trouble" -> status.error() != null;
+                        case "up" -> status.started() && status.alive();
+                        case "down" -> !status.started();
+                        default -> true;
+                    })
+                    .map(ChannelRuntimeStatus::channelId)
+                    .collect(Collectors.toSet());
+            if (matchingIds.isEmpty()) {
+                query.apply("1 = 0");
+            } else {
+                query.in(ChannelEntity::getChannelId, matchingIds);
+            }
+        }
+        applyAccess(query, access);
+        long total = channelMapper.selectCount(query);
+        List<ChannelEntity> entities = channelMapper.selectList(query
+                .orderByDesc(ChannelEntity::getUpdatedAtMs)
+                .orderByAsc(ChannelEntity::getChannelId)
+                .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+        Map<String, ChannelRuntimeStatus> runtime = statuses.stream()
+                .collect(Collectors.toMap(ChannelRuntimeStatus::channelId, status -> status));
+        List<ChannelView> rows = entities.stream()
+                .map(channel -> store.loadChannelBundle(channel.getChannelId()))
+                .filter(bundle -> bundle != null)
+                .map(bundle -> view(bundle, runtime.get(bundle.channel().getChannelId()), true))
+                .toList();
+        return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
     }
 
     /**
@@ -300,9 +354,22 @@ public class ChannelController {
     @PostMapping("/reload-all")
     public ResponseEntity<?> reloadAll(@AuthenticationPrincipal Jwt jwt) {
         ManagedGateway gateway = channelRuntime.applyAll();
+        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+        var query = Wrappers.<ChannelEntity>lambdaQuery();
+        applyAccess(query, access);
+        List<ChannelEntity> entities = channelMapper.selectList(query
+                .orderByDesc(ChannelEntity::getUpdatedAtMs)
+                .orderByAsc(ChannelEntity::getChannelId));
+        Map<String, ChannelRuntimeStatus> runtime = channelRuntime.statuses().stream()
+                .collect(Collectors.toMap(ChannelRuntimeStatus::channelId, status -> status));
+        List<ChannelView> channels = entities.stream()
+                .map(channel -> store.loadChannelBundle(channel.getChannelId()))
+                .filter(bundle -> bundle != null)
+                .map(bundle -> view(bundle, runtime.get(bundle.channel().getChannelId()), true))
+                .toList();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("gateway", gateway);
-        response.put("channels", list(jwt));
+        response.put("channels", channels);
         return ResponseEntity.ok(response);
     }
 
@@ -400,6 +467,31 @@ public class ChannelController {
     /** 审计字段的操作者；缺省 console（与 {@code ResourceController} 同一约定）。 */
     private static String operator(String raw) {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
+    }
+
+    private void applyAccess(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ChannelEntity> query,
+            DataRoleAccessService.AccessSnapshot access) {
+        if (access.superAdmin()) {
+            return;
+        }
+        Set<String> granted = authorization.grantedKeys(access, DataRoleResourceType.CHANNEL);
+        String username = authorization.username(access);
+        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(wrapper -> {
+            if (username != null && !username.isBlank()) {
+                wrapper.eq(ChannelEntity::getCreatedBy, username);
+            }
+            if (granted != null && !granted.isEmpty()) {
+                if (username != null && !username.isBlank()) {
+                    wrapper.or();
+                }
+                wrapper.in(ChannelEntity::getChannelId, granted);
+            }
+        });
     }
 
     // ==================================================================================

@@ -13,7 +13,7 @@ import java.util.List;
  * 指标被哪些启用中的规则引用（{@code alert_rule_condition} ⋈ {@code alert_rule}）。
  *
  * <p>为什么不放在 {@code IndicatorRepository} 里写：这两张表是告警规则模块的地盘，
- * 规则模块落地后很可能整体替换掉它们（见 docs/db/md_data.sql 第九节的边界声明）。
+ * 规则模块落地后很可能整体替换掉它们（见 docs/data/db/md_data.sql 第九节的边界声明）。
  * 把 SQL 单独关在一个 mapper 里，替换时只需要改这一个文件。
  *
  * <p>停用的规则不算引用：它不参与评估，指标消失也不会让它算错数。

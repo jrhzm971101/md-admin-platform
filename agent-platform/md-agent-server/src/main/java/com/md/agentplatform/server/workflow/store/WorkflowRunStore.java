@@ -55,7 +55,9 @@ public interface WorkflowRunStore {
      * 而带节点意味着 N+1 次查询（每次执行再查一遍节点表），这些数据在列表页一个都不显示。
      * 需要看明细时页面会再请求一次 run 详情。
      */
-    List<WorkflowRunEntity> findRecent(String workflowKey, int limit);
+    List<WorkflowRunEntity> findRecent(String workflowKey, int limit, int offset);
+
+    long countRecent(String workflowKey);
 
     // ==================== node ====================
 

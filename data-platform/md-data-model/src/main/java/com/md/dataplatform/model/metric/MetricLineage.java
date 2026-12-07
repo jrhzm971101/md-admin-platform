@@ -10,7 +10,7 @@ import java.io.Serializable;
 /**
  * 指标血缘节点（{@code md-data-platform.metric_lineage}）。
  *
- * <p>两类来源，语义分开（详见 {@code docs/db/md_data.sql} 第六节）：
+ * <p>两类来源，语义分开（详见 {@code docs/data/db/md_data.sql} 第六节）：
  * {@code direction=UPSTREAM 且 nodeType=VIEW} 的那一行是平台自动维护的
  * （= {@code MetricDef.srcTable}，值的物理来源）；其余行由数据团队登记，平台不猜、也不覆盖。
  *

@@ -12,6 +12,7 @@ import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.model.ModelAdminService;
 import com.md.agentplatform.model.resource.response.ModelViews;
+import com.md.agentplatform.model.common.response.PageResult;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -91,14 +93,17 @@ public class ModelController {
     // ==================================================================================
 
     @GetMapping
-    public Mono<List<ModelViews.ModelRow>> list(@AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return modelAdmin.list().stream()
-                    .filter(row -> authorization.canAccess(
-                            access, DataRoleResourceType.MODEL, row.modelKey(), row.createdBy()))
-                    .toList();
-        });
+    public Mono<PageResult<ModelViews.ModelRow>> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean enabled,
+            @RequestParam(required = false) Boolean isDefault,
+            @RequestParam(required = false) String purpose,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return blocking(() -> modelAdmin.listPage(
+                jwt, keyword, enabled, isDefault, purpose, status, page, size));
     }
 
     @GetMapping("/defaults")

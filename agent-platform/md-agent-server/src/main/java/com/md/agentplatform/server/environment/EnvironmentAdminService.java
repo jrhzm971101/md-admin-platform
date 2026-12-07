@@ -4,6 +4,8 @@ package com.md.agentplatform.server.environment;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentDetail;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentRow;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.BoundGroup;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.BoundInstance;
 import com.md.agentplatform.model.environment.request.EnvironmentGroupSaveRequest;
@@ -90,6 +92,48 @@ public class EnvironmentAdminService {
 
     /** 环境列表。每行带"每个分组的状态 + 完整度"，全部由模板与值算出来，没有一处写死。 */
     public List<EnvironmentRow> list() {
+        return toRows(store.listEnvironments());
+    }
+
+    public PageResult<EnvironmentRow> listPage(
+            String keyword, String completeness, int page, int size,
+            Set<String> grantedKeys, boolean superAdmin) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        if (completeness != null && !completeness.isBlank()
+                && !"all".equalsIgnoreCase(completeness)) {
+            List<EnvironmentRow> filtered = toRows(store.listEnvironments()).stream()
+                    .filter(row -> superAdmin || grantedKeys != null
+                            && grantedKeys.contains(row.envCode()))
+                    .filter(row -> keyword == null || keyword.isBlank()
+                            || (row.envCode() + " " + row.displayName() + " "
+                            + (row.description() == null ? "" : row.description()))
+                            .toLowerCase().contains(keyword.trim().toLowerCase()))
+                    .filter(row -> completeness.equalsIgnoreCase(completenessOf(row)))
+                    .toList();
+            int from = Math.min(pageQuery.offset(), filtered.size());
+            int to = Math.min(from + pageQuery.size(), filtered.size());
+            return PageResult.of(
+                    filtered.subList(from, to), filtered.size(),
+                    pageQuery.page(), pageQuery.size());
+        }
+        long total = store.countEnvironments(keyword, grantedKeys, superAdmin);
+        List<EnvironmentRow> rows = toRows(store.listEnvironments(
+                keyword, grantedKeys, superAdmin, pageQuery.size(), pageQuery.offset()));
+        return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
+    }
+
+    private static String completenessOf(EnvironmentRow row) {
+        if (row.groups().isEmpty()
+                || row.groups().stream().allMatch(group -> "EMPTY".equals(group.status()))) {
+            return "empty";
+        }
+        if (row.groups().stream().anyMatch(group -> "PARTIAL".equals(group.status()))) {
+            return "partial";
+        }
+        return "full";
+    }
+
+    private List<EnvironmentRow> toRows(List<EnvironmentEntity> environments) {
         List<EnvGroupEntity> groups = catalog.listGroups();
         Map<String, List<EnvGroupKeyEntity>> keysByGroup = new LinkedHashMap<>();
         for (EnvGroupEntity group : groups) {
@@ -97,7 +141,7 @@ public class EnvironmentAdminService {
         }
 
         List<EnvironmentRow> rows = new ArrayList<>();
-        for (EnvironmentEntity env : catalog.listEnvironments()) {
+        for (EnvironmentEntity env : environments) {
             List<GroupState> states = new ArrayList<>();
             int ready = 0;
             int required = 0;

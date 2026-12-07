@@ -36,7 +36,7 @@ import java.util.Optional;
  * 「编辑时哪些列不许写」不是靠这里少传一个字段来实现的，而是写在实体的字段策略上
  * （见 {@link MetricDef} 的字段说明）—— 少传字段是运气，字段策略是约束。
  *
- * <p>表结构与设计取舍见 docs/db/indicator_dict.md；DDL 见 docs/db/md_data.sql。
+ * <p>表结构与设计取舍见 docs/data/db/indicator_dict.md；DDL 见 docs/data/db/md_data.sql。
  */
 @Repository
 public class IndicatorRepository {

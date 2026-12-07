@@ -3,6 +3,8 @@ package com.md.agentplatform.server.dataaccess;
 import com.md.agentplatform.model.dataaccess.request.DataRoleUpsertRequest;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.dataaccess.response.DataRoleViews;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.server.common.PageQuery;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.server.agent.ToolCatalog;
@@ -85,6 +87,27 @@ public class DataRoleAdminService {
                 Wrappers.<DataRoleEntity>lambdaQuery()
                         .orderByDesc(DataRoleEntity::getUpdatedAtMs)
                         .orderByAsc(DataRoleEntity::getRoleKey));
+        return toViews(roles);
+    }
+
+    public PageResult<DataRoleViews.RoleView> listPage(
+            String keyword, int page, int size) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        var query = Wrappers.<DataRoleEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(DataRoleEntity::getRoleKey, keyword.trim())
+                        .or().like(DataRoleEntity::getDisplayName, keyword.trim())
+                        .or().like(DataRoleEntity::getDescription, keyword.trim()));
+        long total = roleMapper.selectCount(query);
+        List<DataRoleEntity> roles = roleMapper.selectList(query
+                .orderByDesc(DataRoleEntity::getUpdatedAtMs)
+                .orderByAsc(DataRoleEntity::getRoleKey)
+                .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+        return PageResult.of(
+                toViews(roles), total, pageQuery.page(), pageQuery.size());
+    }
+
+    private List<DataRoleViews.RoleView> toViews(List<DataRoleEntity> roles) {
         if (roles.isEmpty()) {
             return List.of();
         }

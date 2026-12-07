@@ -447,6 +447,61 @@ public class AgentTraceRegistry {
         return topUpFromStore(hot, limit);
     }
 
+    /**
+     * 列表页分页查询。有归档存储时由数据库完成筛选、计数与 LIMIT；只有纯内存模式才退化为
+     * 内存筛选。这样列表页不会因为"先取最近 N 条再在 Java 里分页"而漏掉更早的数据。
+     */
+    public List<AgentTraceRun> page(
+            String keyword, String status, String agentName,
+            Long fromMs, Long toMs, int limit, int offset) {
+        if (traceStore != null) {
+            return traceStore.findPage(keyword, status, agentName, fromMs, toMs, limit, offset);
+        }
+        return recentInMemory(Integer.MAX_VALUE).stream()
+                .filter(run -> matchesFilter(run, keyword, status, agentName, fromMs, toMs))
+                .skip(Math.max(0, offset))
+                .limit(Math.max(1, limit))
+                .toList();
+    }
+
+    public long count(
+            String keyword, String status, String agentName, Long fromMs, Long toMs) {
+        if (traceStore != null) {
+            return traceStore.countPage(keyword, status, agentName, fromMs, toMs);
+        }
+        return recentInMemory(Integer.MAX_VALUE).stream()
+                .filter(run -> matchesFilter(run, keyword, status, agentName, fromMs, toMs))
+                .count();
+    }
+
+    private static boolean matchesFilter(
+            AgentTraceRun run, String keyword, String status,
+            String agentName, Long fromMs, Long toMs) {
+        if (status != null && !status.isBlank() && !status.equalsIgnoreCase(run.getStatus())) {
+            return false;
+        }
+        if (agentName != null && !agentName.isBlank() && !agentName.equals(run.getAgentName())) {
+            return false;
+        }
+        if (fromMs != null && run.getStartedAtMs() < fromMs) {
+            return false;
+        }
+        if (toMs != null && run.getStartedAtMs() > toMs) {
+            return false;
+        }
+        if (keyword == null || keyword.isBlank()) {
+            return true;
+        }
+        String search = keyword.trim().toLowerCase();
+        return containsIgnoreCase(run.getRunId(), search)
+                || containsIgnoreCase(run.getAgentName(), search)
+                || containsIgnoreCase(run.getSessionId(), search);
+    }
+
+    private static boolean containsIgnoreCase(String value, String search) {
+        return value != null && value.toLowerCase().contains(search);
+    }
+
     /** 纯内存的最近 N 条（Step 1 的实现，原样保留）。 */
     private List<AgentTraceRun> recentInMemory(int limit) {
         List<String> ids = new ArrayList<>(order);

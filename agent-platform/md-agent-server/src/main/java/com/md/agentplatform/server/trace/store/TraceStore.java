@@ -44,6 +44,55 @@ public interface TraceStore extends TraceRowWriter {
     /** 最近 limit 次 run，新的在前；<b>不含事件</b>（原因见类注释第二节）。 */
     List<AgentTraceRun> findRecent(int limit);
 
+    /**
+     * 列表页查询。筛选、排序、LIMIT 全部在存储层完成，避免先拉全量再在内存里分页。
+     */
+    default List<AgentTraceRun> findPage(
+            String keyword, String status, String agentName,
+            Long fromMs, Long toMs, int limit, int offset) {
+        return findRecent(Math.max(1, limit + Math.max(0, offset))).stream()
+                .filter(run -> matches(run, keyword, status, agentName, fromMs, toMs))
+                .skip(Math.max(0, offset))
+                .limit(Math.max(1, limit))
+                .toList();
+    }
+
+    /** 与 {@link #findPage} 使用完全相同的筛选条件。 */
+    default long countPage(
+            String keyword, String status, String agentName, Long fromMs, Long toMs) {
+        return findRecent(Integer.MAX_VALUE).stream()
+                .filter(run -> matches(run, keyword, status, agentName, fromMs, toMs))
+                .count();
+    }
+
     /** 删除开始时间早于 cutoffMs 的 run 及其事件，返回删除的 run 行数。<=0 表示不清理。 */
     int deleteOlderThan(long cutoffMs);
+
+    private static boolean matches(
+            AgentTraceRun run, String keyword, String status,
+            String agentName, Long fromMs, Long toMs) {
+        if (status != null && !status.isBlank() && !status.equalsIgnoreCase(run.getStatus())) {
+            return false;
+        }
+        if (agentName != null && !agentName.isBlank() && !agentName.equals(run.getAgentName())) {
+            return false;
+        }
+        if (fromMs != null && run.getStartedAtMs() < fromMs) {
+            return false;
+        }
+        if (toMs != null && run.getStartedAtMs() > toMs) {
+            return false;
+        }
+        if (keyword == null || keyword.isBlank()) {
+            return true;
+        }
+        String search = keyword.trim().toLowerCase();
+        return contains(run.getRunId(), search)
+                || contains(run.getAgentName(), search)
+                || contains(run.getSessionId(), search);
+    }
+
+    private static boolean contains(String value, String search) {
+        return value != null && value.toLowerCase().contains(search);
+    }
 }

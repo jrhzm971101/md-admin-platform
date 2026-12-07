@@ -6,6 +6,7 @@ import com.md.agentplatform.model.schedule.request.ScheduleRunNowRequest;
 import com.md.agentplatform.model.schedule.response.AgentScheduleRunPage;
 import com.md.agentplatform.model.schedule.response.AgentScheduleValidationView;
 import com.md.agentplatform.model.schedule.response.AgentScheduleView;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import com.md.agentplatform.server.schedule.ScheduleAdminService;
@@ -51,19 +52,24 @@ public class ScheduleController {
     }
 
     @GetMapping
-    public Mono<List<AgentScheduleView>> list(
+    public Mono<PageResult<AgentScheduleView>> list(
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String state,
-            @RequestParam(required = false) String agentName) {
+            @RequestParam(required = false) String agentName,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
         return blocking(() -> {
             authorization.requirePermission(jwt, "agent:use");
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return schedules.list(keyword, state, agentName).stream()
-                    .filter(row -> authorization.canAccess(
-                            access, DataRoleResourceType.SCHEDULE,
-                            row.scheduleKey(), row.createdBy()))
-                    .toList();
+            return schedules.listPage(
+                    keyword,
+                    state,
+                    agentName,
+                    page,
+                    size,
+                    authorization.grantedKeys(access, DataRoleResourceType.SCHEDULE),
+                    access.superAdmin() ? null : authorization.username(access));
         });
     }
 
@@ -217,7 +223,7 @@ public class ScheduleController {
     public Mono<AgentScheduleRunPage> runs(
             @PathVariable String scheduleKey,
             @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(defaultValue = "10") int limit,
             @RequestParam(defaultValue = "0") int offset,
             @AuthenticationPrincipal Jwt jwt) {
         return blocking(() -> {

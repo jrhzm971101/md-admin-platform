@@ -14,24 +14,27 @@ md-admin-platform/
 ├── agent-platform/                            业务平台①后端
 ├── data-platform/                             业务平台②(骨架就绪:md-data-bootstrap/server/model)
 ├── personnel-platform/                        人事/管理平台③:用户、成员、角色、权限
-├── docs/                                      项目文档唯一总入口与分类导航
-└── .docs/
-    ├── ARCHITECTURE.md                        架构与约定
-    ├── deploy/k8s/                            四个服务的 Deployment/Service 清单
-    └── db/md_iam.sql                          md-iam 中心库 DDL
+└── docs/                                      项目文档唯一总入口
+    ├── architecture/                          架构与长期技术模型
+    ├── agent/                                 Agent 设计与历史资料
+    ├── data/                                  Data 契约、字典与 ES
+    ├── deployment/                            部署说明与历史清单
+    ├── database/                              当前 DDL 与迁移说明
+    ├── operations/                            运维、可观测与验收
+    └── changelog/                             按日期记录的实现历史
 ```
 
 ## 文档入口
 
 项目文档统一从 [docs/README.md](docs/README.md) 开始：
 
-- [Agent 平台文档导航](docs/agent-platform.md)
-- [部署与可观测](docs/operations.md)
-- [验收与测试](docs/acceptance.md)
-- [文档管理规范](docs/DOCUMENTATION.md)
+- [Agent 平台文档导航](docs/agent/README.md)
+- [部署与可观测](docs/operations/README.md)
+- [验收与测试](docs/operations/acceptance.md)
+- [文档管理规范](docs/contributing/documentation.md)
 
-`.docs/`、`agent-platform/docs/` 和 `data-platform/docs/` 继续作为领域文档路径保留，
-但新增和查找文档统一以根级 `docs/` 为入口。
+所有长期维护的文档统一位于根级 `docs/`。各模块根目录只保留解释
+构建、运行和模块边界的 `README.md`。
 
 ## 构建 / 运行
 
@@ -86,7 +89,7 @@ dataId 就是 `spring.application.name`,四个服务一个写法,由 bootstrap.y
 
 > 真实 `application.yml`、本地 `.env.local`、JWT 私钥和 K8s Secret 不进入 Git。
 > 本地运行时请从 Nacos、环境变量或部署环境注入配置；示例值参考现有的
-> `application.example.yml`、模块配置说明与 `.docs/deploy/k8s/`。
+> `application.example.yml`、模块配置说明与 `deploy/demo/k8s/`。
 
 ## 环境选择(local / prod)
 
@@ -96,7 +99,7 @@ dataId 就是 `spring.application.name`,四个服务一个写法,由 bootstrap.y
   `java -jar` 直接能起,不依赖任何中间件。
 - **`SPRING_PROFILES_ACTIVE=prod`**:由 bootstrap.yml 里 `on-profile: prod` 那一段打开 Nacos,
   做两件事:注册自己 + 拉 `<服务名>.yaml` 覆盖本地 `application.yml`。
-  k8s 清单里就是这么设的(见 `.docs/deploy/k8s/`)。
+  k8s 清单里就是这么设的(见 `deploy/demo/k8s/`)。
 
 ⚠️ **k8s 清单里的 `env` 优先级高于 Nacos 上的配置**(已实测)。要把某个值交给 Nacos 管,
 得先把清单里对应的那行 env 删掉;只改 Nacos 而 env 还在,是不会有任何反应的。
@@ -111,7 +114,7 @@ dataId 就是 `spring.application.name`,四个服务一个写法,由 bootstrap.y
 资源级授权落各业务平台自身(方法级 `@PreAuthorize`),md-iam 只做认证与平台成员判定。
 
 完整的多角色、权限码、JWT claims、资源级授权和管理员审批设计见
-[`.docs/RBAC.md`](.docs/RBAC.md)。
+[`docs/security/rbac.md`](docs/security/rbac.md)。
 
 Personnel RBAC 页面位于独立前端仓库的 `personnel-web`，部署路径为 `/personnel/`，
 复用门户登录态，不单独提供登录页。

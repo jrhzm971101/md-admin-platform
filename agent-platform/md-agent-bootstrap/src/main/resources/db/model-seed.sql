@@ -42,7 +42,7 @@
 --
 -- 执行：mysql -h106.53.145.158 -P30306 -uroot -p md-agent-platform < model-seed.sql
 --   （本项目当前没有 mysql CLI，是用一次性 JDBC 探针执行的，
---     见 docs/develop/2026-09-23_control-plane-model-and-overview.md）
+--     见 docs/changelog/agent/2026-09-23_control-plane-model-and-overview.md）
 -- =====================================================================================
 
 INSERT INTO `md_model`

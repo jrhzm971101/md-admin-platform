@@ -183,6 +183,45 @@ public class MyBatisTraceStore implements TraceStore {
         return runs;
     }
 
+    @Override
+    public List<AgentTraceRun> findPage(
+            String keyword, String status, String agentName,
+            Long fromMs, Long toMs, int limit, int offset) {
+        int size = Math.max(1, Math.min(limit, MAX_RECENT));
+        int safeOffset = Math.max(0, offset);
+        List<AgentRunEntity> rows = runMapper.selectList(queryPage(
+                keyword, status, agentName, fromMs, toMs)
+                .orderByDesc(AgentRunEntity::getStartedAtMs)
+                .orderByDesc(AgentRunEntity::getRunId)
+                .last("LIMIT " + size + " OFFSET " + safeOffset));
+        List<AgentTraceRun> runs = new ArrayList<>(rows.size());
+        for (AgentRunEntity row : rows) {
+            runs.add(toDomain(row, List.of()));
+        }
+        return runs;
+    }
+
+    @Override
+    public long countPage(
+            String keyword, String status, String agentName, Long fromMs, Long toMs) {
+        return runMapper.selectCount(queryPage(keyword, status, agentName, fromMs, toMs));
+    }
+
+    private LambdaQueryWrapper<AgentRunEntity> queryPage(
+            String keyword, String status, String agentName, Long fromMs, Long toMs) {
+        return Wrappers.<AgentRunEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(AgentRunEntity::getRunId, keyword.trim())
+                        .or().like(AgentRunEntity::getAgentName, keyword.trim())
+                        .or().like(AgentRunEntity::getSessionId, keyword.trim()))
+                .eq(status != null && !status.isBlank(),
+                        AgentRunEntity::getStatus, status == null ? null : status.trim())
+                .eq(agentName != null && !agentName.isBlank(),
+                        AgentRunEntity::getAgentName, agentName == null ? null : agentName.trim())
+                .ge(fromMs != null, AgentRunEntity::getStartedAtMs, fromMs)
+                .le(toMs != null, AgentRunEntity::getStartedAtMs, toMs);
+    }
+
     /** 某个 run 的全部事件，按 seq 升序 —— 顺序即前端事件流的顺序。 */
     private List<AgentRunEventEntity> loadEvents(String runId) {
         return eventMapper.selectList(Wrappers.<AgentRunEventEntity>lambdaQuery()

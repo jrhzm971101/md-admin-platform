@@ -2,6 +2,7 @@ package com.md.agentplatform.server.resource;
 
 import com.md.agentplatform.model.resource.request.SkillDocument;
 import com.md.agentplatform.model.resource.response.SkillDetail;
+import com.md.agentplatform.model.common.response.PageResult;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
@@ -15,6 +16,10 @@ import java.util.List;
 public interface SkillAdminService {
 
     Mono<List<SkillMetaEntity>> list(Jwt jwt);
+
+    Mono<PageResult<SkillMetaEntity>> listPage(
+            Jwt jwt, String keyword, String status, String ownerAgent,
+            boolean orphan, int page, int size);
 
     Mono<SkillDetail> get(String name);
 

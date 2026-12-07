@@ -73,20 +73,20 @@ class AgentTraceControllerTest {
         AgentTraceRun run = run();
         registry.finish(run, AgentTraceRun.STATUS_DONE, 10, 20, 6, null, Map.of());
 
-        client.get().uri("/api/traces?limit=10")
+        client.get().uri("/api/traces?page=1&size=10")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$[0].runId").isEqualTo(run.getRunId())
+                .jsonPath("$.items[0].runId").isEqualTo(run.getRunId())
                 // 前端字段叫 agentId，后端内部叫 agentName —— 这层翻译必须在这里做完
-                .jsonPath("$[0].agentId").isEqualTo("t_agent")
-                .jsonPath("$[0].sessionId").isEqualTo("s1")
+                .jsonPath("$.items[0].agentId").isEqualTo("t_agent")
+                .jsonPath("$.items[0].sessionId").isEqualTo("s1")
                 // 前端状态词表是 running | success | failed | pending，后端是 DONE / ERROR / RUNNING
-                .jsonPath("$[0].status").isEqualTo("success")
-                .jsonPath("$[0].tone").isEqualTo("ok")
-                .jsonPath("$[0].tokens").isEqualTo(30)
+                .jsonPath("$.items[0].status").isEqualTo("success")
+                .jsonPath("$.items[0].tone").isEqualTo("ok")
+                .jsonPath("$.items[0].tokens").isEqualTo(30)
                 // 时间必须是 ISO-8601，前端直接 Date.parse
-                .jsonPath("$[0].startedAt").value(org.hamcrest.Matchers.matchesPattern(
+                .jsonPath("$.items[0].startedAt").value(org.hamcrest.Matchers.matchesPattern(
                         "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"));
     }
 
@@ -98,8 +98,8 @@ class AgentTraceControllerTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$[0].status").isEqualTo("running")
-                .jsonPath("$[0].tone").isEqualTo("run");
+                .jsonPath("$.items[0].status").isEqualTo("running")
+                .jsonPath("$.items[0].tone").isEqualTo("run");
     }
 
     @Test
@@ -255,7 +255,8 @@ class AgentTraceControllerTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$.length()").isEqualTo(0);
+                .jsonPath("$.total").isEqualTo(0)
+                .jsonPath("$.items.length()").isEqualTo(0);
     }
 
     // ==================== SSE：增量推送（Step 3） ====================

@@ -27,7 +27,7 @@ spring:
       config:
         enabled: false
 ---
-# prod：走 Nacos。k8s 里 SPRING_PROFILES_ACTIVE=prod，见 .docs/deploy/k8s/30-data-platform.yaml。
+# prod：走 Nacos。k8s 里 SPRING_PROFILES_ACTIVE=prod，见 deploy/demo/k8s/20-apps.yaml。
 spring:
   config:
     activate:

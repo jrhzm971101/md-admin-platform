@@ -50,7 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <pre>
  *   MD_DATA_IT=true mvn -o test -Dtest=RepositoryIT -pl md-data-server
  * </pre>
- * 需要目标库里已经执行过 {@code docs/db/md_data.sql}。连接串取自 MYSQL_HOST / MYSQL_PORT /
+ * 需要目标库里已经执行过 {@code docs/data/db/md_data.sql}。连接串取自 MYSQL_HOST / MYSQL_PORT /
  * MD_DATA_DB / MYSQL_USERNAME / MYSQL_PASSWORD，默认值与 {@code application.yml} 一致
  * （与 agent-platform 同一台 MySQL）。
  *

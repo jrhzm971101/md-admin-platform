@@ -1,0 +1,101 @@
+package com.md.agentplatform.server.workspace;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.md.agentplatform.model.workspace.response.WorkspaceRuntimeViews;
+import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandboxState;
+import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
+import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotClient;
+import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotSpec;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class WorkspaceRuntimeServiceTest {
+
+    @Test
+    void listsAndReadsOnlyRuntimeFilesFromTosArchive() throws Exception {
+        byte[] archive = archive(
+                "./MEMORY.md", "# memory\nlatest fact",
+                "./memory/session.md", "session detail",
+                "./memory/topics/plan.md", "nested",
+                "./AGENTS.md", "must not be visible");
+
+        List<WorkspaceRuntimeViews.EntryRow> root = WorkspaceRuntimeService.listArchive(
+                new ByteArrayInputStream(archive), "");
+        assertThat(root).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("memory", "MEMORY.md");
+        assertThat(root).allMatch(WorkspaceRuntimeViews.EntryRow::readOnly);
+
+        List<WorkspaceRuntimeViews.EntryRow> memory = WorkspaceRuntimeService.listArchive(
+                new ByteArrayInputStream(archive), "memory");
+        assertThat(memory).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("memory/topics", "memory/session.md");
+
+        WorkspaceRuntimeService.ArchiveFile file = WorkspaceRuntimeService.readArchiveFile(
+                new ByteArrayInputStream(archive), "MEMORY.md");
+        assertThat(file.content()).isEqualTo("# memory\nlatest fact");
+        assertThat(file.truncated()).isFalse();
+    }
+
+    @Test
+    void rejectsArchivePathTraversal() {
+        assertThat(WorkspaceRuntimeService.archivePath("./memory/../../secret")).isNull();
+        assertThat(WorkspaceRuntimeService.archivePath("../secret")).isNull();
+        assertThat(WorkspaceRuntimeService.archivePath(".env")).isNull();
+    }
+
+    @Test
+    void readsSnapshotPointerFromFrameworkSandboxState() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.findAndRegisterModules();
+        mapper.registerModule(new HarnessSandboxJacksonModule());
+        DockerSandboxState state = new DockerSandboxState();
+        state.setSessionId("sandbox-session");
+        state.setSnapshot(new RemoteSnapshotSpec(new NoopRemoteClient()).build("tos-snapshot-42"));
+
+        String json = mapper.writeValueAsString(state);
+
+        assertThat(WorkspaceRuntimeService.snapshotIdFromState(mapper, json))
+                .isEqualTo("tos-snapshot-42");
+    }
+
+    private static byte[] archive(String... namesAndBodies) throws Exception {
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             TarArchiveOutputStream tar = new TarArchiveOutputStream(output)) {
+            for (int i = 0; i < namesAndBodies.length; i += 2) {
+                byte[] body = namesAndBodies[i + 1].getBytes(StandardCharsets.UTF_8);
+                TarArchiveEntry entry = new TarArchiveEntry(namesAndBodies[i]);
+                entry.setSize(body.length);
+                tar.putArchiveEntry(entry);
+                tar.write(body);
+                tar.closeArchiveEntry();
+            }
+            tar.finish();
+            return output.toByteArray();
+        }
+    }
+
+    private static final class NoopRemoteClient implements RemoteSnapshotClient {
+        @Override
+        public void upload(String snapshotId, InputStream data) {
+        }
+
+        @Override
+        public InputStream download(String snapshotId) {
+            return InputStream.nullInputStream();
+        }
+
+        @Override
+        public boolean exists(String snapshotId) {
+            return true;
+        }
+    }
+}

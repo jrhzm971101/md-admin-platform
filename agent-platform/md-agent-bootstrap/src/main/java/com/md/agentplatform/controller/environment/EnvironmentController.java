@@ -6,6 +6,7 @@ import com.md.agentplatform.server.environment.EnvironmentCatalog;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentRow;
 import com.md.agentplatform.model.environment.request.EnvironmentGroupSaveRequest;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.GroupTemplate;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.InstanceDetail;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.InstanceRow;
 import com.md.agentplatform.model.environment.request.EnvironmentInstanceSaveRequest;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -95,13 +97,21 @@ public class EnvironmentController {
     // ==================================================================================
 
     @GetMapping("/environments")
-    public Mono<List<EnvironmentRow>> list(@AuthenticationPrincipal Jwt jwt) {
+    public Mono<PageResult<EnvironmentRow>> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String completeness,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
         return blocking(() -> {
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return admin.list().stream()
-                    .filter(row -> authorization.canAccess(
-                            access, DataRoleResourceType.ENVIRONMENT, row.envCode(), null))
-                    .toList();
+            return admin.listPage(
+                    keyword,
+                    completeness,
+                    page,
+                    size,
+                    authorization.grantedKeys(access, DataRoleResourceType.ENVIRONMENT),
+                    access.superAdmin());
         });
     }
 

@@ -6,6 +6,7 @@ import com.md.agentplatform.model.common.request.RollbackRequest;
 import com.md.agentplatform.model.workflow.request.RunRequest;
 import com.md.agentplatform.model.workflow.request.ValidateRequest;
 import com.md.agentplatform.model.workflow.response.WorkflowRow;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
@@ -14,6 +15,9 @@ import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.workflow.WorkflowEngine;
+import com.md.agentplatform.server.common.PageQuery;
+import com.md.agentplatform.server.controlplane.store.mapper.WorkflowMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.model.workflow.model.WorkflowSpec;
 import com.md.agentplatform.model.workflow.entity.WorkflowRunEntity;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -85,6 +89,9 @@ public class WorkflowController {
     @Autowired
     private DataRoleAccessService authorization;
 
+    @Autowired
+    private WorkflowMapper workflowMapper;
+
     // ==================================================================================
     // 定义 CRUD
     // ==================================================================================
@@ -97,15 +104,36 @@ public class WorkflowController {
      *（每个工作流都可能有一张几十节点的图）。
      */
     @GetMapping
-    public Mono<List<WorkflowRow>> list(@AuthenticationPrincipal Jwt jwt) {
+    public Mono<PageResult<WorkflowRow>> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String stage,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
         return blocking(() -> {
+            PageQuery pageQuery = PageQuery.of(page, size);
             DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return store.listWorkflows().stream()
-                    .filter(entity -> authorization.canAccess(
-                            access, DataRoleResourceType.WORKFLOW,
-                            entity.getWorkflowKey(), entity.getCreatedBy()))
-                    .map(WorkflowRow::of)
-                    .toList();
+            var query = Wrappers.<WorkflowEntity>lambdaQuery()
+                    .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                            .like(WorkflowEntity::getWorkflowKey, keyword.trim())
+                            .or().like(WorkflowEntity::getDisplayName, keyword.trim())
+                            .or().like(WorkflowEntity::getDescription, keyword.trim()));
+            if ("PUBLISHED".equalsIgnoreCase(stage)) {
+                query.eq(WorkflowEntity::getStatus, "PUBLISHED");
+            } else if ("CHANGED".equalsIgnoreCase(stage)) {
+                query.ne(WorkflowEntity::getStatus, "PUBLISHED")
+                        .isNotNull(WorkflowEntity::getPublishedVersion);
+            } else if ("NEVER".equalsIgnoreCase(stage)) {
+                query.isNull(WorkflowEntity::getPublishedVersion);
+            }
+            applyAccess(query, access);
+            long total = workflowMapper.selectCount(query);
+            List<WorkflowRow> rows = workflowMapper.selectList(query
+                            .orderByDesc(WorkflowEntity::getUpdatedAtMs)
+                            .orderByAsc(WorkflowEntity::getWorkflowKey)
+                            .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()))
+                    .stream().map(WorkflowRow::of).toList();
+            return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
         });
     }
 
@@ -283,11 +311,16 @@ public class WorkflowController {
     /** 某个工作流最近的执行（不含节点明细）。 */
     @GetMapping("/{key}/runs")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'WORKFLOW', #key)")
-    public Mono<List<WorkflowRunEntity>> runs(@PathVariable String key,
-                                              @RequestParam(value = "limit", required = false)
-                                              Integer limit) {
-        int capped = limit == null || limit <= 0 ? DEFAULT_RUN_LIMIT : Math.min(limit, 200);
-        return blocking(() -> engine.recentRuns(key, capped));
+    public Mono<PageResult<WorkflowRunEntity>> runs(
+            @PathVariable String key,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        return blocking(() -> PageResult.of(
+                engine.recentRuns(key, pageQuery.size(), pageQuery.offset()),
+                engine.countRuns(key),
+                pageQuery.page(),
+                pageQuery.size()));
     }
 
     // 运行详情的读接口不在本类，在 WorkflowRunController（前缀 /api/workflow-runs）——
@@ -309,6 +342,32 @@ public class WorkflowController {
      */
     private static <T> Mono<T> blocking(Supplier<T> work) {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void applyAccess(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WorkflowEntity> query,
+            DataRoleAccessService.AccessSnapshot access) {
+        if (access.superAdmin()) {
+            return;
+        }
+        java.util.Set<String> granted = authorization.grantedKeys(
+                access, DataRoleResourceType.WORKFLOW);
+        String username = authorization.username(access);
+        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(wrapper -> {
+            if (username != null && !username.isBlank()) {
+                wrapper.eq(WorkflowEntity::getCreatedBy, username);
+            }
+            if (granted != null && !granted.isEmpty()) {
+                if (username != null && !username.isBlank()) {
+                    wrapper.or();
+                }
+                wrapper.in(WorkflowEntity::getWorkflowKey, granted);
+            }
+        });
     }
 
 

@@ -34,6 +34,13 @@ public interface EnvironmentStore {
     /** 全部环境，按 sort_order、env_code 排序。 */
     List<EnvironmentEntity> listEnvironments();
 
+    /** 环境列表页，筛选、计数与 LIMIT 都在 SQL 完成。 */
+    List<EnvironmentEntity> listEnvironments(
+            String keyword, java.util.Set<String> grantedKeys,
+            boolean superAdmin, int limit, int offset);
+
+    long countEnvironments(String keyword, java.util.Set<String> grantedKeys, boolean superAdmin);
+
     /** 一个环境的主表行；不存在返回 null。 */
     EnvironmentEntity findEnvironment(String envCode);
 

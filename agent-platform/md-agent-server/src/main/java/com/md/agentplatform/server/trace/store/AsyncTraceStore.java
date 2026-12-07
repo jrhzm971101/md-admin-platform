@@ -171,6 +171,19 @@ public class AsyncTraceStore implements TraceStore {
     }
 
     @Override
+    public List<AgentTraceRun> findPage(
+            String keyword, String status, String agentName,
+            Long fromMs, Long toMs, int limit, int offset) {
+        return delegate.findPage(keyword, status, agentName, fromMs, toMs, limit, offset);
+    }
+
+    @Override
+    public long countPage(
+            String keyword, String status, String agentName, Long fromMs, Long toMs) {
+        return delegate.countPage(keyword, status, agentName, fromMs, toMs);
+    }
+
+    @Override
     public int deleteOlderThan(long cutoffMs) {
         // 保留期清理直接打下游：它是低频的定时维护动作，不需要与实时写入争队列，
         // 而且清理的是"很久以前的 run"，与队列里排队的"刚刚发生的 run"没有交集。

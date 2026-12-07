@@ -2,6 +2,7 @@ package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.model.agent.response.AgentRowView;
+import com.md.agentplatform.model.common.response.PageResult;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
 import com.md.agentplatform.server.controlplane.ControlPlaneValidator;
@@ -11,6 +12,9 @@ import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.common.PageQuery;
+import com.md.agentplatform.server.controlplane.store.mapper.AgentMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -21,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.Set;
 
 /** Agent 管理用例实现：集中处理校验、授权过滤、引用保护和运行时编排。 */
 @Service
@@ -31,18 +36,21 @@ public class AgentAdminServiceImpl implements AgentAdminService {
     private final ControlPlanePublishService publishService;
     private final AgentManager agentManager;
     private final DataRoleAccessService authorization;
+    private final AgentMapper agentMapper;
 
     public AgentAdminServiceImpl(
             ControlPlaneStore store,
             ControlPlaneValidator validator,
             ControlPlanePublishService publishService,
             AgentManager agentManager,
-            DataRoleAccessService authorization) {
+            DataRoleAccessService authorization,
+            AgentMapper agentMapper) {
         this.store = store;
         this.validator = validator;
         this.publishService = publishService;
         this.agentManager = agentManager;
         this.authorization = authorization;
+        this.agentMapper = agentMapper;
     }
 
     @Override
@@ -61,6 +69,40 @@ public class AgentAdminServiceImpl implements AgentAdminService {
                 }
             }
             return rows;
+        });
+    }
+
+    @Override
+    public Mono<PageResult<AgentRowView>> listPage(
+            Jwt jwt, String keyword, String agentType, String status,
+            String category, int page, int size) {
+        return blocking(() -> {
+            PageQuery pageQuery = PageQuery.of(page, size);
+            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
+            var query = Wrappers.<AgentEntity>lambdaQuery()
+                    .eq(agentType != null && !agentType.isBlank(),
+                            AgentEntity::getAgentType, agentType)
+                    .eq(status != null && !status.isBlank(),
+                            AgentEntity::getStatus, status)
+                    .eq(category != null && !category.isBlank(),
+                            AgentEntity::getCategory, category)
+                    .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                            .like(AgentEntity::getAgentName, keyword.trim())
+                            .or().like(AgentEntity::getDisplayName, keyword.trim())
+                            .or().like(AgentEntity::getDescription, keyword.trim()));
+            applyAccess(query, access);
+            long total = agentMapper.selectCount(query);
+            List<AgentEntity> entities = agentMapper.selectList(query
+                    .orderByDesc(AgentEntity::getUpdatedAtMs)
+                    .orderByAsc(AgentEntity::getAgentName)
+                    .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+            List<AgentRowView> rows = entities.stream()
+                    .map(agent -> store.loadAgentBundle(agent.getAgentName()))
+                    .filter(bundle -> bundle != null && bundle.getAgent() != null)
+                    .map(bundle -> AgentRowView.from(
+                            bundle, agentManager.exists(bundle.agentName())))
+                    .toList();
+            return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
         });
     }
 
@@ -201,5 +243,31 @@ public class AgentAdminServiceImpl implements AgentAdminService {
 
     private static String operator(String raw) {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
+    }
+
+    private void applyAccess(
+            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AgentEntity> query,
+            DataRoleAccessService.AccessSnapshot access) {
+        if (access.superAdmin()) {
+            return;
+        }
+        Set<String> granted = authorization.grantedKeys(
+                access, DataRoleResourceType.AGENT);
+        String username = authorization.username(access);
+        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(wrapper -> {
+            if (username != null && !username.isBlank()) {
+                wrapper.eq(AgentEntity::getCreatedBy, username);
+            }
+            if (granted != null && !granted.isEmpty()) {
+                if (username != null && !username.isBlank()) {
+                    wrapper.or();
+                }
+                wrapper.in(AgentEntity::getAgentName, granted);
+            }
+        });
     }
 }

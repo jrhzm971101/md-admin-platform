@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * MCP 客户端工厂 —— 端点、传输协议、鉴权头与工具名单全部来自控制面表 {@code md_mcp_server}。
  *
  * <p>说明：这里原本是「Nacos 版 + DB 版」两份同构实现，Nacos 那份已随 Nacos 数据源整体
- * 删除（见 docs/develop/2026-09-29_nacos-ai-removal.md），现在只剩这一份，也就是唯一路径。
+ * 删除（见 docs/changelog/agent/2026-09-29_nacos-ai-removal.md），现在只剩这一份，也就是唯一路径。
  *
  * <h2>一、两处刻意设计</h2>
  * <ol>

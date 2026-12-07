@@ -5,6 +5,7 @@ import com.md.agentplatform.server.permission.PermissionRuleReloadService;
 import com.md.agentplatform.model.permission.model.PermissionRuleTargetRef;
 import com.md.agentplatform.model.permission.request.PermissionRuleUpsert;
 import com.md.agentplatform.model.permission.response.PermissionRuleView;
+import com.md.agentplatform.model.common.response.PageResult;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -45,8 +47,12 @@ public class PermissionRuleController {
     }
 
     @GetMapping
-    public Mono<List<PermissionRuleView>> list() {
-        return blocking(service::list);
+    public Mono<PageResult<PermissionRuleView>> list(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String behavior,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return blocking(() -> service.listPage(keyword, behavior, page, size));
     }
 
     @GetMapping("/{ruleKey}")

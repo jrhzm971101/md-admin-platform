@@ -9,6 +9,7 @@ import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.controlplane.store.mapper.AgentMapper;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -100,7 +101,8 @@ class AgentAdminServiceImplTest {
                 validator,
                 mock(ControlPlanePublishService.class),
                 mock(AgentManager.class),
-                mock(DataRoleAccessService.class));
+                mock(DataRoleAccessService.class),
+                mock(AgentMapper.class));
 
         AgentAdminException error = assertThrows(
                 AgentAdminException.class,
@@ -118,7 +120,8 @@ class AgentAdminServiceImplTest {
                 mock(ControlPlaneValidator.class),
                 mock(ControlPlanePublishService.class),
                 agentManager,
-                authorization);
+                authorization,
+                mock(AgentMapper.class));
     }
 
     private static AgentDefinitionBundle bundle(String name) {

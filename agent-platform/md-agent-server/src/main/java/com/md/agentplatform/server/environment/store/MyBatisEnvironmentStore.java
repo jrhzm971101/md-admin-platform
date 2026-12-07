@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * {@link EnvironmentStore} 的 MyBatis-Plus 实现。
@@ -73,6 +74,40 @@ public class MyBatisEnvironmentStore implements EnvironmentStore {
         return environmentMapper.selectList(new LambdaQueryWrapper<EnvironmentEntity>()
                 .orderByAsc(EnvironmentEntity::getSortOrder)
                 .orderByAsc(EnvironmentEntity::getEnvCode));
+    }
+
+    @Override
+    public List<EnvironmentEntity> listEnvironments(
+            String keyword, Set<String> grantedKeys,
+            boolean superAdmin, int limit, int offset) {
+        return environmentMapper.selectList(environmentPageQuery(keyword, grantedKeys, superAdmin)
+                .orderByAsc(EnvironmentEntity::getSortOrder)
+                .orderByAsc(EnvironmentEntity::getEnvCode)
+                .last("LIMIT " + Math.max(1, limit) + " OFFSET " + Math.max(0, offset)));
+    }
+
+    @Override
+    public long countEnvironments(
+            String keyword, Set<String> grantedKeys, boolean superAdmin) {
+        return environmentMapper.selectCount(
+                environmentPageQuery(keyword, grantedKeys, superAdmin));
+    }
+
+    private LambdaQueryWrapper<EnvironmentEntity> environmentPageQuery(
+            String keyword, Set<String> grantedKeys, boolean superAdmin) {
+        LambdaQueryWrapper<EnvironmentEntity> query = new LambdaQueryWrapper<EnvironmentEntity>()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(EnvironmentEntity::getEnvCode, keyword.trim())
+                        .or().like(EnvironmentEntity::getDisplayName, keyword.trim())
+                        .or().like(EnvironmentEntity::getDescription, keyword.trim()));
+        if (!superAdmin) {
+            if (grantedKeys == null || grantedKeys.isEmpty()) {
+                query.apply("1 = 0");
+            } else {
+                query.in(EnvironmentEntity::getEnvCode, grantedKeys);
+            }
+        }
+        return query;
     }
 
     @Override

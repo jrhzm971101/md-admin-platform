@@ -12,7 +12,7 @@
 --
 -- 执行方式：在有 mysql 客户端的环境里 source 本文件，或用等价语句手工执行。
 --   本项目当前没有 mysql CLI，是用一次性 JDBC 探针执行的
---   （见 docs/develop/2026-09-23_control-plane-model-and-overview.md）。
+--   （见 docs/changelog/agent/2026-09-23_control-plane-model-and-overview.md）。
 --
 -- 存量数据：**建表脚本不回填**，回填在同目录的 model-seed.sql 里 —— 两者拆开是有意的：
 --   建表是"结构变更"，回填是"数据变更"，混在一个脚本里，出问题时说不清是哪一步的错。

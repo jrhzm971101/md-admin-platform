@@ -12,7 +12,7 @@
 -- 第 2 步必须手工执行 —— 框架管不到业务表。
 --
 -- 方案、路径 → 命名空间映射、硬缺口清单：
---   docs/develop/2026-09-23_harness-workspace-to-mysql.md
+--   docs/changelog/agent/2026-09-23_harness-workspace-to-mysql.md
 -- ============================================================================
 
 CREATE DATABASE IF NOT EXISTS `md_agent_workspace`

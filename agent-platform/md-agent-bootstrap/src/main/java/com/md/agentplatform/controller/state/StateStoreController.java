@@ -68,7 +68,7 @@ public class StateStoreController {
     public Mono<AgentStateViews.SessionPage> sessions(
             @RequestParam("table") String table,
             @RequestParam(value = "keyword", required = false) String keyword,
-            @RequestParam(value = "limit", defaultValue = "20") int limit,
+            @RequestParam(value = "limit", defaultValue = "10") int limit,
             @RequestParam(value = "offset", defaultValue = "0") int offset) {
         return blocking(() -> service.listSessions(table, keyword, limit, offset));
     }

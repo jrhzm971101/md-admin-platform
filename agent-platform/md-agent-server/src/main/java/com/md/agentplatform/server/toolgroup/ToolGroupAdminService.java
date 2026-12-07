@@ -3,6 +3,8 @@ package com.md.agentplatform.server.toolgroup;
 import com.md.agentplatform.model.toolgroup.request.ToolGroupUpsertRequest;
 import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import com.md.agentplatform.model.toolgroup.response.ToolGroupViews;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.server.common.PageQuery;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.server.agent.ToolCatalog;
@@ -75,6 +77,49 @@ public class ToolGroupAdminService {
         List<ToolGroupEntity> groups = groupMapper.selectList(Wrappers.<ToolGroupEntity>lambdaQuery()
                 .orderByDesc(ToolGroupEntity::getUpdatedAtMs)
                 .orderByAsc(ToolGroupEntity::getGroupKey));
+        return assemble(groups);
+    }
+
+    public PageResult<ToolGroupViews.ToolGroupView> listPage(
+            String keyword,
+            Boolean enabled,
+            int page,
+            int size,
+            Set<String> grantedKeys,
+            String username) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        var query = Wrappers.<ToolGroupEntity>lambdaQuery()
+                .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
+                        .like(ToolGroupEntity::getGroupKey, keyword.trim())
+                        .or().like(ToolGroupEntity::getDisplayName, keyword.trim())
+                        .or().like(ToolGroupEntity::getDescription, keyword.trim()))
+                .eq(enabled != null, ToolGroupEntity::getEnabled, enabled);
+        if (grantedKeys != null || (username != null && !username.isBlank())) {
+            query.and(wrapper -> {
+                boolean hasOwner = username != null && !username.isBlank();
+                if (hasOwner) {
+                    wrapper.eq(ToolGroupEntity::getCreatedBy, username);
+                }
+                if (grantedKeys != null && !grantedKeys.isEmpty()) {
+                    if (hasOwner) {
+                        wrapper.or();
+                    }
+                    wrapper.in(ToolGroupEntity::getGroupKey, grantedKeys);
+                }
+                if (!hasOwner && (grantedKeys == null || grantedKeys.isEmpty())) {
+                    wrapper.apply("1 = 0");
+                }
+            });
+        }
+        long total = groupMapper.selectCount(query);
+        List<ToolGroupEntity> groups = groupMapper.selectList(query
+                .orderByDesc(ToolGroupEntity::getUpdatedAtMs)
+                .orderByAsc(ToolGroupEntity::getGroupKey)
+                .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+        return PageResult.of(assemble(groups), total, pageQuery.page(), pageQuery.size());
+    }
+
+    private List<ToolGroupViews.ToolGroupView> assemble(List<ToolGroupEntity> groups) {
         if (groups.isEmpty()) {
             return List.of();
         }

@@ -5,6 +5,7 @@ import com.md.agentplatform.model.resource.request.RollbackResourceRequest;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.model.resource.entity.PromptEntity;
+import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.resource.PromptAdminService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
@@ -35,8 +37,14 @@ public class PromptController {
     }
 
     @GetMapping
-    public Mono<List<PromptEntity>> list(@AuthenticationPrincipal Jwt jwt) {
-        return service.list(jwt);
+    public Mono<PageResult<PromptEntity>> list(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String ownerAgent,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return service.listPage(jwt, keyword, status, ownerAgent, page, size);
     }
 
     @GetMapping("/{key}")

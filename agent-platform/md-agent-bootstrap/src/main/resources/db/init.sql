@@ -32,7 +32,7 @@
 --   库名需与 application.yml 的 control-plane-skill-database / state-store-database /
 --   workspace-kv-database 保持一致。
 --
--- 历史增量脚本已归档到 docs/archive/db-migrations/，只用于既有库升级；
+-- 历史增量脚本已归档到 docs/agent/archive/db-migrations/，只用于既有库升级；
 -- 全新库执行本文件即可，不要再执行历史增量脚本。
 --
 -- 可选种子数据见同目录 seed.example.sql。
@@ -47,7 +47,7 @@ SET NAMES utf8mb4;
 -- =====================================================================================
 -- 控制面元数据落库脚本 —— Agent / Prompt / Skill / MCP 从 Nacos 迁入 MySQL
 -- =====================================================================================
--- 设计文档：docs/develop/2026-09-21_control-plane-metadata.md（先读它再看本脚本）
+-- 设计文档：docs/changelog/agent/2026-09-21_control-plane-metadata.md（先读它再看本脚本）
 --
 -- 共 11 张表（另 2 张 skill 内容表由官方 MysqlSkillRepository 在第一次构造时自动创建，
 -- 不在本脚本里，见下面的「skill 为什么只有治理表」）：
@@ -641,7 +641,7 @@ CREATE TABLE IF NOT EXISTS `md_model`
 -- =====================================================================================
 -- 渠道与网关落库脚本 —— Channel / ChannelBinding / Gateway 从 application.yml 迁入 MySQL
 -- =====================================================================================
--- 设计文档：docs/develop/2026-09-22_channel-and-gateway-control-plane.md（先读它再看本脚本）
+-- 设计文档：docs/changelog/agent/2026-09-22_channel-and-gateway-control-plane.md（先读它再看本脚本）
 --
 --   md_channel           渠道实例（一个 IM 机器人 = 一行），含类型特有凭据 properties
 --   md_channel_binding   该渠道的路由绑定规则（一条消息该交给哪个 agent），一对多
@@ -947,7 +947,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
 -- =====================================================================================
 -- 工作流（Workflow）落库脚本 —— 第一批：agent / condition / join 三类节点
 -- =====================================================================================
--- 设计文档：docs/develop/2026-09-23_workflow-design.md（先读它再看本脚本）
+-- 设计文档：docs/changelog/agent/2026-09-23_workflow-design.md（先读它再看本脚本）
 --
 -- 共 4 张表，分两层职责：
 --   定义层 —— 控制面元数据，与 md_prompt / md_mcp_server 同类，走「草稿 / 发布 / 快照 / 回滚」

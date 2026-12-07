@@ -530,11 +530,19 @@ class WorkflowEngineTest {
         }
 
         @Override
-        public List<WorkflowRunEntity> findRecent(String workflowKey, int limit) {
+        public List<WorkflowRunEntity> findRecent(String workflowKey, int limit, int offset) {
             return runs.values().stream()
                     .filter(r -> r.getWorkflowKey().equals(workflowKey))
+                    .skip(Math.max(0, offset))
                     .limit(limit)
                     .toList();
+        }
+
+        @Override
+        public long countRecent(String workflowKey) {
+            return runs.values().stream()
+                    .filter(r -> r.getWorkflowKey().equals(workflowKey))
+                    .count();
         }
 
         @Override

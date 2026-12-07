@@ -1,11 +1,14 @@
 package com.md.agentplatform.server.workspace;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
 import com.md.agentplatform.model.workspace.model.WorkspaceConfigScope;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigCatalogRow;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigFileRow;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigVersionRow;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigViews;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
@@ -84,13 +87,54 @@ public class WorkspaceConfigService {
     }
 
     public List<WorkspaceConfigViews.AgentRow> listAgents() {
+        return toAgentRows(agentWorkspaceMapper.selectList(
+                Wrappers.<AgentWorkspaceEntity>lambdaQuery()
+                        .orderByAsc(AgentWorkspaceEntity::getAgentName)));
+    }
+
+    public PageResult<WorkspaceConfigViews.AgentRow> listAgentsPage(
+            String keyword, int page, int size,
+            String username, Set<String> grantedAgentNames, boolean superAdmin) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        var query = Wrappers.<AgentWorkspaceEntity>lambdaQuery()
+                .like(keyword != null && !keyword.isBlank(),
+                        AgentWorkspaceEntity::getAgentName, keyword == null ? null : keyword.trim());
+        if (!superAdmin) {
+            query.and(wrapper -> {
+                boolean hasOwner = username != null && !username.isBlank();
+                if (hasOwner) {
+                    wrapper.apply(
+                            "agent_name IN (SELECT agent_name FROM md_agent WHERE created_by = {0})",
+                            username);
+                }
+                if (grantedAgentNames != null && !grantedAgentNames.isEmpty()) {
+                    if (hasOwner) {
+                        wrapper.or();
+                    }
+                    wrapper.in(AgentWorkspaceEntity::getAgentName, grantedAgentNames);
+                }
+                if (!hasOwner && (grantedAgentNames == null || grantedAgentNames.isEmpty())) {
+                    wrapper.apply("1 = 0");
+                }
+            });
+        }
+        long total = agentWorkspaceMapper.selectCount(query);
+        List<AgentWorkspaceEntity> entities = agentWorkspaceMapper.selectList(query
+                .orderByAsc(AgentWorkspaceEntity::getAgentName)
+                .last("LIMIT " + pageQuery.size() + " OFFSET " + pageQuery.offset()));
+        return PageResult.of(
+                toAgentRows(entities), total, pageQuery.page(), pageQuery.size());
+    }
+
+    private List<WorkspaceConfigViews.AgentRow> toAgentRows(
+            List<AgentWorkspaceEntity> entities) {
         Map<String, WorkspaceConfigCatalogRow> catalogs = new HashMap<>();
         for (WorkspaceConfigCatalogRow row : mapper.listCatalogs()) {
             if (WorkspaceConfigScope.AGENT.name().equals(row.getScopeType())) {
                 catalogs.put(row.getAgentName(), row);
             }
         }
-        return agentWorkspaceMapper.selectList(null).stream()
+        return entities.stream()
                 .map(AgentWorkspaceEntity::getAgentName)
                 .filter(name -> name != null && !name.isBlank())
                 .distinct()

@@ -1,7 +1,7 @@
 -- =====================================================================================
 -- 渠道与网关落库脚本 —— Channel / ChannelBinding / Gateway 从 application.yml 迁入 MySQL
 -- =====================================================================================
--- 设计文档：docs/develop/2026-09-22_channel-and-gateway-control-plane.md（先读它再看本脚本）
+-- 设计文档：docs/changelog/agent/2026-09-22_channel-and-gateway-control-plane.md（先读它再看本脚本）
 --
 --   md_channel           渠道实例（一个 IM 机器人 = 一行），含类型特有凭据 properties
 --   md_channel_binding   该渠道的路由绑定规则（一条消息该交给哪个 agent），一对多

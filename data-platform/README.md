@@ -11,10 +11,6 @@
 data-platform/
 ├── pom.xml                     聚合根 com.md.dataplatform:md-data-platform
 ├── ARCHITECTURE.md             本平台的架构与约定（拆了哪些服务、路由前缀、归属库）
-├── docs/db/                    库表 DDL：md_data.sql（本地）、doris_metric_fact.sql（跨团队契约）
-│                               indicator_dict.md：指标字典库的表结构/接口契约/待办
-├── docs/contract/              跨团队数据契约说明（指标取值）
-├── docs/es/                    ES 索引模板与使用说明（报表派生层）
 ├── md-data-model/              模型层：DTO/POJO/VO，无 Spring 依赖
 │   └── src/main/java/com/md/dataplatform/model/{base,req,rsp}
 ├── md-data-server/             服务层：controller / service / service.impl / config / util
@@ -63,7 +59,7 @@ curl http://localhost:9092/data/ping           # {"code":0,"msg":"成功","data"
 灌表结构（建库后执行一次即可；脚本可重复执行，且不会覆盖库里已改过的行）：
 
 ```bash
-mysql -h 106.53.145.158 -P 30306 -u root -p md-data-platform < docs/db/md_data.sql
+mysql -h 106.53.145.158 -P 30306 -u root -p md-data-platform < ../docs/data/db/md_data.sql
 ```
 
 一个本机踩过的坑：那台 MySQL 8 的账号是 `caching_sha2_password`，**MariaDB 自带的客户端连不上**
@@ -124,7 +120,7 @@ curl -H "X-Project: MTN-Uganda" "http://localhost:5275/api/indicators?project=MT
 - **告警只读 MySQL**；ES 是可丢弃的派生层，随时能从 MySQL 重灌。
 - 同步层只做「照抄 + 时区换算 + 字典冗余展开」，不做业务转换。
 - 详细设计见 `ARCHITECTURE.md` 的「指标取值三层架构」，字段级对照见
-  `docs/db/metric_fact_field_mapping.md`。
+  `../docs/data/db/metric_fact_field_mapping.md`。
 
 代码在 `md-data-server` 的 `client` / `repository` / `service.impl` / `job` 包，运维端点：
 
@@ -165,7 +161,7 @@ POST   /api/indicators/{id}/check     立即自检
 - **字典不存当前值**。`baseValue` 每次从 `metric_fact` 取最新未下钻行；没数据返回 `null`，不写 0。
 - **新增表单只填 10 个字段**，其余（`metric_code`/`value_type`/`agg_type`/`scale`/`freq_text`）由平台推导，
   推导规则集中在 `IndicatorRules`；`sql_text` 与分子分母口径属大数据团队，平台只读不写。
-- **被启用规则引用的指标删不掉**，也不允许改会改变取值语义的字段（见 `docs/db/indicator_dict.md` 第三节）。
+- **被启用规则引用的指标删不掉**，也不允许改会改变取值语义的字段（见 `../docs/data/db/indicator_dict.md` 第三节）。
 - **编辑口径 SQL 路径只能换目录，不能换脚本名**：脚本名就是 `metric_code`（与大数据团队的契约键）。
 
 鉴权开关：`md.security.enabled`（默认 `false` = 全部放行，启动打 WARN；生产必须置 `true`）。

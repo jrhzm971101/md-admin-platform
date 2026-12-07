@@ -12,6 +12,8 @@ import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.response.TraceEventPage;
 import com.md.agentplatform.model.trace.response.TraceRunInfo;
 import com.md.agentplatform.model.trace.response.TraceRunSummary;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.trace.stream.TraceEventStream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,7 +43,7 @@ import java.util.Map;
  * 事件形态转换在 server 模块的 {@link AgentRunEventTranslator} 里，两边职责不重叠。
  *
  * <ul>
- *   <li>GET    /api/traces?limit=50        最近 N 次 run，新的在前 → List&lt;TraceRunSummary&gt;</li>
+ *   <li>GET    /api/traces?page=1&amp;size=10 分页查询 run，新的在前 → PageResult&lt;TraceRunSummary&gt;</li>
  *   <li>GET    /api/traces/{runId}         单次 run 的元信息 → TraceRunInfo</li>
  *   <li>GET    /api/traces/{runId}/events  事件流（游标分页） → TraceEventPage</li>
  *   <li>GET    /api/traces/{runId}/events/stream  事件流（SSE 增量推送，支持 Last-Event-ID 续传）</li>
@@ -78,9 +80,6 @@ public class AgentTraceController {
 
     /** 一页事件的上限：防止有人 limit=1000000 把整条 run 拖出来打爆响应体。 */
     private static final int MAX_EVENTS_PER_PAGE = 1_000;
-    /** run 列表上限。 */
-    private static final int MAX_RUNS_PER_PAGE = 500;
-
     /**
      * 构造器注入而非字段注入：让本控制器可以脱离 Spring 容器被直接 new 出来，
      * 用 WebTestClient 做 HTTP 契约测试（见 AgentTraceControllerTest）。
@@ -104,11 +103,26 @@ public class AgentTraceController {
         this.heartbeatMs = Math.max(1_000L, heartbeatMs);
     }
 
-    /** 最近的 run，新的在前。 */
+    /** run 列表：筛选、计数与分页都在存储层完成，新的在前。 */
     @GetMapping
-    public List<TraceRunSummary> list(@RequestParam(name = "limit", defaultValue = "50") int limit) {
-        int size = Math.max(1, Math.min(limit, MAX_RUNS_PER_PAGE));
-        return traceRegistry.recent(size).stream().map(TraceRunSummary::from).toList();
+    public Mono<PageResult<TraceRunSummary>> list(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String agentName,
+            @RequestParam(required = false) Long from,
+            @RequestParam(required = false) Long to,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        PageQuery pageQuery = PageQuery.of(page, size);
+        return Mono.fromCallable(() -> PageResult.of(
+                        traceRegistry.page(
+                                        keyword, status, agentName, from, to,
+                                        pageQuery.size(), pageQuery.offset())
+                                .stream().map(TraceRunSummary::from).toList(),
+                        traceRegistry.count(keyword, status, agentName, from, to),
+                        pageQuery.page(),
+                        pageQuery.size()))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     /**

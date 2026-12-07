@@ -117,11 +117,12 @@ class WorkspacePathGuardTest {
     @Test
     void managedScopeIsTheWriteWhitelist() {
         assertDoesNotThrow(() -> guard.assertManaged("AGENTS.md"));
-        assertDoesNotThrow(() -> guard.assertManaged("MEMORY.md"));
         assertDoesNotThrow(() -> guard.assertManaged("tools.json"));
         assertDoesNotThrow(() -> guard.assertManaged("subagents/log.md"));
         assertDoesNotThrow(() -> guard.assertManaged("knowledge/x.md"));
 
+        // MEMORY.md 由框架运行时维护。页面可以看，但不能保存或删除。
+        assertThrows(WorkspacePathException.class, () -> guard.assertManaged("MEMORY.md"));
         // skills 已迁到「技能」页，工作区这份不再允许写 —— 否则又会变成"两份技能哪份生效"
         assertThrows(WorkspacePathException.class, () -> guard.assertManaged("skills/a/SKILL.md"));
 
@@ -143,6 +144,7 @@ class WorkspacePathGuardTest {
     @Test
     void visibleScopeCoversRuntimeButStillBlocksGitAndFrameworkDirs() {
         assertDoesNotThrow(() -> guard.assertVisible("AGENTS.md"));
+        assertDoesNotThrow(() -> guard.assertVisible("MEMORY.md"));
         assertDoesNotThrow(() -> guard.assertVisible("subagents/log.md"));
         assertDoesNotThrow(() -> guard.assertVisible("memory/2026-09-20.md"));
         assertDoesNotThrow(() -> guard.assertVisible("plans/p.md"));
@@ -189,6 +191,8 @@ class WorkspacePathGuardTest {
         // 两个「不抛异常」的判定必须和上面同一份白名单，否则列目录时 writable 徽标会说谎
         assertTrue(guard.isManaged("subagents"));
         assertFalse(guard.isManaged("skills"));
+        assertFalse(guard.isManaged("MEMORY.md"));
+        assertTrue(guard.isVisible("MEMORY.md"));
         assertTrue(guard.isVisible("skills"));
         assertFalse(guard.isVisible("code"));
     }

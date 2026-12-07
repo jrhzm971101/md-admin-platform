@@ -42,7 +42,16 @@ public class WorkspacePathGuard {
 
     /** 页面可维护（<b>可写</b>）的根级文件。 */
     private static final Set<String> MANAGED_ROOT_FILES =
-            Set.of("AGENTS.md", "MEMORY.md", "tools.json");
+            Set.of("AGENTS.md", "tools.json");
+
+    /**
+     * 框架维护、页面只读的根级文件。
+     *
+     * <p>{@code MEMORY.md} 的生命周期属于 Agent 运行时：框架会在会话过程中写入，
+     * 下一次会话再继续更新。若把它放进 TOS 配置白名单，页面保存的版本会在下一次调用时
+     * 被运行态内容覆盖，或者反过来覆盖框架刚写入的记忆，形成无法解释的双写。
+     */
+    private static final Set<String> READONLY_ROOT_FILES = Set.of("MEMORY.md");
 
     /**
      * 页面可写的根级目录。
@@ -75,6 +84,11 @@ public class WorkspacePathGuard {
             Stream.concat(MANAGED_ROOT_DIRS.stream(), READONLY_ROOT_DIRS.stream())
                     .collect(Collectors.toUnmodifiableSet());
 
+    /** 可见文件 = 可写 ∪ 只读。 */
+    private static final Set<String> VISIBLE_ROOT_FILES =
+            Stream.concat(MANAGED_ROOT_FILES.stream(), READONLY_ROOT_FILES.stream())
+                    .collect(Collectors.toUnmodifiableSet());
+
     private static final int MAX_SEGMENT_LEN = 120;
     private static final int MAX_SEGMENTS = 12;
 
@@ -104,7 +118,7 @@ public class WorkspacePathGuard {
 
     /** 只做范围校验，不解析路径。 */
     public void assertManaged(String rawRelPath) {
-        assertWithin(rawRelPath, MANAGED_ROOT_DIRS, "可写范围");
+        assertWithin(rawRelPath, MANAGED_ROOT_FILES, MANAGED_ROOT_DIRS, "可写范围");
     }
 
     /**
@@ -130,7 +144,7 @@ public class WorkspacePathGuard {
      * <p>读取走这一档：既能看到页面维护的文件，也能看到运行时产物与历史遗留目录，但不能写。
      */
     public void assertVisible(String rawRelPath) {
-        assertWithin(rawRelPath, VISIBLE_ROOT_DIRS, "可见范围");
+        assertWithin(rawRelPath, VISIBLE_ROOT_FILES, VISIBLE_ROOT_DIRS, "可见范围");
     }
 
     /**
@@ -150,15 +164,16 @@ public class WorkspacePathGuard {
      * 页面等于只能看不能进。当时单测全带层级，正好绕过了这条分支；
      * 这一版补了裸名用例（{@code acceptsBareRootDirectoryNames}）。
      */
-    private void assertWithin(String rawRelPath, Set<String> dirs, String scope) {
+    private void assertWithin(String rawRelPath, Set<String> files, Set<String> dirs,
+                              String scope) {
         String rel = validate(rawRelPath);
         int slash = rel.indexOf('/');
         if (slash < 0) {
-            if (MANAGED_ROOT_FILES.contains(rel) || dirs.contains(rel)) {
+            if (files.contains(rel) || dirs.contains(rel)) {
                 return;
             }
             throw new WorkspacePathException("不在" + scope + "，根级只允许文件 "
-                    + MANAGED_ROOT_FILES + " 与目录 " + dirs + ": " + rel);
+                    + files + " 与目录 " + dirs + ": " + rel);
         }
         String top = rel.substring(0, slash);
         if (!dirs.contains(top)) {
@@ -175,17 +190,17 @@ public class WorkspacePathGuard {
      * 所以判定逻辑必须和 {@link #assertManaged} 共用同一份白名单，不能另写一套。
      */
     public boolean isManaged(String rawRelPath) {
-        return within(rawRelPath, MANAGED_ROOT_DIRS);
+        return within(rawRelPath, MANAGED_ROOT_FILES, MANAGED_ROOT_DIRS);
     }
 
     /** @see #isManaged 只读档的对应版本。 */
     public boolean isVisible(String rawRelPath) {
-        return within(rawRelPath, VISIBLE_ROOT_DIRS);
+        return within(rawRelPath, VISIBLE_ROOT_FILES, VISIBLE_ROOT_DIRS);
     }
 
-    private boolean within(String rawRelPath, Set<String> dirs) {
+    private boolean within(String rawRelPath, Set<String> files, Set<String> dirs) {
         try {
-            assertWithin(rawRelPath, dirs, "范围");
+            assertWithin(rawRelPath, files, dirs, "范围");
             return true;
         } catch (WorkspacePathException e) {
             return false;
@@ -202,6 +217,11 @@ public class WorkspacePathGuard {
      */
     public Set<String> managedRootFiles() {
         return MANAGED_ROOT_FILES;
+    }
+
+    /** @see #managedRootFiles() 框架维护、页面只读的根级文件。 */
+    public Set<String> visibleRootFiles() {
+        return VISIBLE_ROOT_FILES;
     }
 
     /** @see #managedRootFiles() 可写目录。 */
