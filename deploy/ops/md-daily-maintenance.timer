@@ -1,0 +1,11 @@
+[Unit]
+Description=Run md-admin-platform maintenance every day at midnight
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+Unit=md-daily-maintenance.service
+
+[Install]
+WantedBy=timers.target

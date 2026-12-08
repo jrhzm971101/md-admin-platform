@@ -32,7 +32,7 @@ public class ActorHeaderWebFilter implements WebFilter {
                 .flatMap(authentication -> {
                     Object principal = authentication.getPrincipal();
                     if (!(principal instanceof Jwt jwt)) {
-                        return chain.filter(exchange);
+                        return chain.filter(exchange).thenReturn(true);
                     }
                     String username = jwt.getClaimAsString("preferred_username");
                     if (username == null || username.isBlank()) {
@@ -44,8 +44,16 @@ public class ActorHeaderWebFilter implements WebFilter {
                             exchange.getRequest().mutate()
                                     .headers(headers -> headers.set("X-Operator", username.trim()))
                                     .build()).build();
-                    return chain.filter(authenticated);
+                    return chain.filter(authenticated).thenReturn(true);
                 })
-                .switchIfEmpty(Mono.defer(() -> chain.filter(exchange)));
+                /*
+                 * 不能直接写 chain.filter(...).switchIfEmpty(chain.filter(...))：
+                 * Mono<Void> 成功时只会 complete、不会 onNext，switchIfEmpty 会把
+                 * 已经成功执行过的请求当成“空 Mono”，再执行第二遍。
+                 * 第二次读取已被消费的请求体就会报 No request body / response already committed。
+                 * 这里先映射成 Boolean，确保“无认证上下文”和“认证请求执行完成”是两种可区分状态。
+                 */
+                .switchIfEmpty(Mono.defer(() -> chain.filter(exchange).thenReturn(false)))
+                .then();
     }
 }

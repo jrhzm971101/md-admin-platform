@@ -16,6 +16,7 @@ public enum AgentTraceErrorCode {
     MODEL_TIMEOUT,
     TOOL_TIMEOUT,
     SANDBOX_TIMEOUT,
+    SANDBOX_ERROR,
     MCP_ERROR,
     CHANNEL_ERROR,
     INTERNAL_ERROR

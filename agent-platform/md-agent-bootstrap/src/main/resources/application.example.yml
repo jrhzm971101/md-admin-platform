@@ -214,3 +214,14 @@ logging:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] [traceId=%X{traceId:-}] [runId=%X{runId:-}] [agent=%X{agentName:-}] %logger{40} - %msg%n"
   level:
     com.md.agentplatform: INFO
+
+---
+
+# 本地开发默认不依赖 Kubernetes 沙箱；生产/联调如需要沙箱，显式启用对应 profile 或环境覆盖。
+spring:
+  config:
+    activate:
+      on-profile: local
+agent-platform:
+  sandbox:
+    enabled: false

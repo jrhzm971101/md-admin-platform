@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.List;
@@ -91,56 +92,57 @@ public class AgentChatController {
     }
 
     @PostMapping(value = "/{agentId}/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @PreAuthorize("hasAuthority('agent:use') and " +
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
-    public ResponseEntity<?> chat(
+    public Mono<ResponseEntity<?>> chat(
             @PathVariable("agentId") String agentId,
             @RequestBody ChatRequest request,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
 
         if (request == null || request.message() == null || request.message().isBlank()) {
-            return error(HttpStatus.BAD_REQUEST, "消息内容不能为空");
+            return Mono.just(error(HttpStatus.BAD_REQUEST, "消息内容不能为空"));
         }
         if (!chatStreamService.hasAgent(agentId)) {
             // 顺带说清下一步：名字是人工填的、发布是另一个动作，只说"不存在"会让人以为要重建
-            return error(HttpStatus.NOT_FOUND,
-                    "agent 不存在或未装配: " + agentId + "（到 Agent 列表确认它已发布，或点一次「重载」）");
+            return Mono.just(error(HttpStatus.NOT_FOUND,
+                    "agent 不存在或未装配: " + agentId + "（到 Agent 列表确认它已发布，或点一次「重载」）"));
         }
         String effectiveUser = authorization == null
                 ? request.userId()
                 : authorization.actor(operator, request.userId());
-        return ResponseEntity.ok(frames(agentId, request.message(), request.sessionId(), effectiveUser));
+        return Mono.just(ResponseEntity.ok(
+                frames(agentId, request.message(), request.sessionId(), effectiveUser)));
     }
 
     /** 提交当前用户确认，并恢复同一会话。 */
     @PostMapping(value = "/{agentId}/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @PreAuthorize("hasAuthority('agent:use') and " +
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
-    public ResponseEntity<?> confirm(
+    public Mono<ResponseEntity<?>> confirm(
             @PathVariable("agentId") String agentId,
             @RequestBody ConfirmRequest request,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         if (request == null || request.confirmationId() == null || request.confirmationId().isBlank()) {
-            return error(HttpStatus.BAD_REQUEST, "confirmationId 不能为空");
+            return Mono.just(error(HttpStatus.BAD_REQUEST, "confirmationId 不能为空"));
         }
         if (request.sessionId() == null || request.sessionId().isBlank()) {
-            return error(HttpStatus.BAD_REQUEST, "sessionId 不能为空");
+            return Mono.just(error(HttpStatus.BAD_REQUEST, "sessionId 不能为空"));
         }
         if (!chatStreamService.hasAgent(agentId)) {
-            return error(HttpStatus.NOT_FOUND, "agent 不存在或未装配: " + agentId);
+            return Mono.just(error(HttpStatus.NOT_FOUND, "agent 不存在或未装配: " + agentId));
         }
         try {
             String effectiveUser = authorization == null
                     ? request.userId()
                     : authorization.actor(operator, request.userId());
-            return ResponseEntity.ok(confirmFrames(
+            return Mono.just(ResponseEntity.ok(confirmFrames(
                     agentId,
                     request.confirmationId(),
                     request.sessionId(),
                     effectiveUser,
-                    request.decisions()));
+                    request.decisions())));
         } catch (IllegalArgumentException e) {
-            return error(HttpStatus.BAD_REQUEST, e.getMessage());
+            return Mono.just(error(HttpStatus.BAD_REQUEST, e.getMessage()));
         }
     }
 

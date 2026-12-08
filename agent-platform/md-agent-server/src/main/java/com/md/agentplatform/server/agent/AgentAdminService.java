@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.model.agent.model.ToolMeta;
+import com.md.agentplatform.model.agent.response.AgentOptionView;
 import com.md.agentplatform.model.agent.response.AgentRowView;
 import com.md.agentplatform.model.common.response.PageResult;
 
@@ -16,6 +17,8 @@ import java.util.List;
 public interface AgentAdminService {
 
     Mono<List<AgentRowView>> list(Jwt jwt);
+
+    Mono<List<AgentOptionView>> listOptions(Jwt jwt);
 
     Mono<PageResult<AgentRowView>> listPage(
             Jwt jwt, String keyword, String agentType, String status,

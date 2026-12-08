@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -27,7 +28,9 @@ class AgentRunControllerTest {
         AgentRunController controller = new AgentRunController(service, null);
 
         ResponseEntity<?> response = controller.cancel(
-                "agent", "run-1", new CancelRunRequest("console", "用户点击停止"), null);
+                        "agent", "run-1", new CancelRunRequest("console", "用户点击停止"), null)
+                .block();
+        assertNotNull(response);
 
         assertEquals(HttpStatus.ACCEPTED, response.getStatusCode());
         AgentRunExecutionView body = assertInstanceOf(AgentRunExecutionView.class, response.getBody());
@@ -44,7 +47,8 @@ class AgentRunControllerTest {
                 .thenReturn(view(AgentRunExecutionStatus.CANCELLED, true));
         AgentRunController controller = new AgentRunController(service, null);
 
-        ResponseEntity<?> response = controller.status("agent", "run-1", null);
+        ResponseEntity<?> response = controller.status("agent", "run-1", null).block();
+        assertNotNull(response);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         AgentRunExecutionView body = assertInstanceOf(AgentRunExecutionView.class, response.getBody());
@@ -61,7 +65,9 @@ class AgentRunControllerTest {
         AgentRunController controller = new AgentRunController(service, null);
 
         ResponseEntity<?> response = controller.cancel(
-                "agent", "run-1", new CancelRunRequest("console", null), null);
+                        "agent", "run-1", new CancelRunRequest("console", null), null)
+                .block();
+        assertNotNull(response);
 
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }

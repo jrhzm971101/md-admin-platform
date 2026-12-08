@@ -1,6 +1,7 @@
 package com.md.agentplatform.controller.agent;
 
 import com.md.agentplatform.server.agent.AgentAdminService;
+import com.md.agentplatform.model.agent.response.AgentOptionView;
 import com.md.agentplatform.model.agent.response.AgentRowView;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.agent.model.ToolMeta;
@@ -53,6 +54,12 @@ public class AgentController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
         return service.listPage(jwt, keyword, agentType, status, category, page, size);
+    }
+
+    /** 选择器专用：一次返回全部可访问 Agent，不接收分页参数，也不加载完整配置束。 */
+    @GetMapping("/options")
+    public Mono<List<AgentOptionView>> options(@AuthenticationPrincipal Jwt jwt) {
+        return service.listOptions(jwt);
     }
 
     @GetMapping("/tools/available")

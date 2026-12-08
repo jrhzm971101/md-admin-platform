@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
 
 import java.util.Map;
 
@@ -45,24 +46,25 @@ public class AgentRunController {
     }
 
     @GetMapping(value = "/{agentId}/runs/{runId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAuthority('agent:use') and " +
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
-    public ResponseEntity<?> status(
+    public Mono<ResponseEntity<?>> status(
             @PathVariable("agentId") String agentId,
             @PathVariable("runId") String runId,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
         try {
             String requester = requester(operator, null);
-            return ResponseEntity.ok(cancellationService.status(agentId, runId, requester));
+            return Mono.just(ResponseEntity.ok(
+                    cancellationService.status(agentId, runId, requester)));
         } catch (AgentRunControlException e) {
-            return failure(e);
+            return Mono.just(failure(e));
         }
     }
 
     @PostMapping(value = "/{agentId}/runs/{runId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAuthority('agent:use') and " +
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
-    public ResponseEntity<?> cancel(
+    public Mono<ResponseEntity<?>> cancel(
             @PathVariable("agentId") String agentId,
             @PathVariable("runId") String runId,
             @RequestBody(required = false) CancelRunRequest request,
@@ -71,11 +73,11 @@ public class AgentRunController {
             String requester = requester(operator, request == null ? null : request.userId());
             AgentRunExecutionView view = cancellationService.cancel(
                     agentId, runId, requester, request == null ? null : request.reason());
-            return ResponseEntity
+            return Mono.just(ResponseEntity
                     .status(view.terminal() ? HttpStatus.OK : HttpStatus.ACCEPTED)
-                    .body(view);
+                    .body(view));
         } catch (AgentRunControlException e) {
-            return failure(e);
+            return Mono.just(failure(e));
         }
     }
 

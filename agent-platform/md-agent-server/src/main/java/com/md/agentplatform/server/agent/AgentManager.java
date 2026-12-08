@@ -88,6 +88,10 @@ public class AgentManager {
     @Autowired
     private AgentRunCoordinator runCoordinator;
 
+    /** 记录“沙箱等前置资源创建失败”的链路；这类失败发生在中间件链之前。 */
+    @Autowired
+    private AgentRunBootstrapTraceRecorder bootstrapTraceRecorder;
+
     @PostConstruct
     void init() {
         // 定义 / prompt / 技能 / MCP 全部来自控制面表。
@@ -246,7 +250,7 @@ public class AgentManager {
             ctx.put(ScheduleToolContext.class,
                     new ScheduleToolContext(name, ctx.getUserId()));
         }
-        return runCoordinator.execute(
+        Flux<AgentEvent> execution = runCoordinator.execute(
                 name,
                 ctx,
                 () -> {
@@ -262,6 +266,7 @@ public class AgentManager {
                 },
                 () -> interruptForLeaseLoss(a, ctx),
                 () -> interruptForLeaseLoss(a, ctx));
+        return bootstrapTraceRecorder.recordIfMissing(a, ctx, msgs, execution);
     }
 
     private static void interruptForLeaseLoss(Agent agent, RuntimeContext ctx) {

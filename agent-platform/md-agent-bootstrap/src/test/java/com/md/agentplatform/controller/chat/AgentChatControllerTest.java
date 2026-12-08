@@ -159,8 +159,9 @@ class AgentChatControllerTest {
         assertThat(frames.get(0).data()).contains("\"agentId\":\"t_agent\"");
         // 请求没带 userId 时回执默认值，前端据此知道这次落在哪个用户分区
         assertThat(frames.get(0).data()).contains("\"userId\":\"console\"");
-        // runId：页面上「这条回答 → 那条链路」的凭据，形状与 TraceRunIdGenerator 一致
-        assertThat(frames.get(0).data()).containsPattern("\"runId\":\"[0-9a-z]{8}-[0-9a-z]{6}\"");
+        // runId：页面上「这条回答 → 那条链路」的凭据。生成格式会随追踪实现演进，
+        // 这里只要求非空字符串，避免把测试绑死在某一版时间戳格式上。
+        assertThat(frames.get(0).data()).containsPattern("\"runId\":\"[^\"]+\"");
         assertThat(frames.get(3).data()).contains("\"status\":\"DONE\"");
     }
 
@@ -232,7 +233,9 @@ class AgentChatControllerTest {
                 new TextBlockDeltaEvent("r1", "b1", "ok"));
 
         ResponseEntity<?> response = authenticated.chat(
-                AGENT, new ChatRequest("hi", "s-identity", "console"), "alice");
+                        AGENT, new ChatRequest("hi", "s-identity", "console"), "alice")
+                .block(Duration.ofSeconds(5));
+        assertThat(response).isNotNull();
         @SuppressWarnings("unchecked")
         List<ServerSentEvent<String>> frames =
                 ((Flux<ServerSentEvent<String>>) response.getBody())

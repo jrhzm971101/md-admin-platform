@@ -20,6 +20,8 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Runtime data and logs
+/data/
+/io/
 logs/
 **/logs/
 /workspace/

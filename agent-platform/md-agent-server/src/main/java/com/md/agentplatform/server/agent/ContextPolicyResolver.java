@@ -36,19 +36,22 @@ public final class ContextPolicyResolver {
     public static EffectiveContextPolicy resolve(AgentDefinition def) {
         Objects.requireNonNull(def, "def");
         ContextPolicyMode policyMode = effectiveMode(def);
+        boolean custom = policyMode == ContextPolicyMode.CUSTOM;
+        boolean defaultHarness = def.getType() == AgentDefinition.Type.HARNESS
+                && policyMode == ContextPolicyMode.DEFAULT;
         MemoryFlush memoryFlush = resolveMemoryFlush(def, policyMode);
         return new EffectiveContextPolicy(
                 policyMode,
                 policyMode != ContextPolicyMode.OFF && def.getType() == AgentDefinition.Type.REACT,
-                positiveOrNull(def.getMaxContextTokens()),
-                Boolean.TRUE.equals(def.getCompactionDisabled()),
-                hasCompactionConfig(def),
-                hasMemoryConfig(def) || memoryFlush != null,
+                custom ? positiveOrNull(def.getMaxContextTokens()) : null,
+                custom && Boolean.TRUE.equals(def.getCompactionDisabled()),
+                custom && hasCompactionConfig(def),
+                custom ? hasMemoryConfig(def) || memoryFlush != null : defaultHarness,
                 memoryFlush,
-                Boolean.TRUE.equals(def.getEvictDisabled()),
-                hasEvictConfig(def),
-                firstNonBlank(def.getCompactionModelRef(), def.getAuxiliaryModelRef()),
-                firstNonBlank(def.getMemoryModelRef(), def.getAuxiliaryModelRef()));
+                custom && Boolean.TRUE.equals(def.getEvictDisabled()),
+                custom && hasEvictConfig(def),
+                custom ? firstNonBlank(def.getCompactionModelRef(), def.getAuxiliaryModelRef()) : null,
+                custom ? firstNonBlank(def.getMemoryModelRef(), def.getAuxiliaryModelRef()) : null);
     }
 
     /**
@@ -78,6 +81,16 @@ public final class ContextPolicyResolver {
     }
 
     private static MemoryFlush resolveMemoryFlush(AgentDefinition def, ContextPolicyMode policyMode) {
+        if (def.getType() == AgentDefinition.Type.HARNESS
+                && policyMode == ContextPolicyMode.DEFAULT) {
+            return new MemoryFlush(
+                    MemoryFlush.Mode.THROTTLED,
+                    DEFAULT_MEMORY_FLUSH_INTERVAL_MS);
+        }
+        if (policyMode != ContextPolicyMode.CUSTOM) {
+            return null;
+        }
+
         MemoryFlush explicit = fromExplicitTrigger(def.getFlushTrigger());
         if (explicit != null) {
             return explicit;
@@ -85,12 +98,6 @@ public final class ContextPolicyResolver {
 
         MemoryFlushMode flushMode = def.getMemoryFlushMode();
         if (flushMode == null) {
-            if (def.getType() == AgentDefinition.Type.HARNESS
-                    && policyMode == ContextPolicyMode.DEFAULT) {
-                return new MemoryFlush(
-                        MemoryFlush.Mode.THROTTLED,
-                        DEFAULT_MEMORY_FLUSH_INTERVAL_MS);
-            }
             return null;
         }
         return switch (flushMode) {

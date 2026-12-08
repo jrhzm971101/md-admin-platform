@@ -3,6 +3,8 @@ package com.md.admin.iam.security;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.nio.file.Path;
+
 /**
  * JWT 签发配置。私钥留空时每次启动生成随机 RSA 密钥（仅骨架/本地用）；
  * 生产将 {@code md.iam.jwt.private-key} 配成 PKCS#8 PEM（存 Nacos/env）。
@@ -28,7 +30,8 @@ public class JwtProperties {
      * 可选：私钥落盘路径。没配 private-key 时用它保证"重启不换密钥"。
      * 文件不存在则首次启动生成并写入，之后每次启动读同一份。
      */
-    private String keyStoreFile = "./data/md-iam-jwt.pem";
+    private String keyStoreFile = Path.of(
+            System.getProperty("user.home"), ".md-admin-platform", "iam", "md-iam-jwt.pem").toString();
 
     /**
      * 访问票有效期（秒）。

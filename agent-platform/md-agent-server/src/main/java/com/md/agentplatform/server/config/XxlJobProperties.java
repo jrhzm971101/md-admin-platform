@@ -5,6 +5,8 @@ import lombok.Getter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.nio.file.Path;
+
 @Component
 @Data
 @ConfigurationProperties(prefix = "xxl.job")
@@ -21,7 +23,8 @@ public class XxlJobProperties {
     private String executorIp;
 
     /** 任务日志文件目录 */
-    private String logPath = "logs/xxl-job";
+    private String logPath = Path.of(
+            System.getProperty("java.io.tmpdir"), "md-agent-platform", "xxl-job").toString();
 
     /** 任务日志保留天数 */
     private int logRetentionDays = 30;

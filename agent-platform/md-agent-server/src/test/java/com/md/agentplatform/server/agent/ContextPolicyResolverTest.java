@@ -21,7 +21,8 @@ class ContextPolicyResolverTest {
         ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(react);
         assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
         assertTrue(policy.reactGuardEnabled());
-        assertEquals(32_000, ContextPolicyResolver.resolve(react).maxContextTokens());
+        assertNull(ContextPolicyResolver.resolve(react).maxContextTokens(),
+                "平台默认模式不能沿用库里残留的自定义预算");
 
         react.setContextPolicyMode(ContextPolicyMode.OFF);
         policy = ContextPolicyResolver.resolve(react);
@@ -29,6 +30,9 @@ class ContextPolicyResolverTest {
         assertFalse(policy.reactGuardEnabled());
 
         react.setContextPolicyMode(ContextPolicyMode.CUSTOM);
+        react.setMaxContextTokens(32_000);
+        assertEquals(32_000, ContextPolicyResolver.resolve(react).maxContextTokens());
+
         react.setMaxContextTokens(0);
         assertTrue(ContextPolicyResolver.resolve(react).reactGuardEnabled());
         assertNull(ContextPolicyResolver.resolve(react).maxContextTokens(),
@@ -80,6 +84,7 @@ class ContextPolicyResolverTest {
     void auxiliaryModelIsTheFinalFallbackOnly() {
         AgentDefinition definition = new AgentDefinition();
         definition.setType(AgentDefinition.Type.HARNESS);
+        definition.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         definition.setAuxiliaryModelRef("aux-model");
 
         ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
@@ -119,6 +124,8 @@ class ContextPolicyResolverTest {
     @Test
     void explicitFlushTriggerWinsOverSimplifiedMode() {
         AgentDefinition definition = new AgentDefinition();
+        definition.setType(AgentDefinition.Type.HARNESS);
+        definition.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         definition.setMemoryFlushMode(MemoryFlushMode.ALWAYS);
         definition.setFlushTrigger(Map.of("mode", "NEVER"));
 
@@ -137,9 +144,37 @@ class ContextPolicyResolverTest {
     }
 
     @Test
+    void defaultHarnessIgnoresStoredCustomContextAndMemoryValues() {
+        AgentDefinition definition = new AgentDefinition();
+        definition.setType(AgentDefinition.Type.HARNESS);
+        definition.setContextPolicyMode(ContextPolicyMode.DEFAULT);
+        definition.setMaxContextTokens(64_000);
+        definition.setAuxiliaryModelRef("stored-aux-model");
+        definition.setCompactionDisabled(true);
+        definition.setTriggerTokens(12_000);
+        definition.setMemoryFlushMode(MemoryFlushMode.ALWAYS);
+        definition.setEvictDisabled(true);
+        definition.setEvictMaxResultChars(50_000);
+
+        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
+        assertNull(policy.maxContextTokens());
+        assertFalse(policy.compactionDisabled());
+        assertFalse(policy.compactionConfigured());
+        assertFalse(policy.evictionDisabled());
+        assertFalse(policy.evictionConfigured());
+        assertNull(policy.compactionModelRef());
+        assertNull(policy.memoryModelRef());
+        assertEquals(ContextPolicyResolver.MemoryFlush.Mode.THROTTLED, policy.memoryFlush().mode());
+        assertEquals(
+                ContextPolicyResolver.DEFAULT_MEMORY_FLUSH_INTERVAL_MS,
+                policy.memoryFlush().intervalMs());
+    }
+
+    @Test
     void disabledFlagsWinOverConfiguredValues() {
         AgentDefinition definition = new AgentDefinition();
         definition.setType(AgentDefinition.Type.HARNESS);
+        definition.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         definition.setCompactionDisabled(true);
         definition.setTriggerTokens(10_000);
         definition.setEvictDisabled(true);
@@ -167,6 +202,7 @@ class ContextPolicyResolverTest {
             long expectedIntervalMs) {
         AgentDefinition definition = new AgentDefinition();
         definition.setType(AgentDefinition.Type.HARNESS);
+        definition.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         definition.setMemoryFlushMode(mode);
         definition.setMemoryFlushIntervalMs(intervalMs);
 

@@ -43,9 +43,11 @@ spec:
             - /usr/bin/java
           args:
             - -Xms64m
-            - -Xmx256m
+            - -Xmx128m
             - -XX:+UseSerialGC
-            - -XX:MaxMetaspaceSize=160m
+            - -XX:ActiveProcessorCount=2
+            - -XX:MaxMetaspaceSize=112m
+            - -XX:ReservedCodeCacheSize=64m
             - -jar
             - /app/md-iam.jar
           envFrom:
@@ -80,12 +82,12 @@ spec:
             failureThreshold: 6
           resources:
             requests:
-              cpu: 100m
-              memory: 160Mi
+              cpu: 50m
+              memory: 128Mi
               ephemeral-storage: 128Mi
             limits:
-              cpu: 500m
-              memory: 384Mi
+              cpu: 300m
+              memory: 320Mi
               ephemeral-storage: 1Gi
           volumeMounts:
             - name: work
@@ -145,9 +147,11 @@ spec:
             - /usr/bin/java
           args:
             - -Xms64m
-            - -Xmx192m
+            - -Xmx128m
             - -XX:+UseSerialGC
-            - -XX:MaxMetaspaceSize=128m
+            - -XX:ActiveProcessorCount=2
+            - -XX:MaxMetaspaceSize=112m
+            - -XX:ReservedCodeCacheSize=64m
             - -jar
             - /app/md-gateway.jar
           envFrom:
@@ -184,12 +188,12 @@ spec:
             failureThreshold: 6
           resources:
             requests:
-              cpu: 100m
-              memory: 160Mi
+              cpu: 50m
+              memory: 128Mi
               ephemeral-storage: 128Mi
             limits:
-              cpu: 500m
-              memory: 384Mi
+              cpu: 300m
+              memory: 320Mi
               ephemeral-storage: 1Gi
           volumeMounts:
             - name: work
@@ -366,9 +370,11 @@ spec:
             - /usr/bin/java
           args:
             - -Xms128m
-            - -Xmx512m
+            - -Xmx256m
             - -XX:+UseSerialGC
-            - -XX:MaxMetaspaceSize=256m
+            - -XX:ActiveProcessorCount=2
+            - -XX:MaxMetaspaceSize=192m
+            - -XX:ReservedCodeCacheSize=96m
             - -jar
             - /app/md-agent-platform.jar
           envFrom:
@@ -405,12 +411,12 @@ spec:
             failureThreshold: 6
           resources:
             requests:
-              cpu: 200m
-              memory: 384Mi
+              cpu: 100m
+              memory: 256Mi
               ephemeral-storage: 256Mi
             limits:
-              cpu: "1"
-              memory: 768Mi
+              cpu: 500m
+              memory: 640Mi
               ephemeral-storage: 2Gi
           volumeMounts:
             - name: work

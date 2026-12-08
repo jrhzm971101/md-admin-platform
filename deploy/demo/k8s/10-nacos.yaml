@@ -47,10 +47,12 @@ spec:
             - /usr/bin/java
           args:
             - -Xms64m
-            - -Xmx384m
-            - -Xmn128m
+            - -Xmx256m
+            - -Xmn64m
             - -XX:+UseSerialGC
-            - -XX:MaxMetaspaceSize=192m
+            - -XX:ActiveProcessorCount=2
+            - -XX:MaxMetaspaceSize=160m
+            - -XX:ReservedCodeCacheSize=96m
             - -Dnacos.standalone=true
             - -Dnacos.deployment.type=merged
             - -Dloader.path=/opt/nacos/plugins
@@ -93,12 +95,12 @@ spec:
             failureThreshold: 6
           resources:
             requests:
-              cpu: 200m
+              cpu: 100m
               memory: 256Mi
               ephemeral-storage: 256Mi
             limits:
-              cpu: "1"
-              memory: 768Mi
+              cpu: 500m
+              memory: 704Mi
               ephemeral-storage: 2Gi
           volumeMounts:
             - name: nacos-home
