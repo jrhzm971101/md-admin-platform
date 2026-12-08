@@ -15,9 +15,7 @@ public final class WorkspaceViews {
     /**
      * 一个 HARNESS agent 的工作区概览。
      *
-     * @param filesystemType 实际装配出来的 filesystem 实现类名。它是本页唯一的「自证字段」：
-     *                       {@code fsBackend} 只是配置，这个才是真正生效的东西 ——
-     *                       排查「配了 REMOTE 但文件还落在磁盘」时先看它。
+     * @param filesystemType 实际装配出来的 filesystem 实现类名。
      */
     public record AgentRow(String agentName, String fsBackend, String workspacePath,
                            String filesystemType) {

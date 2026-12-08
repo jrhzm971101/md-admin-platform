@@ -13,7 +13,8 @@ public final class WorkspaceConfigViews {
             long revision,
             long files,
             long deleted,
-            Long updatedAtMs) {
+            Long updatedAtMs,
+            String storageMode) {
     }
 
     public record EntryRow(

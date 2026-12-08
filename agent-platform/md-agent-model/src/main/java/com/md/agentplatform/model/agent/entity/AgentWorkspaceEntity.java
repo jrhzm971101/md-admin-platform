@@ -72,19 +72,7 @@ public class AgentWorkspaceEntity {
     @TableField(value = "filesystem", typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> filesystem;
 
-    /**
-     * 工作区文件后端：{@code LOCAL}（默认，本地磁盘 + shell）/ {@code REMOTE}（进
-     * {@code agent-platform.workspace-kv-database} 的 KV，无 shell）。
-     *
-     * <p>它与上面的 {@code filesystem} 不是一回事，别互相替代：本字段是<b>枚举类型选择</b>
-     * （页面下拉、可做枚举校验），{@code filesystem} 是<b>该类型的参数覆盖</b>
-     * （如 isolationScope、额外的 filesystemRoute）。装配层先看本字段决定用哪种 spec，
-     * 再用 {@code filesystem} 覆盖细节。
-     *
-     * <p>为什么值得一个独立列而不塞进那个 JSON：这个值决定「这个 agent 还有没有 shell」，
-     * 是排查「某个工具突然失效」的第一现场 —— 必须能直接 SELECT、能建索引、能在页面上一眼看到。
-     * 藏进 JSON 就只能靠人肉读配置，而这是最不该有歧义的一个开关。
-     */
+    /** 历史兼容字段；当前工作区正文不再写入 MySQL。 */
     private String fsBackend;
 
     private Boolean useLegacyXmlWorkspaceContext;

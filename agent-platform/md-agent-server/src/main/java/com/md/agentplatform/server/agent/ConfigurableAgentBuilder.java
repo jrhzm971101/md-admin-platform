@@ -30,13 +30,6 @@ import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.agentscope.extensions.mysql.state.MysqlAgentStateStore;
 import io.agentscope.extensions.sandbox.kubernetes.KubernetesFilesystemSpec;
 import io.agentscope.harness.agent.HarnessAgent;
-import io.agentscope.harness.agent.IsolationScope;
-import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
-import io.agentscope.harness.agent.filesystem.local.LocalFilesystem;
-import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
-import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
-import io.agentscope.harness.agent.filesystem.remote.store.NamespaceFactory;
-import io.agentscope.harness.agent.filesystem.spec.RemoteFilesystemSpec;
 import io.agentscope.harness.agent.memory.MemoryConfig;
 import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import io.agentscope.harness.agent.memory.compaction.ToolResultEvictionConfig;
@@ -56,7 +49,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -140,13 +132,6 @@ public class ConfigurableAgentBuilder {
     /** 技能内容的唯一权威仓库（官方 MySQL 实现）；按名收窄后交给 builder。 */
     @Autowired
     private AgentSkillRepository skillContentRepository;
-
-    /**
-     * 工作区文件 KV。只有 {@code fs_backend=REMOTE} 的 HARNESS agent 会用到它，
-     * 所以"bean 在、表里没数据"是正常状态，不代表装配漏了。
-     */
-    @Autowired
-    private BaseStore workspaceKvStore;
 
     /**
      * 模型解析入口（DB 优先、Bean 兜底）。
@@ -380,53 +365,23 @@ public class ConfigurableAgentBuilder {
     }
 
     /**
-     * 会话事件重放日志的 tenant 段。
-     *
-     * <p>框架侧由 {@code TranscriptRef} 的规范构造器兜底成 {@code "default"}
-     * （{@code HarnessAgent.Builder.transcriptTenant()} 不配就是它）。
-     * 这里必须与框架取值一致，否则 events 目录的路由会失配、又落回本地盘。
-     * 将来若把 transcriptTenant 提到 AgentDefinition 上，这里要一并改成读它。
-     */
-    private static final String TRANSCRIPT_TENANT = "default";
-
-    /**
      * 工作区文件后端装配。
      *
-     * <p><b>LOCAL（默认）</b>：什么都不做 —— 走框架默认的 {@code LocalFilesystemWithShell}，
-     * 本地磁盘 + 能跑 shell，单进程语义。这是历史行为，保持零改动。
+     * <p><b>Sandbox 开启</b>：工作区在 Sandbox {@code /workspace}，释放后进 TOS 快照。
      *
-     * <p><b>REMOTE</b>：工作区数据进 {@code workspace-kv-database} 的 KV，多副本天然共享；
-     * 代价是 composite 模式<b>没有 shell</b>（框架的设计如此，要 shell 只能上沙箱 spec）。
-     *
-     * <p>下面三条额外路由是 REMOTE 模式下必须补的：官方内置路由只覆盖 10 个固定前缀，
-     * 落在这三条路径上的写入会<b>绕过 KV 直接写本地盘</b>，形成"一半在库、一半在盘"的分裂视图。
-     * 逐条理由与完整映射表见 docs/changelog/agent/2026-09-23_harness-workspace-to-mysql.md。
+     * <p><b>Sandbox 关闭</b>：走框架默认的本地文件系统，直接使用宿主机工作区。
+     * MySQL 不再承载工作区文件正文。库存量里的 {@code fs_backend=REMOTE} 视为历史值，
+     * 在沙箱关闭时按 LOCAL 处理，避免升级后已有 Agent 无法装配。
      */
     private void applyFilesystem(HarnessAgent.Builder builder, AgentDefinition def) {
         if (sandboxProperties.isEnabled()) {
             applySandboxFilesystem(builder, def);
             return;
         }
-        if (!isRemoteFs(def)) {
-            return;
+        if ("REMOTE".equalsIgnoreCase(def.getFsBackend())) {
+            log.warn("[Agent] {} 的 fs_backend=REMOTE 已废弃，MySQL 工作区 KV 不再启用；按 LOCAL 装配",
+                    def.getName());
         }
-        if (workspaceKvStore == null) {
-            throw new IllegalStateException("agent " + def.getName()
-                    + " 声明了 fs_backend=REMOTE，但工作区 KV 不可用（workspaceKvStore bean 缺失）");
-        }
-        NamespaceFactory base = IsolationScope.USER.toNamespaceFactory();
-        builder.filesystem(new RemoteFilesystemSpec(workspaceKvStore)
-                .isolationScope(IsolationScope.USER));
-        // ① 会话事件重放日志：key 首段是 tenant（default/…），匹配不上内置的 agents/<id>/sessions/
-        builder.filesystemRoute(TRANSCRIPT_TENANT + "/", remoteFor(base, "transcripts"));
-        // ② 消息总线 + 异步工具登记：busRoot 在框架里写死为 ".agentscope/bus"，同样不在内置路由里
-        builder.filesystemRoute(".agentscope/bus/", remoteFor(base, "bus"));
-        // ③ git 工作区必须留本地：GitlabWorkspaceManager 会把 archive 解压到本地目录，
-        //    文件分析工具也直接读本地磁盘，不经过 filesystem 抽象。不补这条，代码目录会落到 KV，
-        //    agent 与 git 工具看到的视图分裂，git agent 直接失效。
-        builder.filesystemRoute("code/", new LocalFilesystem(
-                Path.of(platformProperties.getWorkspaceRoot(), "code"), false, 10, base));
-        log.info("[Agent] {} 工作区文件后端 = REMOTE（KV）；注意：该模式没有 shell", def.getName());
     }
 
     private void applySandboxFilesystem(HarnessAgent.Builder builder, AgentDefinition def) {
@@ -458,8 +413,8 @@ public class ConfigurableAgentBuilder {
                 sandboxProperties.getIsolationScope(),
                 notBlank(sandboxProperties.getRouterUrl())
                         ? sandboxProperties.getRouterUrl() : "port-forward");
-        if (isRemoteFs(def)) {
-            log.warn("[Agent] {} 的 fs_backend=REMOTE 已被全局沙箱覆盖", def.getName());
+        if ("REMOTE".equalsIgnoreCase(def.getFsBackend())) {
+            log.warn("[Agent] {} 的 fs_backend=REMOTE 已废弃，当前由全局 Sandbox 接管", def.getName());
         }
     }
 
@@ -468,30 +423,6 @@ public class ConfigurableAgentBuilder {
             throw new IllegalStateException(
                     "agent-platform.sandbox.enabled=true，但缺少 Bean: " + beanName);
         }
-    }
-
-    /**
-     * fs_backend 判定：只认显式的 REMOTE。
-     *
-     * <p>null / 空 / LOCAL / 拼错的值统统按 LOCAL 处理。"没配"与"配了不认识的值"
-     * 都不该把一个生产 agent 悄悄切到无 shell 的形态上 —— 那种故障极难定位。
-     */
-    private static boolean isRemoteFs(AgentDefinition def) {
-        return "REMOTE".equalsIgnoreCase(def.getFsBackend());
-    }
-
-    /**
-     * 按路由段生成一个 KV 后端：命名空间 = 隔离段（agents/&lt;id&gt;/users/&lt;uid&gt;）+ 路由段。
-     *
-     * <p>追加路由段是必须的：这些路径不属于任一内置路由，若不追加，它们的 key 会直接落在
-     * 隔离段根上，与其它路由的 key 混在同一个命名空间里。
-     */
-    private AbstractFilesystem remoteFor(NamespaceFactory base, String segment) {
-        return new RemoteFilesystem(workspaceKvStore, rc -> {
-            List<String> namespace = new ArrayList<>(base.getNamespace(rc));
-            namespace.add(segment);
-            return namespace;
-        });
     }
 
     // ==================== 共用参数 ====================

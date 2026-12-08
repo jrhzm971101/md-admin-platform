@@ -10,7 +10,8 @@
 工作区存储解决“Agent 能看见和修改哪些文件”。
 
 State：REACT 只守边界，HARNESS 官方收敛。
-Workspace：内容进 TOS，指针进 MySQL，运行进 Sandbox，快照排除配置。
+Workspace：Sandbox 负责运行、TOS 负责快照；本地环境直接使用宿主机文件系统。
+MySQL 只保存状态和元数据，不再保存工作区文件正文。
 ```
 
 ## 2. 整体存储分层
@@ -20,6 +21,7 @@ Workspace：内容进 TOS，指针进 MySQL，运行进 Sandbox，快照排除�
 | 定义层 | Agent、Runtime、Prompt、工具绑定 | MySQL 控制面 |
 | 文件配置层 | `AGENTS.md`、`tools.json`、`subagents/`、`knowledge/` | TOS 正文 + MySQL 指针/版本 |
 | 运行工作区 | Sandbox `/workspace` 中的当前文件 | Sandbox PVC |
+| 本地工作区 | Harness workspace 中的当前文件 | 宿主机文件系统 |
 | 会话状态层 | LLM 消息、任务、计划、压缩摘要 | MySQL `md_agent_state` |
 | 会话快照 | Sandbox 运行态文件 tar | TOS snapshot |
 | 运行证据 | run、event、trace | MySQL 运行观测表 |
@@ -29,7 +31,8 @@ Workspace：内容进 TOS，指针进 MySQL，运行进 Sandbox，快照排除�
 - `MEMORY.md` 与 `memory/` 都是框架维护的运行时产物，不属于 TOS 可维护配置。
 - 页面可以按用户和会话只读查看 `MEMORY.md`、`memory/**`，但不能保存或删除。
 - state 仍然使用 MySQL，不使用 TOS 替代。
-- TOS 主要承载工作区文件正文和 Sandbox 会话快照。
+- TOS 承载 Sandbox 模式下的工作区配置正文和会话快照。
+- 本地模式直接读写宿主机工作区，不创建 MySQL 工作区 KV。
 
 ## 3. 状态存储
 
@@ -106,7 +109,7 @@ run 2：CUSTOM / 100
 
 ## 4. 工作区存储
 
-### 4.1 从运行文件升级为版本化配置仓库
+### 4.1 Sandbox 模式：TOS 版本化配置仓库
 
 ```text
 页面 CRUD
@@ -132,19 +135,39 @@ MySQL 保存：
 - revision；
 - 操作人、变更说明和历史版本。
 
-### 4.2 页面能力
+### 4.2 页面双模式
 
-- 文件新增、编辑和删除；
+TOS 模式（Sandbox 开启）：
+
+- `AGENTS.md`、`tools.json`、`subagents/`、`knowledge/` 新增、编辑和删除；
 - Agent 基线与用户覆盖；
 - 版本历史；
 - 两个版本的 diff；
 - 旧版本回滚；
 - tombstone 软删除；
-- 本地模板迁移；
-- 旧 MySQL workspace KV 迁移；
+- 宿主机模板迁移到 TOS；
 - Agent 级数据权限校验。
 
-### 4.3 并发控制
+LOCAL 模式（Sandbox 关闭）：
+
+- 页面直接读写宿主机 Harness workspace；
+- 不要求配置 TOS 凭证；
+- 可写文件立即落盘；
+- `MEMORY.md`、`memory/` 等运行态目录继续只读；
+- MySQL 工作区 KV 迁移入口已移除。
+
+### 4.3 LOCAL 模式直接落盘
+
+```text
+页面 CRUD
+  -> /api/workspace/file
+  -> Harness AbstractFilesystem
+  -> 宿主机 workspace/harness/<agent>
+```
+
+没有第二份 MySQL 文件副本，也没有 TOS 配置 revision。页面保存结果就是文件的实际内容。
+
+### 4.4 并发控制
 
 更新时必须携带 `expectedVersion`：
 
@@ -155,7 +178,7 @@ MySQL 保存：
 
 这样两个页面同时编辑同一文件时，不会静默覆盖。
 
-### 4.4 写入与历史
+### 4.5 写入与历史
 
 ```text
 更新请求
@@ -167,7 +190,7 @@ MySQL 保存：
 
 MySQL 当前指针是读取入口；TOS revision 对象是正文历史。
 
-### 4.5 Sandbox 生效机制
+### 4.6 Sandbox 生效机制
 
 每次 HARNESS Agent 调用前检查：
 
@@ -184,7 +207,7 @@ MySQL 当前指针是读取入口；TOS revision 对象是正文历史。
 
 同步失败会中止本次 Agent 调用，避免继续使用过期配置。
 
-### 4.6 配置与会话快照分离
+### 4.7 配置与会话快照分离
 
 TOS 会话快照会主动排除：
 
@@ -202,7 +225,7 @@ knowledge/
 - Sandbox 快照只保存运行态文件；
 - 否则旧快照恢复时可能覆盖页面刚保存的新配置。
 
-### 4.7 运行态文件只读浏览
+### 4.8 运行态文件只读浏览
 
 Sandbox 模式下，页面不直接读运行中的容器，而是沿框架已经持久化的状态定位快照：
 
@@ -231,8 +254,8 @@ GET /api/workspace/runtime/file
                          ┌─ 定义层：MySQL 控制面
 Agent 一次调用
   ├─ 状态层：MySQL state -> 恢复模型上下文
-  ├─ 配置层：TOS revision -> 注入 Sandbox 配置
-  ├─ 文件层：Sandbox PVC -> Shell / 文件工具读写
+  ├─ 配置层：Sandbox 用 TOS revision；本地直接用宿主机文件
+  ├─ 文件层：Sandbox PVC 或宿主机 workspace
   └─ 证据层：MySQL trace -> 记录这次实际发生了什么
 ```
 
@@ -252,14 +275,15 @@ Agent 一次调用
 ### 工作区侧
 
 1. 页面只操作逻辑路径，不直接操作 TOS object key。
-2. TOS 正文不可变，每次更新生成新 revision。
-3. MySQL 是当前版本指针和审计真相源。
-4. 页面写入必须进行版本校验。
-5. 配置通过 revision 同步到 Sandbox，不直接修改活动沙盒。
+2. Sandbox + TOS 模式下，TOS 正文不可变，每次更新生成新 revision。
+3. MySQL 只保存版本指针、审计和状态，不保存工作区文件正文。
+4. Sandbox + TOS 模式的页面写入必须进行版本校验。
+5. Sandbox + TOS 配置通过 revision 同步，本地模式直接落盘。
 6. 配置与会话快照分离。
-7. 删除先 tombstone，版本对象不会立即物理删除。
+7. Sandbox + TOS 模式删除先 tombstone，版本对象不会立即物理删除。
 8. 所有工作区操作必须校验 Agent 资源权限和逻辑路径。
 9. `MEMORY.md` 与 `memory/` 仅允许运行态只读浏览，不进入配置写入、删除和回滚链路。
+10. `fs_backend=REMOTE` 仅为历史兼容，装配时按本地文件系统处理。
 
 ## 7. 快速回忆版
 
@@ -271,10 +295,9 @@ Agent 一次调用
   历史 run 的策略和指标不改写。
 
 工作区：
-  TOS 存正文；
-  MySQL 存当前指针、版本和审计；
-  Sandbox PVC 存运行热文件；
-  页面按版本修改；
-  Agent 调用前按 revision 同步；
+  Sandbox PVC 存运行热文件，TOS 存快照；
+  Sandbox 配置正文进 TOS，MySQL 只存指针/版本/审计；
+  本地模式直接读写宿主机，不存在 MySQL 工作区副本；
+  Agent 调用前按 revision 同步 Sandbox；
   会话快照排除受管配置。
 ```

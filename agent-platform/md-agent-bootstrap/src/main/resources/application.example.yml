@@ -67,6 +67,7 @@ agent-platform:
   verbose-trace-users: []              # 详细链路输出白名单（openId/userId）
 
   sandbox:
+    # 本地开发设为 false：工作区直接使用宿主机文件系统，且不初始化 TOS 配置仓库。
     enabled: ${SANDBOX_ENABLED:true}
     namespace: ${SANDBOX_NAMESPACE:md-agent-sandbox}
     warm-pool-name: ${SANDBOX_WARM_POOL:md-agent-pool}
@@ -95,9 +96,6 @@ agent-platform:
 
   # 状态存储：库与表由 AgentScope MysqlAgentStateStore 自动创建
   state-store-database: md_agent_state
-
-  # 工作区文件后端：库与表由框架自动创建
-  workspace-kv-database: md_agent_workspace
 
   # ── 运行链路观测 ──
   trace-max-runs: 200

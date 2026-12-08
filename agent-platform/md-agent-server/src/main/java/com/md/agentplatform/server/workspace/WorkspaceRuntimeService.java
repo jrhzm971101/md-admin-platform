@@ -2,11 +2,9 @@ package com.md.agentplatform.server.workspace;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
 import com.md.agentplatform.model.workspace.response.WorkspaceRuntimeViews;
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.config.SandboxProperties;
-import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -63,7 +61,6 @@ public class WorkspaceRuntimeService {
     private final AgentManager agentManager;
     private final WorkspaceAdminService workspaceAdmin;
     private final WorkspaceRuntimeMapper runtimeMapper;
-    private final AgentWorkspaceMapper workspaceMapper;
     private final SandboxProperties sandboxProperties;
     private final ObjectProvider<SandboxSnapshotSpec> snapshotSpecProvider;
     private final ObjectMapper objectMapper;
@@ -72,7 +69,6 @@ public class WorkspaceRuntimeService {
             AgentManager agentManager,
             WorkspaceAdminService workspaceAdmin,
             WorkspaceRuntimeMapper runtimeMapper,
-            AgentWorkspaceMapper workspaceMapper,
             SandboxProperties sandboxProperties,
             @Qualifier("agentSandboxSnapshotSpec")
             ObjectProvider<SandboxSnapshotSpec> snapshotSpecProvider,
@@ -80,7 +76,6 @@ public class WorkspaceRuntimeService {
         this.agentManager = agentManager;
         this.workspaceAdmin = workspaceAdmin;
         this.runtimeMapper = runtimeMapper;
-        this.workspaceMapper = workspaceMapper;
         this.sandboxProperties = sandboxProperties;
         this.snapshotSpecProvider = snapshotSpecProvider;
         this.objectMapper = objectMapper;
@@ -126,7 +121,7 @@ public class WorkspaceRuntimeService {
                         parseMillis(row.modifiedAt()), true))
                 .toList();
         return new WorkspaceRuntimeViews.DirectoryView(
-                agentName, uid, sid, dir, localSource(agentName), null, entries);
+                agentName, uid, sid, dir, "LOCAL", null, entries);
     }
 
     public WorkspaceRuntimeViews.FileView read(
@@ -157,7 +152,7 @@ public class WorkspaceRuntimeService {
         var file = workspaceAdmin.readFile(agentName, uid, path);
         return new WorkspaceRuntimeViews.FileView(
                 agentName, uid, sid, path, file.content(), file.size(),
-                null, localSource(agentName), null, file.truncated(), true);
+                null, "LOCAL", null, file.truncated(), true);
     }
 
     private SnapshotRef resolveSnapshot(HarnessAgent harness, String userId, String sessionId) {
@@ -364,12 +359,6 @@ public class WorkspaceRuntimeService {
         return MEMORY_FILE.equals(path) && !directory
                 || MEMORY_DIR.equals(path) && directory
                 || path.startsWith(MEMORY_DIR + "/");
-    }
-
-    private String localSource(String agentName) {
-        AgentWorkspaceEntity meta = workspaceMapper.selectById(agentName);
-        return meta != null && "REMOTE".equalsIgnoreCase(meta.getFsBackend())
-                ? "MYSQL_KV" : "LOCAL";
     }
 
     private static String normalizeUserId(String userId) {

@@ -56,7 +56,8 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform \
 | --- | --- | --- |
 | `agentscope` | 技能内容表（`MysqlSkillRepository`） | `agent-platform.control-plane-skill-database` |
 | `md_agent_state` | 会话状态表（`MysqlAgentStateStore`） | `agent-platform.state-store-database` |
-| `md_agent_workspace` | 工作区 KV（仅 `fs_backend=REMOTE`） | `agent-platform.workspace-kv-database` |
+
+工作区文件不再写入 MySQL；本地模式使用宿主机文件系统，Sandbox 模式使用 Sandbox + TOS 快照。
 
 ## 约定
 

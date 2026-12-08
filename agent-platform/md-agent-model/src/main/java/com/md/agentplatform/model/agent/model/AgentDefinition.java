@@ -135,10 +135,10 @@ public class AgentDefinition {
     private String workspace;
 
     /**
-     * HARNESS 工作区文件后端：{@code LOCAL}（默认）/ {@code REMOTE}。
+     * HARNESS 历史工作区后端字段。
      *
-     * <p>null / 空 / 无法识别的值一律按 LOCAL 处理 —— 装配层的判定只认显式的 {@code REMOTE}，
-     * 避免拼写错误把 agent 悄悄切到一个"没有 shell"的运行形态上。
+     * <p>当前工作区只有 Sandbox 和本机文件系统两种运行形态。{@code REMOTE} 仅为存量数据兼容，
+     * 装配时按 LOCAL 处理，不再写入 MySQL。
      */
     private String fsBackend;
 

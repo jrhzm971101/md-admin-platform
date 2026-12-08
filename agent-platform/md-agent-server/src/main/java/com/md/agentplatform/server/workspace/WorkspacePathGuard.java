@@ -211,8 +211,8 @@ public class WorkspacePathGuard {
      * 工作区根级布局的只读视图。
      *
      * <p>暴露给服务层是必要的：工作区根<b>不能</b>用 {@code ls("/")} 来发现有哪些子目录 ——
-     * REMOTE 模式下根目录走的是 CompositeFilesystem 的 defaultBackend（本地盘），
-     * 而 {@code memory/}、{@code agents/} 这些在 KV 路由上，列不出来。
+     * 本地框架的根目录可能只暴露模板层，{@code memory/}、{@code agents/} 等运行态目录
+     * 不一定能通过一次 {@code ls("/")} 完整发现。
      * 所以根级清单必须由这份白名单驱动，下层才用 ls 下钻。
      */
     public Set<String> managedRootFiles() {

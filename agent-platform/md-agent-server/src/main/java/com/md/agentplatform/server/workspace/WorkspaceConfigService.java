@@ -12,16 +12,11 @@ import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
-import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
-import io.agentscope.harness.agent.filesystem.remote.store.StoreItem;
 import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.sql.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -64,8 +59,6 @@ public class WorkspaceConfigService {
     private final AgentPlatformProperties platformProperties;
     private final SandboxProperties sandboxProperties;
     private final ObjectProvider<WorkspaceObjectStore> objectStoreProvider;
-    private final BaseStore legacyWorkspaceStore;
-    private final JdbcTemplate legacyWorkspaceJdbc;
 
     public WorkspaceConfigService(
             WorkspaceConfigMapper mapper,
@@ -73,17 +66,13 @@ public class WorkspaceConfigService {
             WorkspacePathGuard pathGuard,
             AgentPlatformProperties platformProperties,
             SandboxProperties sandboxProperties,
-            ObjectProvider<WorkspaceObjectStore> objectStoreProvider,
-            @Qualifier("workspaceKvStore") BaseStore legacyWorkspaceStore,
-            @Qualifier("workspaceKvDataSource") DataSource legacyWorkspaceDataSource) {
+            ObjectProvider<WorkspaceObjectStore> objectStoreProvider) {
         this.mapper = mapper;
         this.agentWorkspaceMapper = agentWorkspaceMapper;
         this.pathGuard = pathGuard;
         this.platformProperties = platformProperties;
         this.sandboxProperties = sandboxProperties;
         this.objectStoreProvider = objectStoreProvider;
-        this.legacyWorkspaceStore = legacyWorkspaceStore;
-        this.legacyWorkspaceJdbc = new JdbcTemplate(legacyWorkspaceDataSource);
     }
 
     public List<WorkspaceConfigViews.AgentRow> listAgents() {
@@ -146,7 +135,8 @@ public class WorkspaceConfigService {
                             row == null ? 0 : value(row.getRevision()),
                             row == null ? 0 : value(row.getFileCount()),
                             row == null ? 0 : value(row.getDeletedCount()),
-                            row == null ? null : row.getUpdatedAtMs());
+                            row == null ? null : row.getUpdatedAtMs(),
+                            sandboxProperties.isEnabled() ? "TOS" : "LOCAL");
                 })
                 .toList();
     }
@@ -435,18 +425,18 @@ public class WorkspaceConfigService {
                 diff.added(), diff.removed(), diff.lines());
     }
 
-    /** 把配置迁移到 TOS 仓库。LOCAL 读取宿主机模板；MYSQL_KV 读取旧 REMOTE 命名空间。 */
+    /** 把宿主机工作区里的可维护配置导入 TOS；MySQL 工作区 KV 迁移入口已移除。 */
     @Transactional
     public WorkspaceConfigViews.MigrationResult migrate(
             String agentName, String source, boolean dryRun, String operator) {
         requireAgent(agentName);
         String normalizedSource = source == null ? "LOCAL" : source.trim().toUpperCase(Locale.ROOT);
-        return switch (normalizedSource) {
-            case "LOCAL" -> migrateLocal(agentName, dryRun, actor(operator));
-            case "MYSQL_KV", "REMOTE" -> migrateLegacyKv(agentName, dryRun, actor(operator));
-            default -> throw new WorkspaceConfigException(
-                    WorkspaceConfigException.Kind.INVALID, "未知迁移来源: " + source);
-        };
+        if (!"LOCAL".equals(normalizedSource)) {
+            throw new WorkspaceConfigException(
+                    WorkspaceConfigException.Kind.INVALID,
+                    "只支持从宿主机 LOCAL 工作区迁移；MySQL 工作区存储已移除: " + source);
+        }
+        return migrateLocal(agentName, dryRun, actor(operator));
     }
 
     /** 在拿到活跃 Sandbox 后，把当前 revision 的配置投影到 /workspace。 */
@@ -581,62 +571,6 @@ public class WorkspaceConfigService {
         }
         return new WorkspaceConfigViews.MigrationResult(
                 "LOCAL", dryRun, imported, skipped, items, warnings);
-    }
-
-    private WorkspaceConfigViews.MigrationResult migrateLegacyKv(
-            String agentName, boolean dryRun, String actor) {
-        List<Map<String, Object>> rows = legacyWorkspaceJdbc.queryForList(
-                "SELECT namespace_path, item_key FROM agentscope_store ORDER BY namespace_path, item_key");
-        List<WorkspaceConfigViews.MigrationItem> items = new ArrayList<>();
-        List<String> warnings = new ArrayList<>();
-        int imported = 0;
-        int skipped = 0;
-        String marker = "agents\u001f" + agentName + "\u001fusers\u001f";
-        for (Map<String, Object> row : rows) {
-            String namespace = String.valueOf(row.get("namespace_path"));
-            String itemKey = String.valueOf(row.get("item_key"));
-            if (!namespace.startsWith(marker)) {
-                continue;
-            }
-            List<String> parts = namespaceParts(namespace);
-            if (parts.size() < 5 || !"agents".equals(parts.get(0))
-                    || !agentName.equals(parts.get(1)) || !"users".equals(parts.get(2))) {
-                continue;
-            }
-            String userId = parts.get(3);
-            String route = parts.get(4);
-            String logical = legacyLogicalPath(route, itemKey);
-            if (logical == null || !importable(logical)) {
-                continue;
-            }
-            try {
-                StoreItem item = legacyWorkspaceStore.get(parts, itemKey);
-                byte[] bytes = legacyContent(item);
-                if (bytes == null || bytes.length > MAX_READ_BYTES) {
-                    skipped++;
-                    warnings.add("跳过无法读取或超过上限的旧对象: " + namespace + " / " + itemKey);
-                    continue;
-                }
-                if (!dryRun) {
-                    String existingPath = logical;
-                    WorkspaceConfigFileRow current = mapper.findFile(
-                            agentName, "USER", userId, existingPath);
-                    Long expected = current == null || Boolean.TRUE.equals(current.getDeleted())
-                            ? null : current.getEntityVersion();
-                    saveInternal(agentName, "USER", userId, logical,
-                            new String(bytes, StandardCharsets.UTF_8), expected, actor,
-                            "迁移旧 MySQL workspace KV", null);
-                }
-                imported++;
-                items.add(new WorkspaceConfigViews.MigrationItem(
-                        "USER", userId, logical, bytes.length, "IMPORT"));
-            } catch (Exception e) {
-                skipped++;
-                warnings.add(namespace + " / " + itemKey + ": " + e.getMessage());
-            }
-        }
-        return new WorkspaceConfigViews.MigrationResult(
-                "MYSQL_KV", dryRun, imported, skipped, items, warnings);
     }
 
     private long nextRevision(String agentName, Scope scope, long now) {
@@ -833,43 +767,6 @@ public class WorkspaceConfigService {
             }
         }
         return new DiffResult(added, removed, lines);
-    }
-
-    private static byte[] legacyContent(StoreItem item) {
-        if (item == null || item.value() == null) {
-            return null;
-        }
-        Object content = item.value().get("content");
-        if (content == null) {
-            return null;
-        }
-        String text = String.valueOf(content);
-        String encoding = String.valueOf(item.value().getOrDefault("encoding", "utf-8"));
-        return "base64".equalsIgnoreCase(encoding)
-                ? Base64.getMimeDecoder().decode(text)
-                : text.getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static List<String> namespaceParts(String namespace) {
-        List<String> result = new ArrayList<>();
-        for (String part : namespace.split("\u001f")) {
-            if (!part.isBlank()) {
-                result.add(part);
-            }
-        }
-        return result;
-    }
-
-    private static String legacyLogicalPath(String route, String itemKey) {
-        String key = itemKey == null ? "" : itemKey;
-        while (key.startsWith("/")) {
-            key = key.substring(1);
-        }
-        return switch (route) {
-            case "root" -> key;
-            case "subagents", "knowledge" -> route + "/" + key;
-            default -> null;
-        };
     }
 
     private static boolean importable(String path) {

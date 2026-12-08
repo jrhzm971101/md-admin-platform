@@ -8,7 +8,6 @@ import com.md.agentplatform.model.workspace.response.WorkspaceConfigViews;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
-import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.sandbox.ExecResult;
 import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
@@ -17,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.springframework.beans.factory.ObjectProvider;
 
-import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -42,11 +40,6 @@ class WorkspaceConfigServiceTest {
     private WorkspaceObjectStore objectStore;
     @Mock
     private ObjectProvider<WorkspaceObjectStore> objectStoreProvider;
-    @Mock
-    private BaseStore legacyStore;
-    @Mock
-    private DataSource legacyDataSource;
-
     private WorkspaceConfigService service;
     private SandboxProperties sandboxProperties;
 
@@ -73,9 +66,7 @@ class WorkspaceConfigServiceTest {
                 new WorkspacePathGuard(),
                 new AgentPlatformProperties(),
                 sandboxProperties,
-                objectStoreProvider,
-                legacyStore,
-                legacyDataSource);
+                objectStoreProvider);
     }
 
     @Test
@@ -96,6 +87,26 @@ class WorkspaceConfigServiceTest {
                 any());
         verify(mapper).insertFile(any(), eq("alice"), anyLong());
         verify(mapper).insertVersion(any());
+    }
+
+    @Test
+    void agentRowsExposeSandboxOrLocalStorageMode() {
+        AgentWorkspaceEntity agent = new AgentWorkspaceEntity();
+        agent.setAgentName("writer");
+        when(agentWorkspaceMapper.selectList(any())).thenReturn(List.of(agent));
+        when(mapper.listCatalogs()).thenReturn(List.of());
+
+        sandboxProperties.setEnabled(true);
+        assertThat(service.listAgents())
+                .singleElement()
+                .extracting(WorkspaceConfigViews.AgentRow::storageMode)
+                .isEqualTo("TOS");
+
+        sandboxProperties.setEnabled(false);
+        assertThat(service.listAgents())
+                .singleElement()
+                .extracting(WorkspaceConfigViews.AgentRow::storageMode)
+                .isEqualTo("LOCAL");
     }
 
     @Test

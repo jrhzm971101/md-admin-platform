@@ -6,56 +6,46 @@ import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
 import io.agentscope.core.agent.Agent;
-import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.HarnessAgent;
-import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
-import io.agentscope.harness.agent.filesystem.model.FileInfo;
-import io.agentscope.harness.agent.filesystem.model.LsResult;
-import io.agentscope.harness.agent.filesystem.model.ReadResult;
-import io.agentscope.harness.agent.filesystem.model.WriteResult;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * 工作区管理面：列出有工作区的 agent、浏览目录、读写文件、删除。
  *
- * <h2>一、为什么全部走 {@code AbstractFilesystem}，而不是直接拼磁盘路径</h2>
- * 工作区有两种后端（{@code fs_backend=LOCAL|REMOTE}），LOCAL 的文件在磁盘、REMOTE 的在 MySQL KV。
- * 框架的 {@code AbstractFilesystem} 把这两者统一成同一套 {@code ls/read/write/delete}，
- * 所以本类<b>不需要知道 fs_backend</b>，更不需要复刻 {@code RemoteFilesystemSpec} 的路由表 ——
- * 命名空间拼接、路由匹配、overlay 回落都由框架完成。
- *
- * <p>自己拼磁盘路径的代价不是"多写点代码"，而是<b>视图会分叉</b>：一旦框架调整内置路由，
- * 页面看到的目录树就和 agent 真实看到的不再是同一棵树，而这种错位不会报错，只会让人得出错误结论。
+ * <h2>一、本机模式直接操作宿主机目录</h2>
+ * Sandbox 模式由独立运行态接口读取 TOS 会话快照。本类只处理未启用 Sandbox 的本地工作区，
+ * 物理布局为 {@code <agent workspace>/<userId>/}，因此直接使用 {@code java.nio.file}。
  *
  * <h2>二、安全边界放在 {@link WorkspacePathGuard}，不在本类</h2>
  * 本类每个入口都先过 Guard：读走 {@code assertVisible}（可写 ∪ 只读），写和删走 {@code assertManaged}
- * （只有可写）。这条边界不能省 —— LOCAL 模式下框架的 filesystem 下层挂的是<b>项目根目录</b>
- * （Claude Code 风格的 two-layer），也就是说不校验的话，agent 能读的文件页面就能读。
+ * （只有可写）。本地根目录的父级包含项目文件，不校验就可能让页面越过 Agent workspace。
  *
- * <h2>三、为什么覆盖写不用 {@code filesystem.write}</h2>
- * 框架的 {@code write} 是<b>创建语义</b>：文件已存在会直接返回 error。页面上的"保存"绝大多数是覆盖，
- * 走它必然一直失败。覆盖写要用 {@code WorkspaceManager#writeUtf8WorkspaceRelative} ——
- * 它内部投到 {@code filesystem.uploadFiles}（last-write-wins），并且 filesystem 优先、不写本地盘。
+ * <h2>三、写语义</h2>
+ * 页面保存统一采用覆盖写，内容直接落到宿主机文件。
  */
 @Service
 public class WorkspaceAdminService {
 
     private static final Logger log = LoggerFactory.getLogger(WorkspaceAdminService.class);
 
-    /**
-     * userId 白名单。它会被拼进 KV 的命名空间（{@code agents/<id>/users/<uid>}），
-     * 而命名空间段是用不可见分隔符拼成一整串存的 —— 段里混进分隔符就能伪造出别人的命名空间。
-     * 校验放在入口，让非法值立刻 400。
-     */
+    /** userId 会直接成为宿主机目录段，因此入口必须限制字符集。 */
     private static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
 
     /** 单次读取上限（字符数）。超了截断并显式标记，绝不静默截断。 */
@@ -118,8 +108,8 @@ public class WorkspaceAdminService {
      * 列出目录。
      *
      * <p>根目录（{@code path} 为空或 {@code /}）走白名单探测而不是 {@code ls("/")}：
-     * REMOTE 模式下根目录落在 CompositeFilesystem 的 defaultBackend（本地盘）上，
-     * 而 {@code memory/}、{@code agents/} 这些在 KV 路由里，{@code ls("/")} 根本列不到它们。
+     * 本地框架可能把不同运行态目录分散在多个层级，根目录不能只靠 {@code ls("/")}
+     * 来发现，因此仍由白名单驱动。
      */
     /**
      * 「隔离维度」下拉框的候选值：这个 agent 被哪些身份用过。
@@ -160,28 +150,26 @@ public class WorkspaceAdminService {
     public WorkspaceViews.DirView listDir(String agentName, String userId, String rawPath) {
         HarnessAgent harness = harnessOf(agentName);
         String uid = normalizeUserId(userId);
-        AbstractFilesystem fs = filesystemOf(harness, uid);
-        RuntimeContext rc = RuntimeContext.empty();
+        Path root = workspaceRootOf(harness, uid);
 
         String rel = normalizeDirPath(rawPath);
         List<WorkspaceViews.EntryRow> entries =
-                rel.isEmpty() ? listRootEntries(fs, rc) : listSubEntries(fs, rc, rel);
+                rel.isEmpty() ? listRootEntries(root) : listSubEntries(root, rel);
         return new WorkspaceViews.DirView(agentName, uid, rel, entries);
     }
 
-    private List<WorkspaceViews.EntryRow> listRootEntries(AbstractFilesystem fs, RuntimeContext rc) {
+    private List<WorkspaceViews.EntryRow> listRootEntries(Path root) {
         List<WorkspaceViews.EntryRow> rows = new ArrayList<>();
         // 根级文件：只报存在性。size 留 0 而不是先 read 一遍 —— 那是为了显示一个数字
         // 把 AGENTS.md 整份读进内存，代价与收益不成比例；页面把 0 显示成 "-"。
         for (String file : guard.visibleRootFiles()) {
-            if (fs.exists(rc, "/" + file)) {
+            if (isRegularFile(root.resolve(file))) {
                 rows.add(new WorkspaceViews.EntryRow(
                         file, file, false, 0L, "", guard.isManaged(file)));
             }
         }
         for (String dir : guard.visibleRootDirs()) {
-            LsResult probe = fs.ls(rc, "/" + dir);
-            if (probe.isSuccess()) {
+            if (Files.isDirectory(root.resolve(dir), LinkOption.NOFOLLOW_LINKS)) {
                 rows.add(new WorkspaceViews.EntryRow(dir, dir, true, 0L, "",
                         guard.isManaged(dir)));
             }
@@ -190,26 +178,36 @@ public class WorkspaceAdminService {
         return rows;
     }
 
-    private List<WorkspaceViews.EntryRow> listSubEntries(AbstractFilesystem fs, RuntimeContext rc,
-                                                        String rel) {
+    private List<WorkspaceViews.EntryRow> listSubEntries(Path root, String rel) {
         guard.assertVisible(rel);
-        LsResult result = fs.ls(rc, "/" + rel);
-        if (!result.isSuccess()) {
-            throw new WorkspaceAdminException("列目录失败: " + rel + "（" + result.error() + "）");
+        Path dir = guard.resolve(root, rel);
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            throw new WorkspaceAdminException("列目录失败: " + rel + "（目录不存在）");
         }
         List<WorkspaceViews.EntryRow> rows = new ArrayList<>();
-        for (FileInfo info : nullSafe(result.entries())) {
-            String childRel = stripLeadingSlash(info.path());
-            if (childRel.isEmpty()) {
-                continue;
+        try (Stream<Path> children = Files.list(dir)) {
+            for (Path child : children.toList()) {
+                if (Files.isSymbolicLink(child)) {
+                    continue;
+                }
+                String name = child.getFileName().toString();
+                String childRel = rel + "/" + name;
+                // 根下必然混着 code/、.index/ 这类不该看的东西。跳过，而不是让整页失败。
+                if (!guard.isVisible(childRel)) {
+                    continue;
+                }
+                BasicFileAttributes attrs = Files.readAttributes(
+                        child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                rows.add(new WorkspaceViews.EntryRow(
+                        name,
+                        childRel,
+                        attrs.isDirectory(),
+                        attrs.isRegularFile() ? attrs.size() : 0L,
+                        attrs.lastModifiedTime().toInstant().toString(),
+                        guard.isManaged(childRel)));
             }
-            // 根下必然混着 code/、.index/ 这类不该看的东西。跳过，而不是让整页失败。
-            if (!guard.isVisible(childRel)) {
-                continue;
-            }
-            String name = childRel.substring(childRel.lastIndexOf('/') + 1);
-            rows.add(new WorkspaceViews.EntryRow(name, childRel, info.isDirectory(),
-                    info.size(), info.modifiedAt(), guard.isManaged(childRel)));
+        } catch (IOException e) {
+            throw new WorkspaceAdminException("列目录失败: " + rel + "（" + e.getMessage() + "）");
         }
         rows.sort(ENTRY_ORDER);
         return rows;
@@ -227,13 +225,16 @@ public class WorkspaceAdminService {
         String uid = normalizeUserId(userId);
         String rel = guard.validate(rawPath);
         guard.assertVisible(rel);
-        AbstractFilesystem fs = filesystemOf(harness, uid);
-
-        ReadResult result = fs.read(RuntimeContext.empty(), "/" + rel, 0, 0);
-        if (!result.isSuccess() || result.fileData() == null) {
-            throw new WorkspaceAdminException("读取失败: " + rel + "（" + result.error() + "）");
+        Path file = guard.resolve(workspaceRootOf(harness, uid), rel);
+        if (!isRegularFile(file)) {
+            throw new WorkspaceAdminException("读取失败: " + rel + "（文件不存在）", true);
         }
-        String content = result.fileData().content() == null ? "" : result.fileData().content();
+        String content;
+        try {
+            content = Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new WorkspaceAdminException("读取失败: " + rel + "（" + e.getMessage() + "）");
+        }
         boolean truncated = content.length() > MAX_READ_CHARS;
         if (truncated) {
             content = content.substring(0, MAX_READ_CHARS);
@@ -258,8 +259,22 @@ public class WorkspaceAdminService {
             throw new WorkspaceAdminException(
                     "内容过长（" + content.length() + " 字符，上限 " + MAX_WRITE_CHARS + "）");
         }
-        WorkspaceManager view = viewOf(harness, uid);
-        view.writeUtf8WorkspaceRelative(RuntimeContext.empty(), rel, content);
+        Path target = guard.resolve(workspaceRootOf(harness, uid), rel);
+        if (Files.isSymbolicLink(target)) {
+            throw new WorkspaceAdminException("不允许写入符号链接: " + rel);
+        }
+        try {
+            Path parent = target.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Files.writeString(target, content, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE);
+        } catch (IOException e) {
+            throw new WorkspaceAdminException("写入失败: " + rel + "（" + e.getMessage() + "）");
+        }
         log.info("[Workspace] 写入 {} / {} / {}（{} 字符）", agentName, uid, rel, content.length());
         return rel;
     }
@@ -277,8 +292,7 @@ public class WorkspaceAdminService {
         String uid = normalizeUserId(userId);
         String rel = guard.validate(rawPath);
         guard.assertManaged(rel);
-        AbstractFilesystem fs = filesystemOf(harness, uid);
-        RuntimeContext rc = RuntimeContext.empty();
+        Path target = guard.resolve(workspaceRootOf(harness, uid), rel);
 
         /*
          * 先确认目标存在。
@@ -287,17 +301,26 @@ public class WorkspaceAdminService {
          * 弹「已删除」—— 看着无害，但那是假话：两个标签页同时开着这一页时，
          * 第二个人永远不知道自己删的是空气。这里回 404，页面据此提示刷新。
          */
-        if (!fs.exists(rc, "/" + rel)) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             throw new WorkspaceAdminException("目标不存在（可能已被删除）: " + rel, true);
         }
-        LsResult probe = fs.ls(rc, "/" + rel);
-        if (probe.isSuccess() && !nullSafe(probe.entries()).isEmpty()) {
-            throw new WorkspaceAdminException(
-                    "目录非空，本页只允许删除空目录（避免误删整个目录）: " + rel);
+        if (Files.isSymbolicLink(target)) {
+            throw new WorkspaceAdminException("不允许删除符号链接: " + rel);
         }
-        WriteResult result = fs.delete(rc, "/" + rel);
-        if (!result.isSuccess()) {
-            throw new WorkspaceAdminException("删除失败: " + rel + "（" + result.error() + "）");
+        try {
+            if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+                try (Stream<Path> children = Files.list(target)) {
+                    if (children.findAny().isPresent()) {
+                        throw new WorkspaceAdminException(
+                                "目录非空，本页只允许删除空目录（避免误删整个目录）: " + rel);
+                    }
+                }
+            }
+            Files.delete(target);
+        } catch (WorkspaceAdminException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new WorkspaceAdminException("删除失败: " + rel + "（" + e.getMessage() + "）");
         }
         log.info("[Workspace] 删除 {} / {} / {}", agentName, uid, rel);
         return new WorkspaceViews.DeleteResult(rel, true);
@@ -320,22 +343,26 @@ public class WorkspaceAdminService {
     }
 
     /**
-     * 取绑定到 (userId) 的工作区视图。
+     * 本地工作区实际布局：{@code <agent workspace>/<userId>/}。
      *
-     * <p>{@code sessionId} 传 null 是刻意的：工作区的隔离在 USER 作用域下只认 userId，
-     * 顺手传一个假 sessionId 反而会让命名空间多出一段、指到一个根本不存在的位置。
+     * <p>本机模式的 Harness overlay 没有把用户运行目录稳定映射成统一的虚拟根，
+     * 因此这里直接使用框架给出的 agent workspace 物理路径。Sandbox 模式不会走本类。
      */
-    private WorkspaceManager viewOf(HarnessAgent harness, String userId) {
-        return harness.workspaceFor(userId, null);
-    }
-
-    private AbstractFilesystem filesystemOf(HarnessAgent harness, String userId) {
-        WorkspaceManager view = viewOf(harness, userId);
-        AbstractFilesystem fs = view != null ? view.getFilesystem() : null;
-        if (fs == null) {
-            throw new WorkspaceAdminException("该 agent 没有可用的 filesystem（工作区未装配）");
+    private static Path workspaceRootOf(HarnessAgent harness, String userId) {
+        WorkspaceManager manager = harness.getWorkspaceManager();
+        Path agentRoot = manager == null || manager.getWorkspace() == null
+                ? null : manager.getWorkspace().toAbsolutePath().normalize();
+        if (agentRoot == null) {
+            throw new WorkspaceAdminException("该 agent 没有可用的本地工作区");
         }
-        return fs;
+        if (userId == null) {
+            return agentRoot;
+        }
+        Path userRoot = agentRoot.resolve(userId).normalize();
+        if (!userRoot.startsWith(agentRoot)) {
+            throw new WorkspaceAdminException("userId 越出工作区根目录: " + userId);
+        }
+        return userRoot;
     }
 
     /** 目录路径归一化：空 / {@code /} 表示根；其余过 Guard 的纯字符串校验。 */
@@ -359,14 +386,7 @@ public class WorkspaceAdminService {
         return trimmed;
     }
 
-    private static String stripLeadingSlash(String path) {
-        if (path == null || path.isEmpty()) {
-            return "";
-        }
-        return path.startsWith("/") ? path.substring(1) : path;
-    }
-
-    private static List<FileInfo> nullSafe(List<FileInfo> entries) {
-        return entries == null ? List.of() : entries;
+    private static boolean isRegularFile(Path path) {
+        return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
     }
 }

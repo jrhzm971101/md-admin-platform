@@ -13,12 +13,18 @@ import org.springframework.context.annotation.Configuration;
 /**
  * 工作区配置对象存储。
  *
- * <p>只依赖 TOS，不依赖 Kubernetes Sandbox。这样没有 kubeconfig 的本地环境也能启动页面
- * 配置 CRUD；Agent 执行时如果 Sandbox 开启，仍由同步中间件按 revision 投影到运行沙盒。
+ * <p>TOS 配置仓库只在 Sandbox 模式启用。Sandbox 关闭时页面直接管理宿主机工作区，
+ * 不再要求本地环境配置 TOS 凭证。
  */
 @Configuration
 @ConditionalOnProperty(
         prefix = "agent-platform.workspace-config",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true
+)
+@ConditionalOnProperty(
+        prefix = "agent-platform.sandbox",
         name = "enabled",
         havingValue = "true",
         matchIfMissing = true

@@ -28,9 +28,8 @@
 -- 由框架自动建表的库（本脚本末尾只预创建库）：
 --   agentscope          官方 MysqlSkillRepository 的技能内容表
 --   md_agent_state      AgentScope MysqlAgentStateStore 的会话状态表
---   md_agent_workspace  工作区 KV（仅 fs_backend=REMOTE 时使用）
 --   库名需与 application.yml 的 control-plane-skill-database / state-store-database /
---   workspace-kv-database 保持一致。
+--   对应配置保持一致。
 --
 -- 历史增量脚本已归档到 docs/agent/archive/db-migrations/，只用于既有库升级；
 -- 全新库执行本文件即可，不要再执行历史增量脚本。
@@ -354,7 +353,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_workspace`
     -- (a) 工作区与路径
     `harness_agent_id`                 VARCHAR(128)          DEFAULT NULL COMMENT 'HARNESS Agent 唯一 ID',
     `workspace_path`                   VARCHAR(255)          DEFAULT NULL COMMENT '相对 workspace-root；空则默认 harness/{agentName}',
-    `fs_backend`                       VARCHAR(16)           DEFAULT NULL COMMENT '工作区文件后端：LOCAL(默认，本地磁盘+shell) | REMOTE(进 md_agent_workspace KV，无 shell)',
+    `fs_backend`                       VARCHAR(16)           DEFAULT NULL COMMENT '历史兼容字段；当前仅支持 LOCAL/Sandbox，REMOTE 按 LOCAL 处理',
     `environment`                      VARCHAR(64)           DEFAULT NULL COMMENT '运行环境标识（区域/环境名，参与工作区上下文渲染）',
     `environment_memory`               VARCHAR(255)          DEFAULT NULL COMMENT '环境记忆目录（相对 workspace-root）',
     `project_global_skills_dir`        VARCHAR(255)          DEFAULT NULL COMMENT '项目全局技能目录；技能正常走 DB 仓库，此项仅作目录兜底',
@@ -1411,12 +1410,9 @@ CREATE TABLE IF NOT EXISTS `md_agent_schedule_run`
 -- 库名必须与 application.yml 中以下配置一致；若由 DBA 预先创建，可跳过本节。
 --   agent-platform.control-plane-skill-database -> agentscope
 --   agent-platform.state-store-database         -> md_agent_state
---   agent-platform.workspace-kv-database        -> md_agent_workspace
 CREATE DATABASE IF NOT EXISTS `agentscope`
     DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE IF NOT EXISTS `md_agent_state`
-    DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE DATABASE IF NOT EXISTS `md_agent_workspace`
     DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- 初始化完成。

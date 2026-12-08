@@ -40,8 +40,8 @@ import java.util.function.Supplier;
  * 放进查询参数则是因为它可空，而可空的路径段在 Spring 里要靠 {@code /**} 兜，反而更难读。
  *
  * <h2>二、为什么逐个方法都 {@code subscribeOn(boundedElastic)}</h2>
- * 本项目是 WebFlux，但下面这一层可能是磁盘 IO（LOCAL）、也可能是阻塞 JDBC（REMOTE 的 KV），
- * 两者都会卡住 Netty 事件循环。{@code boundedElastic} 是专为包装阻塞调用准备的线程池。
+ * 本项目是 WebFlux，但下面这一层是磁盘 IO，会卡住 Netty 事件循环。
+ * {@code boundedElastic} 是专为包装阻塞调用准备的线程池。
  *
  * <h2>三、这里为什么只有"覆盖写"，没有"新建"和"重命名"</h2>
  * 覆盖写天然覆盖"新建"（文件不存在时创建）；重命名可以在页面上用"另存 + 删除"两步完成，

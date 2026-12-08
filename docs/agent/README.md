@@ -41,7 +41,8 @@
 
 ## Workspace and Sandbox
 
-- [Harness workspace migration](../changelog/agent/2026-09-23_harness-workspace-to-mysql.md)
+- [Workspace local filesystem](../changelog/agent/2026-12-08_workspace-local-filesystem.md)
+- [Harness workspace migration (historical)](../changelog/agent/2026-09-23_harness-workspace-to-mysql.md)
 - [Default sandbox persistence](../changelog/agent/2026-12-06_harness-default-sandbox-persistence.md)
 - [Java 21 sandbox SOP](../changelog/agent/2026-12-05_agent-sandbox-java21-sop.md)
 - [TOS workspace configuration](../changelog/agent/2026-12-06_tos-workspace-config-crud.md)

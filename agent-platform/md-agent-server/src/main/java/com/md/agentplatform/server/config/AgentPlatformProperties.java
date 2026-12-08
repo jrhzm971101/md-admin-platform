@@ -81,21 +81,6 @@ public class AgentPlatformProperties {
     private String stateStoreDatabase = "md_agent_state";
 
     /**
-     * 工作区文件 KV 所在 schema —— 只服务 {@code fs_backend=REMOTE} 的 HARNESS agent。
-     *
-     * <p>框架会在这里建 {@code agentscope_store}（KV 主表）/ {@code agentscope_snapshots} 等表，
-     * 库与表都不存在时自动创建，所以新环境不需要额外执行 DDL。
-     *
-     * <p><b>允许连字符</b>：建库语句由本项目自己拼写、库名进反引号，校验规则是
-     * 「字母数字下划线连字符」；与 {@link #stateStoreDatabase} 那套「只由框架 JDBC 使用」
-     * 的说明是同一条约束的两种表述，别以为是两回事。
-     *
-     * <p><b>为什么和业务库分开</b>：工作区 KV 的行数随「用户数 × 会话数 × 文件数」增长 ——
-     * 单体小、总量大、可整体丢弃；业务库是治理元数据，丢了平台起不来。两者不该共用一套备份策略。
-     */
-    private String workspaceKvDatabase = "md_agent_workspace";
-
-    /**
      * 调用链路在<b>内存</b>里保留的 run 条数上限（热数据），超出按最旧淘汰。<=0 时按 200 处理。
      *
      * <p>语义在 Step 2 变过一次，别再按旧理解用：以前它是"能查到多少历史"，
