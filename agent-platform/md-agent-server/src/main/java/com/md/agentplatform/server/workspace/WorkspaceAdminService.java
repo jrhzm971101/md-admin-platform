@@ -4,6 +4,7 @@ import com.md.agentplatform.model.workspace.response.WorkspaceViews;
 
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -48,12 +49,6 @@ public class WorkspaceAdminService {
     /** userId 会直接成为宿主机目录段，因此入口必须限制字符集。 */
     private static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
 
-    /** 单次读取上限（字符数）。超了截断并显式标记，绝不静默截断。 */
-    private static final int MAX_READ_CHARS = 512 * 1024;
-
-    /** 单次写入上限。与读取同量级：页面上的编辑器不是用来传大文件的。 */
-    private static final int MAX_WRITE_CHARS = 1024 * 1024;
-
     /** 目录在前，其余按名字不区分大小写 —— 与文件管理器的习惯一致。 */
     private static final Comparator<WorkspaceViews.EntryRow> ENTRY_ORDER =
             Comparator.comparing((WorkspaceViews.EntryRow row) -> !row.directory())
@@ -63,13 +58,16 @@ public class WorkspaceAdminService {
     private final AgentWorkspaceMapper workspaceMapper;
     private final WorkspaceUserMapper userMapper;
     private final WorkspacePathGuard guard;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     public WorkspaceAdminService(AgentManager agentManager, AgentWorkspaceMapper workspaceMapper,
-                                 WorkspaceUserMapper userMapper, WorkspacePathGuard guard) {
+                                 WorkspaceUserMapper userMapper, WorkspacePathGuard guard,
+                                 PlatformRuntimeProperties runtimeProperties) {
         this.agentManager = agentManager;
         this.workspaceMapper = workspaceMapper;
         this.userMapper = userMapper;
         this.guard = guard;
+        this.runtimeProperties = runtimeProperties;
     }
 
     // ==================== 列表 ====================
@@ -217,7 +215,7 @@ public class WorkspaceAdminService {
      * 读文件内容。
      *
      * <p>{@code limit=0} 是框架的"不限行数"约定（见官方 skill 仓库读全文的用法）。
-     * 超出 {@link #MAX_READ_CHARS} 时截断并把 {@code truncated} 置位 ——
+     * 超出配置上限时截断并把 {@code truncated} 置位 ——
      * 静默截断会让用户照着一份残缺内容做判断，那比报错更糟。
      */
     public WorkspaceViews.FileView readFile(String agentName, String userId, String rawPath) {
@@ -235,9 +233,10 @@ public class WorkspaceAdminService {
         } catch (IOException e) {
             throw new WorkspaceAdminException("读取失败: " + rel + "（" + e.getMessage() + "）");
         }
-        boolean truncated = content.length() > MAX_READ_CHARS;
+        int maxReadChars = runtimeProperties.getWorkspace().getAdminReadChars();
+        boolean truncated = content.length() > maxReadChars;
         if (truncated) {
-            content = content.substring(0, MAX_READ_CHARS);
+            content = content.substring(0, maxReadChars);
         }
         return new WorkspaceViews.FileView(agentName, uid, rel, content,
                 content.length(), guard.isManaged(rel), truncated);
@@ -255,9 +254,10 @@ public class WorkspaceAdminService {
         if (content == null) {
             throw new WorkspaceAdminException("内容不能为 null；要清空请传空字符串");
         }
-        if (content.length() > MAX_WRITE_CHARS) {
+        int maxWriteChars = runtimeProperties.getWorkspace().getAdminWriteChars();
+        if (content.length() > maxWriteChars) {
             throw new WorkspaceAdminException(
-                    "内容过长（" + content.length() + " 字符，上限 " + MAX_WRITE_CHARS + "）");
+                    "内容过长（" + content.length() + " 字符，上限 " + maxWriteChars + "）");
         }
         Path target = guard.resolve(workspaceRootOf(harness, uid), rel);
         if (Files.isSymbolicLink(target)) {

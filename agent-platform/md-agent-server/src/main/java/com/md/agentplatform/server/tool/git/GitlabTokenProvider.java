@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.config.EnvironmentProperties.Gitlab;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
 import com.md.agentplatform.server.config.GitlabProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,8 +68,8 @@ public class GitlabTokenProvider {
     private static final String MODE_SESSION = "session";
     private static final String MODE_OAUTH = "oauth";
 
-    private static final long DEFAULT_CACHE_SECONDS = 3600L;
-    private static final long EXPIRY_SKEW_SECONDS = 60L;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     private final EnvironmentRegistry environmentRegistry;
     private final RestTemplate restTemplate;
@@ -211,9 +212,9 @@ public class GitlabTokenProvider {
         return site;
     }
 
-    private static long cacheSeconds(Integer configured) {
+    private long cacheSeconds(Integer configured) {
         if (configured == null || configured < 0) {
-            return DEFAULT_CACHE_SECONDS;
+            return runtimeProperties.getTools().getGitlab().getTokenCacheSeconds();
         }
         return configured;
     }
@@ -380,11 +381,13 @@ public class GitlabTokenProvider {
                 + "|" + config.username();
     }
 
-    private static boolean isValid(CachedToken token) {
-        return token != null && token.isValid(Instant.now().getEpochSecond());
+    private boolean isValid(CachedToken token) {
+        return token != null && token.isValid(
+                Instant.now().getEpochSecond(),
+                runtimeProperties.getTools().getGitlab().getTokenExpirySkewSeconds());
     }
 
-    private static long expiresAt(JsonNode node, Config config) {
+    private long expiresAt(JsonNode node, Config config) {
         long now = Instant.now().getEpochSecond();
         long ttl = node.path("expires_in").asLong(0);
         if (ttl > 0) {
@@ -403,7 +406,9 @@ public class GitlabTokenProvider {
                 }
             }
         }
-        long fallback = config.cacheSeconds() > 0 ? config.cacheSeconds() : DEFAULT_CACHE_SECONDS;
+        long fallback = config.cacheSeconds() > 0
+                ? config.cacheSeconds()
+                : runtimeProperties.getTools().getGitlab().getTokenCacheSeconds();
         return now + Math.max(1, fallback);
     }
 
@@ -479,12 +484,12 @@ public class GitlabTokenProvider {
     private record CachedToken(String token, String refreshToken, long expiresAt,
                                GitlabAccess.AuthScheme scheme) {
 
-        boolean isValid(long now) {
+        boolean isValid(long now, long maxSkewSeconds) {
             long remaining = expiresAt - now;
             if (remaining <= 0) {
                 return false;
             }
-            long skew = Math.min(EXPIRY_SKEW_SECONDS, Math.max(1, remaining / 5));
+            long skew = Math.min(maxSkewSeconds, Math.max(1, remaining / 5));
             return remaining > skew;
         }
 

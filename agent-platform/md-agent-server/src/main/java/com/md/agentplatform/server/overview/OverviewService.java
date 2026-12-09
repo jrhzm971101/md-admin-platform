@@ -5,6 +5,7 @@ import com.md.agentplatform.model.overview.response.OverviewRows;
 import com.md.agentplatform.model.overview.response.OverviewViews;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
@@ -57,16 +58,6 @@ import java.util.Set;
 public class OverviewService {
 
     /** 载荷里带几次最近执行：与页面右侧那块的可见行数一致，多给没用。 */
-    private static final int RECENT_RUNS = 8;
-    /** 载荷里带几条最近发布/回滚。 */
-    private static final int RECENT_CHANGES = 8;
-    /** 「需要关注」最多几条 —— 它是个提示列表，不是清单，超过一屏就没人读了。 */
-    private static final int ATTENTION_LIMIT = 6;
-    /** 「有失败的 agent」最多列几个（按失败次数排序）。 */
-    private static final int FAILURE_AGENTS = 3;
-    /** 判定"闲置"的窗口。 */
-    private static final int IDLE_WINDOW_DAYS = 7;
-
     private static final long DAY_MS = 86_400_000L;
 
     private final ControlPlaneStore store;
@@ -75,16 +66,19 @@ public class OverviewService {
     private final AgentManager agentManager;
     private final AgentTraceRegistry traceRegistry;
     private final DbModelFactory modelFactory;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     public OverviewService(ControlPlaneStore store, OverviewMapper mapper,
                            ResourceVersionMapper versionMapper, AgentManager agentManager,
-                           AgentTraceRegistry traceRegistry, DbModelFactory modelFactory) {
+                           AgentTraceRegistry traceRegistry, DbModelFactory modelFactory,
+                           PlatformRuntimeProperties runtimeProperties) {
         this.store = store;
         this.mapper = mapper;
         this.versionMapper = versionMapper;
         this.agentManager = agentManager;
         this.traceRegistry = traceRegistry;
         this.modelFactory = modelFactory;
+        this.runtimeProperties = runtimeProperties;
     }
 
     /** 生成一份概览快照。所有查询都是只读的。 */
@@ -330,7 +324,8 @@ public class OverviewService {
         }
 
         // 2) 近 24 小时有失败执行
-        for (OverviewRows.RunFailureRow row : mapper.failuresSince(now - DAY_MS, FAILURE_AGENTS)) {
+        for (OverviewRows.RunFailureRow row : mapper.failuresSince(
+                now - DAY_MS, runtimeProperties.getOverview().getFailureAgents())) {
             errors.add(new OverviewViews.AttentionItem(
                     row.getAgentName() + " 近 24 小时有失败执行",
                     "失败 " + row.getFailed() + " 次",
@@ -352,7 +347,8 @@ public class OverviewService {
         }
 
         // 4) 近 7 日没有执行
-        Set<String> active = OverviewRows.toSet(mapper.activeAgentsSince(now - IDLE_WINDOW_DAYS * DAY_MS));
+        Set<String> active = OverviewRows.toSet(mapper.activeAgentsSince(
+                now - runtimeProperties.getOverview().getIdleWindowDays() * DAY_MS));
         for (AgentDefinitionBundle bundle : bundles) {
             AgentEntity agent = bundle.getAgent();
             if (agent == null || !Boolean.TRUE.equals(agent.getEnabled()) || active.contains(agent.getAgentName())) {
@@ -367,7 +363,8 @@ public class OverviewService {
 
         List<OverviewViews.AttentionItem> merged = new ArrayList<>(errors);
         merged.addAll(waits);
-        return merged.size() <= ATTENTION_LIMIT ? merged : new ArrayList<>(merged.subList(0, ATTENTION_LIMIT));
+        int limit = runtimeProperties.getOverview().getAttentionLimit();
+        return merged.size() <= limit ? merged : new ArrayList<>(merged.subList(0, limit));
     }
 
     // ==================================================================================
@@ -377,7 +374,8 @@ public class OverviewService {
     /** 最近发布与回滚 —— 只有这两个动作会写 {@code md_resource_version}。 */
     private List<OverviewViews.ChangeItem> changes() {
         List<OverviewViews.ChangeItem> items = new ArrayList<>();
-        for (ResourceVersionEntity row : versionMapper.recentHeaders(RECENT_CHANGES)) {
+        for (ResourceVersionEntity row : versionMapper.recentHeaders(
+                runtimeProperties.getOverview().getRecentChanges())) {
             items.add(new OverviewViews.ChangeItem(
                     row.getResourceName(),
                     row.getResourceType(),
@@ -399,7 +397,8 @@ public class OverviewService {
      */
     private List<TraceRunSummary> recentRuns() {
         List<TraceRunSummary> runs = new ArrayList<>();
-        for (AgentTraceRun run : traceRegistry.recent(RECENT_RUNS)) {
+        for (AgentTraceRun run : traceRegistry.recent(
+                runtimeProperties.getOverview().getRecentRuns())) {
             runs.add(TraceRunSummary.from(run));
         }
         return runs;

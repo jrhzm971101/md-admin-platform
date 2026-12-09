@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.grafana;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,6 +13,7 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 
@@ -61,12 +63,9 @@ public class GrafanaQueryTool {
     );
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private static final int MAX_EXPRS = 5;
-    private static final int MAX_SERIES = 10;
-    private static final int MAX_POINTS = 60;
-    private static final int MAX_DISCOVERY = 200;
-
     private final GrafanaClient client;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     public GrafanaQueryTool(GrafanaClient client) {
         this.client = client;
@@ -150,8 +149,9 @@ public class GrafanaQueryTool {
         if (exprs.isEmpty()) {
             return "[grafana-query] expr 不能为空";
         }
-        if (exprs.size() > MAX_EXPRS) {
-            return "[grafana-query] expr 最多 " + MAX_EXPRS + " 条，当前 " + exprs.size() + " 条";
+        int maxExpressions = runtimeProperties.getTools().getGrafana().getQueryExpressions();
+        if (exprs.size() > maxExpressions) {
+            return "[grafana-query] expr 最多 " + maxExpressions + " 条，当前 " + exprs.size() + " 条";
         }
 
         String normalizedMode = isBlank(mode) ? "range" : mode.trim();
@@ -238,14 +238,15 @@ public class GrafanaQueryTool {
 
             List<Series> seriesList = parseFrames(frames);
             seriesList.sort(Comparator.comparingDouble(Series::lastValue).reversed());
+            int maxSeries = runtimeProperties.getTools().getGrafana().getQuerySeries();
             sb.append("series=").append(seriesList.size())
-                    .append("  shown=").append(Math.min(MAX_SERIES, seriesList.size()))
+                    .append("  shown=").append(Math.min(maxSeries, seriesList.size()))
                     .append("  (按最后值倒序)\n");
 
             int shown = 0;
             for (Series series : seriesList) {
-                if (shown++ >= MAX_SERIES) {
-                    sb.append("... 其余 ").append(seriesList.size() - MAX_SERIES).append(" 条序列已省略\n");
+                if (shown++ >= maxSeries) {
+                    sb.append("... 其余 ").append(seriesList.size() - maxSeries).append(" 条序列已省略\n");
                     break;
                 }
                 sb.append('[').append(shown).append("] ").append(formatLabels(series.labels()));
@@ -346,9 +347,10 @@ public class GrafanaQueryTool {
                 .append("  total=").append(data.size())
                 .append("  matched=").append(names.size()).append('\n');
         int shown = 0;
+        int maxDiscovery = runtimeProperties.getTools().getGrafana().getDiscoveryItems();
         for (String name : names) {
-            if (shown++ >= MAX_DISCOVERY) {
-                sb.append("... 其余 ").append(names.size() - MAX_DISCOVERY).append(" 项已省略\n");
+            if (shown++ >= maxDiscovery) {
+                sb.append("... 其余 ").append(names.size() - maxDiscovery).append(" 项已省略\n");
                 break;
             }
             sb.append("- ").append(name).append('\n');
@@ -387,9 +389,10 @@ public class GrafanaQueryTool {
                 .append("  total=").append(data.size())
                 .append("  matched=").append(values.size()).append('\n');
         int shown = 0;
+        int maxDiscovery = runtimeProperties.getTools().getGrafana().getDiscoveryItems();
         for (String value : values) {
-            if (shown++ >= MAX_DISCOVERY) {
-                sb.append("... 其余 ").append(values.size() - MAX_DISCOVERY).append(" 项已省略\n");
+            if (shown++ >= maxDiscovery) {
+                sb.append("... 其余 ").append(values.size() - maxDiscovery).append(" 项已省略\n");
                 break;
             }
             sb.append("- ").append(value).append('\n');
@@ -547,7 +550,7 @@ public class GrafanaQueryTool {
         return Instant.ofEpochMilli(millis).atZone(CST).format(OUTPUT_TIME);
     }
 
-    private static String formatPoints(Series series) {
+    private String formatPoints(Series series) {
         int size = series.times().length;
         if (size == 0) {
             return "-";
@@ -555,7 +558,8 @@ public class GrafanaQueryTool {
         boolean sameDay = Instant.ofEpochMilli(series.times()[0]).atZone(CST).toLocalDate()
                 .equals(Instant.ofEpochMilli(series.times()[size - 1]).atZone(CST).toLocalDate());
         DateTimeFormatter formatter = sameDay ? POINT_TIME : POINT_TIME_LONG;
-        int stride = Math.max(1, (int) Math.ceil(size / (double) MAX_POINTS));
+        int maxPoints = runtimeProperties.getTools().getGrafana().getQueryPoints();
+        int stride = Math.max(1, (int) Math.ceil(size / (double) maxPoints));
         StringBuilder sb = new StringBuilder();
         int printed = 0;
         int lastPrinted = -1;

@@ -2,6 +2,7 @@ package com.md.agentplatform.server.schedule;
 
 import com.md.agentplatform.model.schedule.entity.AgentScheduleEntity;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 import com.md.agentplatform.server.schedule.store.ScheduleMapper;
@@ -30,7 +31,8 @@ class ScheduleExecutionServiceTest {
                 mock(ObjectProvider.class),
                 mock(ControlPlaneStore.class),
                 mock(AgentRunExecutionStore.class),
-                mock(QuartzScheduleBackend.class));
+                mock(QuartzScheduleBackend.class),
+                new PlatformRuntimeProperties());
         doThrow(new DuplicateKeyException("active lock"))
                 .doReturn(1)
                 .when(runs).insert(any(com.md.agentplatform.model.schedule.entity.AgentScheduleRunEntity.class));

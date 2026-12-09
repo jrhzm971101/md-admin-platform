@@ -18,8 +18,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.FileSystems;
+import java.nio.file.PathMatcher;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 
 /**
  * TOS 快照存储。
@@ -29,11 +33,18 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
     private final TOSV2 tosClient;
     private final String bucket;
     private final String prefix;
+    private final List<String> excludePaths;
 
     public TosRemoteSnapshotClient(TOSV2 tosClient, String bucket, String prefix) {
+        this(tosClient, bucket, prefix, List.of());
+    }
+
+    public TosRemoteSnapshotClient(
+            TOSV2 tosClient, String bucket, String prefix, List<String> excludePaths) {
         this.tosClient = tosClient;
         this.bucket = requireText(bucket, "TOS bucket");
         this.prefix = normalizePrefix(prefix);
+        this.excludePaths = normalizeExcludePaths(excludePaths);
     }
 
     @Override
@@ -41,7 +52,7 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
         Path temp = Files.createTempFile("agent-sandbox-snapshot-", ".tar");
         try (InputStream input = data;
              OutputStream output = Files.newOutputStream(temp)) {
-            normalizeSnapshotArchive(input, output);
+            normalizeSnapshotArchive(input, output, excludePaths);
             try (InputStream upload = Files.newInputStream(temp)) {
                 tosClient.putObject(new PutObjectInput()
                         .setBucket(bucket)
@@ -87,6 +98,12 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
     }
 
     static void normalizeSnapshotArchive(InputStream input, OutputStream output) throws IOException {
+        normalizeSnapshotArchive(input, output, List.of());
+    }
+
+    static void normalizeSnapshotArchive(
+            InputStream input, OutputStream output, List<String> configuredExcludePaths)
+            throws IOException {
         try (TarArchiveInputStream tarIn = new TarArchiveInputStream(input);
              TarArchiveOutputStream tarOut = new TarArchiveOutputStream(output)) {
             tarOut.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
@@ -96,7 +113,8 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
                 if (".".equals(name) || "./".equals(name) || "/".equals(name)) {
                     continue;
                 }
-                if (isManagedConfigEntry(name)) {
+                if (isManagedConfigEntry(name)
+                        || matchesExcludePath(name, configuredExcludePaths)) {
                     continue;
                 }
                 tarOut.putArchiveEntry(entry);
@@ -128,6 +146,52 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
                 || name.equals(".workspace-config-revision")
                 || name.startsWith("subagents/")
                 || name.startsWith("knowledge/");
+    }
+
+    static boolean matchesExcludePath(String rawName, List<String> excludePaths) {
+        String name = normalizeArchiveName(rawName);
+        if (name.isEmpty()) {
+            return false;
+        }
+        for (String configured : normalizeExcludePaths(excludePaths)) {
+            if (configured.endsWith("/")) {
+                String directory = configured.substring(0, configured.length() - 1);
+                if (name.equals(directory) || name.startsWith(directory + "/")) {
+                    return true;
+                }
+                continue;
+            }
+            PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + configured);
+            if (matcher.matches(Path.of(name))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> normalizeExcludePaths(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return List.of();
+        }
+        List<String> normalized = new ArrayList<>();
+        for (String value : values) {
+            String pattern = normalizeArchiveName(value);
+            if (!pattern.isEmpty()) {
+                normalized.add(pattern);
+            }
+        }
+        return List.copyOf(normalized);
+    }
+
+    private static String normalizeArchiveName(String rawName) {
+        String name = rawName == null ? "" : rawName.replace('\\', '/');
+        while (name.startsWith("./")) {
+            name = name.substring(2);
+        }
+        while (name.startsWith("/")) {
+            name = name.substring(1);
+        }
+        return name;
     }
 
     private static String normalizePrefix(String value) {

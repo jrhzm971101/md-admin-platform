@@ -4,6 +4,7 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,10 +19,6 @@ import java.util.List;
 @Component
 @PlatformTool
 public class GitShowDiff extends AbstractGitlabTool {
-
-    private static final int DEFAULT_CONTEXT = 3;
-    private static final int DEFAULT_MAX_CHARS = 200_000;
-    private static final int HARD_MAX_CHARS = 2_000_000;
 
     @Autowired
     private GitlabWorkspaceManager workspaceManager;
@@ -44,7 +41,7 @@ public class GitShowDiff extends AbstractGitlabTool {
                     - path: 只看该文件/目录范围内的改动（选填，本地过滤）
                     - context: 兼容旧参数；GitLab API 固定返回服务端上下文，不能自定义行数
                     - detectRenames: 兼容旧参数；GitLab diff 自带重命名标记
-                    - maxChars: 返回字符上限（默认 200000）
+                    - maxChars: 返回字符上限（默认值与硬上限由平台配置）
 
                     返回: 标准 diff 文本；无文本改动时返回说明文本。
 
@@ -63,7 +60,7 @@ public class GitShowDiff extends AbstractGitlabTool {
             @ToolParam(name = "path", description = "只看该文件/目录范围（选填）") String path,
             @ToolParam(name = "context", description = "兼容旧参数；API 固定上下文") String context,
             @ToolParam(name = "detectRenames", description = "兼容旧参数；API 自带重命名标记") String detectRenames,
-            @ToolParam(name = "maxChars", description = "返回文本字符上限（默认 200000）") String maxChars
+            @ToolParam(name = "maxChars", description = "返回文本字符上限（默认值与硬上限由平台配置）") String maxChars
     ) {
         logger.info("git-show-diff called, environment:{}, repoDir:{}, commitId:{}, baseCommitId:{}, path:{}",
                 environment, repoDir, commitId, baseCommitId, path);
@@ -82,9 +79,11 @@ public class GitShowDiff extends AbstractGitlabTool {
             return configError;
         }
 
-        parseInt(context, DEFAULT_CONTEXT, 0, 100);
+        PlatformRuntimeProperties.Git config = runtimeProperties.getTools().getGit();
+        parseInt(context, config.getShowDiffDefaultContext(), 0, 100);
         parseBool(detectRenames, true);
-        int charLimit = parseInt(maxChars, DEFAULT_MAX_CHARS, 1000, HARD_MAX_CHARS);
+        int charLimit = parseInt(
+                maxChars, config.getShowDiffDefaultChars(), 1000, config.getShowDiffHardChars());
 
         try {
             GitlabWorkspaceManager.Project project = workspaceManager.resolveProject(environment, repoDir);

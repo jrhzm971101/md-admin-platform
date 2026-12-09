@@ -36,7 +36,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-iam
-          image: md-iam:v20261207
+          image: md-iam:v20261209
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -140,7 +140,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-gateway
-          image: md-gateway:v20261207
+          image: md-gateway:v20261209
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -246,7 +246,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-personnel-platform
-          image: md-personnel-platform:v20261207
+          image: md-personnel-platform:v20261209
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -363,7 +363,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-agent-platform
-          image: md-agent-platform:v20261207
+          image: md-agent-platform:v20261209
           imagePullPolicy: Never
           workingDir: /work
           command:

@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.git;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -44,15 +45,6 @@ import java.util.Map;
 public class GitlabProjectCommits extends AbstractGitlabTool {
 
     private static final String TOOL = "gitlab-project-commits";
-
-    /** 默认返回条数 */
-    private static final int DEFAULT_MAX_COUNT = 100;
-
-    /** 返回条数硬上限 */
-    private static final int HARD_MAX_COUNT = 1000;
-
-    /** 翻页安全阀 */
-    private static final int MAX_PAGES = 20;
 
     @Tool(
             name = "gitlab-project-commits",
@@ -143,14 +135,16 @@ public class GitlabProjectCommits extends AbstractGitlabTool {
 
         boolean allBranches = parseBool(all, true);
         boolean stats = parseBool(withStats, true);
-        int limit = parseInt(maxCount, DEFAULT_MAX_COUNT, 1, HARD_MAX_COUNT);
+        PlatformRuntimeProperties.GitLab config = runtimeProperties.getTools().getGitlab();
+        int limit = parseInt(
+                maxCount, config.getCommitsDefaultCount(), 1, config.getCommitsHardCount());
 
         List<String> baseQuery = new ArrayList<>();
         baseQuery.add("all=" + allBranches);
         baseQuery.add("with_stats=" + stats);
         baseQuery.add("since=" + urlEncode(isoOf(from, zone)));
         baseQuery.add("until=" + urlEncode(isoOf(to, zone)));
-        baseQuery.add("per_page=" + PAGE_SIZE);
+        baseQuery.add("per_page=" + pageSize());
         if (notBlank(refName)) {
             baseQuery.add("ref_name=" + urlEncode(refName.trim()));
         }
@@ -170,7 +164,7 @@ public class GitlabProjectCommits extends AbstractGitlabTool {
 
         try {
             scan:
-            for (int page = 1; page <= MAX_PAGES; page++) {
+            for (int page = 1; page <= config.getMaxPages(); page++) {
                 scannedPages = page;
                 List<String> query = new ArrayList<>(baseQuery);
                 query.add("page=" + page);
@@ -229,7 +223,7 @@ public class GitlabProjectCommits extends AbstractGitlabTool {
                         dayRow[2] += deletions;
                     }
                 }
-                if (olderThanWindow || pageNode.size() < PAGE_SIZE) {
+                if (olderThanWindow || pageNode.size() < pageSize()) {
                     break;
                 }
             }

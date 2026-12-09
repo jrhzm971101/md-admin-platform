@@ -18,7 +18,8 @@ class AsyncConfigTest {
     @Test
     void executorPublishesCapacityMetricsAndPropagatesMdc() throws Exception {
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
-        AsyncConfig config = new AsyncConfig(meterRegistry, new MdcTaskDecorator());
+        AsyncConfig config = new AsyncConfig(
+                meterRegistry, new MdcTaskDecorator(), new PlatformRuntimeProperties());
         ThreadPoolTaskExecutor executor = config.agentExecutor();
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<String> observed = new AtomicReference<>();

@@ -17,24 +17,24 @@ import java.util.concurrent.ThreadPoolExecutor;
 @Configuration
 public class AsyncConfig {
 
-    private static final int CORE_POOL_SIZE = 4;
-    private static final int MAX_POOL_SIZE = 32;
-    private static final int QUEUE_CAPACITY = 1_000;
-
     private final MeterRegistry meterRegistry;
     private final MdcTaskDecorator mdcTaskDecorator;
+    private final PlatformRuntimeProperties runtimeProperties;
 
-    public AsyncConfig(MeterRegistry meterRegistry, MdcTaskDecorator mdcTaskDecorator) {
+    public AsyncConfig(MeterRegistry meterRegistry, MdcTaskDecorator mdcTaskDecorator,
+                       PlatformRuntimeProperties runtimeProperties) {
         this.meterRegistry = meterRegistry;
         this.mdcTaskDecorator = mdcTaskDecorator;
+        this.runtimeProperties = runtimeProperties;
     }
 
     @Bean("agentExecutor")
     public ThreadPoolTaskExecutor agentExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(CORE_POOL_SIZE);
-        executor.setMaxPoolSize(MAX_POOL_SIZE);
-        executor.setQueueCapacity(QUEUE_CAPACITY);
+        PlatformRuntimeProperties.Async async = runtimeProperties.getAsync();
+        executor.setCorePoolSize(async.getCorePoolSize());
+        executor.setMaxPoolSize(async.getMaxPoolSize());
+        executor.setQueueCapacity(async.getQueueCapacity());
         executor.setThreadNamePrefix("agent-");
         executor.setTaskDecorator(mdcTaskDecorator);
         Counter rejected = Counter.builder("agent.executor.rejected.tasks")
@@ -65,7 +65,7 @@ public class AsyncConfig {
         Gauge.builder("agent.executor.submitted.tasks", () -> (double) pool.getTaskCount())
                 .description("Submitted agent tasks")
                 .register(meterRegistry);
-        Gauge.builder("agent.executor.queue.capacity", () -> (double) QUEUE_CAPACITY)
+        Gauge.builder("agent.executor.queue.capacity", () -> (double) async.getQueueCapacity())
                 .description("Configured agent executor queue capacity")
                 .register(meterRegistry);
         return executor;

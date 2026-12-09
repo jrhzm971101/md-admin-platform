@@ -1,6 +1,10 @@
 package com.md.agentplatform.server.agent.middleware;
 
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
+import com.md.agentplatform.server.analytics.AnalyticsTelemetryService;
+import com.md.agentplatform.server.analytics.entity.ModelCallFactEntity;
+import com.md.agentplatform.server.model.ModelIdentity;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import io.agentscope.core.agent.Agent;
@@ -24,6 +28,7 @@ import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.model.ChatUsage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
@@ -37,7 +42,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 import static org.mockito.Mockito.when;
 
 /**
@@ -57,7 +64,8 @@ class AgentRunTraceMiddlewareTest {
      * 这样测试断言的就是"各阶段确实落进了观测表"，与前端消费的是同一份数据。
      */
     private final AgentTraceRegistry traceRegistry = new AgentTraceRegistry();
-    private final AgentRunTraceMiddleware middleware = new AgentRunTraceMiddleware(traceRegistry);
+    private final AgentRunTraceMiddleware middleware =
+            new AgentRunTraceMiddleware(traceRegistry, new PlatformRuntimeProperties());
     private final Agent agent = mock(Agent.class);
 
     @BeforeEach
@@ -189,6 +197,46 @@ class AgentRunTraceMiddlewareTest {
         assertEquals(30, run.getInputTokens(), "两次模型调用的 inputTokens 应累加到 run 上");
         assertEquals(40, run.getOutputTokens(), "两次模型调用的 outputTokens 应累加到 run 上");
         assertEquals(0, run.getCachedTokens());
+    }
+
+    @Test
+    void modelCallUsageIsWrittenAsAnImmutableAnalyticsFact() {
+        AnalyticsTelemetryService telemetry = mock(AnalyticsTelemetryService.class);
+        AgentRunTraceMiddleware observed = new AgentRunTraceMiddleware(
+                traceRegistry, new PlatformRuntimeProperties(), telemetry);
+        RuntimeContext ctx = newContext("s-analytics", "u-analytics");
+        io.agentscope.core.model.Model model = mock(
+                io.agentscope.core.model.Model.class,
+                withSettings().extraInterfaces(ModelIdentity.class));
+        when(model.getModelName()).thenReturn("provider-model");
+        when(((ModelIdentity) model).modelKey()).thenReturn("model-key");
+        when(((ModelIdentity) model).provider()).thenReturn("provider");
+        when(((ModelIdentity) model).modelName()).thenReturn("provider-model");
+
+        observed.onAgent(agent, ctx, new AgentInput(List.of()),
+                        in -> observed.onModelCall(agent, ctx,
+                                new ModelCallInput(List.of(), List.of(), null, model),
+                                ignored -> Flux.just(new ModelCallEndEvent(
+                                        "call-1",
+                                        new ChatUsage(100, 40, 10, 0, 0, 0, 123.0)))))
+                .blockLast();
+
+        ArgumentCaptor<ModelCallFactEntity> captor =
+                ArgumentCaptor.forClass(ModelCallFactEntity.class);
+        verify(telemetry).recordModelCall(captor.capture());
+        ModelCallFactEntity fact = captor.getValue();
+        assertNotNull(fact.getCallId());
+        assertEquals("model-key", fact.getModelKey());
+        assertEquals("provider", fact.getProvider());
+        assertEquals("provider-model", fact.getModelName());
+        assertEquals("t_agent", fact.getAgentName());
+        assertEquals("u-analytics", fact.getUserId());
+        assertEquals("s-analytics", ctx.getSessionId());
+        assertEquals(100, fact.getInputTokens());
+        assertEquals(40, fact.getOutputTokens());
+        assertEquals(10, fact.getCachedTokens());
+        assertEquals(140, fact.getTotalTokens());
+        assertEquals("SUCCESS", fact.getStatus());
     }
 
     @Test

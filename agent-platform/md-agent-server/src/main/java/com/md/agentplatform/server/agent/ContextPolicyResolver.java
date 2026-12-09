@@ -6,7 +6,6 @@ import com.md.agentplatform.model.agent.model.MemoryFlushMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 
@@ -28,18 +27,18 @@ public final class ContextPolicyResolver {
 
     private static final Logger log = LoggerFactory.getLogger(ContextPolicyResolver.class);
 
-    public static final long DEFAULT_MEMORY_FLUSH_INTERVAL_MS = Duration.ofMinutes(10).toMillis();
-
     private ContextPolicyResolver() {
     }
 
-    public static EffectiveContextPolicy resolve(AgentDefinition def) {
+    public static EffectiveContextPolicy resolve(
+            AgentDefinition def, long defaultMemoryFlushIntervalMs) {
         Objects.requireNonNull(def, "def");
         ContextPolicyMode policyMode = effectiveMode(def);
         boolean custom = policyMode == ContextPolicyMode.CUSTOM;
         boolean defaultHarness = def.getType() == AgentDefinition.Type.HARNESS
                 && policyMode == ContextPolicyMode.DEFAULT;
-        MemoryFlush memoryFlush = resolveMemoryFlush(def, policyMode);
+        MemoryFlush memoryFlush = resolveMemoryFlush(
+                def, policyMode, defaultMemoryFlushIntervalMs);
         return new EffectiveContextPolicy(
                 policyMode,
                 policyMode != ContextPolicyMode.OFF && def.getType() == AgentDefinition.Type.REACT,
@@ -76,16 +75,22 @@ public final class ContextPolicyResolver {
      * <p>HARNESS DEFAULT 在没有任何显式配置时注入 10 分钟节流；CUSTOM 保持框架默认。
      * 旧版 flush_trigger 仍然优先，保证存量 Agent 行为不被简化字段覆盖。
      */
-    static MemoryFlush resolveMemoryFlush(AgentDefinition def) {
-        return resolveMemoryFlush(def, effectiveMode(def));
+    static MemoryFlush resolveMemoryFlush(
+            AgentDefinition def, long defaultMemoryFlushIntervalMs) {
+        return resolveMemoryFlush(
+                def, effectiveMode(def), defaultMemoryFlushIntervalMs);
     }
 
-    private static MemoryFlush resolveMemoryFlush(AgentDefinition def, ContextPolicyMode policyMode) {
+    private static MemoryFlush resolveMemoryFlush(
+            AgentDefinition def,
+            ContextPolicyMode policyMode,
+            long defaultMemoryFlushIntervalMs) {
+        long fallbackInterval = Math.max(1L, defaultMemoryFlushIntervalMs);
         if (def.getType() == AgentDefinition.Type.HARNESS
                 && policyMode == ContextPolicyMode.DEFAULT) {
             return new MemoryFlush(
                     MemoryFlush.Mode.THROTTLED,
-                    DEFAULT_MEMORY_FLUSH_INTERVAL_MS);
+                    fallbackInterval);
         }
         if (policyMode != ContextPolicyMode.CUSTOM) {
             return null;
@@ -106,7 +111,7 @@ public final class ContextPolicyResolver {
             case THROTTLED -> {
                 Long configured = def.getMemoryFlushIntervalMs();
                 long interval = configured == null || configured <= 0
-                        ? DEFAULT_MEMORY_FLUSH_INTERVAL_MS
+                        ? fallbackInterval
                         : configured;
                 yield new MemoryFlush(MemoryFlush.Mode.THROTTLED, interval);
             }

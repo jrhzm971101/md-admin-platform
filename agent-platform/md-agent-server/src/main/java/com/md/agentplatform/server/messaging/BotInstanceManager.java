@@ -1,7 +1,9 @@
 package com.md.agentplatform.server.messaging;
 
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -35,9 +37,6 @@ public class BotInstanceManager {
 
     private static final Logger log = LoggerFactory.getLogger(BotInstanceManager.class);
 
-    /** 启动后延迟上报健康快照的毫秒数，给企微异步订阅握手留出落地时间。 */
-    private static final long HEALTH_SNAPSHOT_DELAY_MS = 5000;
-
     /**
      * 运行中的实例，key = 渠道名（{@code md_channel.channel_id}）。
      *
@@ -45,6 +44,8 @@ public class BotInstanceManager {
      * 企微的消息回调在 WS 线程里查连接，而装配可能同时在启动另一个渠道。
      */
     private final Map<String, BotInstance> instances = new ConcurrentHashMap<>();
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     // ==================== 注册中心 API ====================
 
@@ -99,7 +100,8 @@ public class BotInstanceManager {
     public void scheduleHealthSnapshot() {
         Thread t = new Thread(() -> {
             try {
-                Thread.sleep(HEALTH_SNAPSHOT_DELAY_MS);
+                Thread.sleep(runtimeProperties.getMessaging().getWecomBot()
+                        .getHealthSnapshotDelay().toMillis());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;

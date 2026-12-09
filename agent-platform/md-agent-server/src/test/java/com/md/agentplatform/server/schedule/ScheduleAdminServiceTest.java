@@ -3,6 +3,7 @@ package com.md.agentplatform.server.schedule;
 import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.schedule.request.AgentScheduleUpsertRequest;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.schedule.store.ScheduleMapper;
 import com.md.agentplatform.server.schedule.store.ScheduleRunMapper;
@@ -33,7 +34,7 @@ class ScheduleAdminServiceTest {
     void setUp() {
         service = new ScheduleAdminService(
                 scheduleMapper, runMapper, quartz, agentDefinitions,
-                controlPlaneStore, executionService);
+                controlPlaneStore, executionService, new PlatformRuntimeProperties());
         AgentDefinition definition = new AgentDefinition();
         definition.setName("demo-agent");
         when(agentDefinitions.resolve("demo-agent")).thenReturn(definition);

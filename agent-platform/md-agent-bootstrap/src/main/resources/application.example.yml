@@ -66,6 +66,172 @@ agent-platform:
   workspace-root: ${WORKSPACE_ROOT:workspace}
   verbose-trace-users: []              # 详细链路输出白名单（openId/userId）
 
+  context:
+    react:
+      window-ratio-percent: ${CONTEXT_REACT_WINDOW_RATIO_PERCENT:80}
+      fallback-budget-tokens: ${CONTEXT_REACT_FALLBACK_BUDGET_TOKENS:80000}
+      tool-result-max-chars: ${CONTEXT_REACT_TOOL_RESULT_MAX_CHARS:20000}
+      tool-result-preview-chars: ${CONTEXT_REACT_TOOL_RESULT_PREVIEW_CHARS:1000}
+      keep-messages: ${CONTEXT_REACT_KEEP_MESSAGES:10}
+      recent-tool-results: ${CONTEXT_REACT_RECENT_TOOL_RESULTS:3}
+      overflow-keep-messages: ${CONTEXT_REACT_OVERFLOW_KEEP_MESSAGES:4}
+      overflow-tool-preview-chars: ${CONTEXT_REACT_OVERFLOW_TOOL_PREVIEW_CHARS:200}
+    memory:
+      default-flush-interval: ${CONTEXT_MEMORY_DEFAULT_FLUSH_INTERVAL:10m}
+
+  # 运行参数：按环境、数据规模和部署规格调整。安全边界仍由代码二次校验。
+  runtime:
+    workspace:
+      admin-read-chars: 524288
+      admin-write-chars: 1048576
+      runtime-read-bytes: 524288
+      config-read-bytes: 2097152
+      config-diff-lines: 4000
+      config-path-chars: 384
+      version-default-limit: 50
+      version-max-limit: 200
+    state:
+      raw-read-bytes: 4194304
+      max-messages: 500
+      message-field-chars: 20000
+      preview-messages: 20
+      preview-chars: 400
+      summary-chars: 2000
+      task-chars: 200
+      path-chars: 512
+      short-chars: 64
+      tasks-limit: 200
+      tool-groups-limit: 50
+      default-page-size: 20
+      max-page-size: 200
+    environment:
+      max-value-chars: 4096
+    mcp:
+      database-default-timeout: 120s
+      stateless-default-timeout: 60s
+    model:
+      usage-window-days: 7
+      probe-timeout: 8s
+      connect-timeout: 5s
+    overview:
+      recent-runs: 8
+      recent-changes: 8
+      attention-limit: 6
+      failure-agents: 3
+      idle-window-days: 7
+    async:
+      core-pool-size: 4
+      max-pool-size: 32
+      queue-capacity: 1000
+    agent:
+      assembly-timeout: 5m
+    trace:
+      text-chars: 300
+      args-chars: 500
+      label-chars: 60
+      async-poll-timeout: 200ms
+      shutdown-flush-timeout: 10s
+      stream-wakeup-buffer: 256
+      recent-runs: 500
+      recent-workflow-runs: 200
+    chat:
+      pending-confirmation-ttl: 10m
+    schedule:
+      default-timeout-ms: 1800000
+      min-interval-ms: 60000
+      default-page-size: 100
+      max-per-actor: 100
+      max-per-agent: 20
+      output-preview-chars: 4000
+    tools:
+      mysql:
+        default-rows: 200
+        hard-max-rows: 5000
+        metadata-default-rows: 1000
+        default-timeout-seconds: 30
+        hard-timeout-seconds: 300
+        connect-timeout-seconds: 10
+        socket-timeout-padding-seconds: 5
+      git:
+        log-default-count: 50
+        log-hard-count: 1000
+        log-max-pages: 50
+        log-message-chars: 4000
+        show-commit-default-files: 200
+        show-commit-hard-files: 2000
+        show-diff-default-context: 3
+        show-diff-default-chars: 200000
+        show-diff-hard-chars: 2000000
+      gitlab:
+        page-size: 100
+        max-pages: 20
+        commits-default-count: 100
+        commits-hard-count: 1000
+        events-default-count: 100
+        events-hard-count: 1000
+        merge-requests-default-count: 100
+        merge-requests-hard-count: 1000
+        pipelines-default-count: 20
+        pipelines-hard-count: 200
+        diff-default-files: 20
+        diff-hard-files: 200
+        diff-default-chars: 4000
+        diff-hard-chars: 20000
+        token-cache-seconds: 3600
+        token-expiry-skew-seconds: 60
+      skywalking:
+        timeline-spans: 500
+        slow-spans: 15
+        external-calls: 50
+        sqls: 50
+        errors: 10
+        sql-chars: 600
+        stack-chars: 1200
+      grafana:
+        query-expressions: 5
+        query-series: 10
+        query-points: 60
+        discovery-items: 200
+        dashboard-panels: 120
+        dashboard-expression-chars: 600
+        alerts: 30
+        alert-rules: 30
+        alert-label-chars: 400
+        alert-text-chars: 300
+        alert-expression-chars: 300
+      nacos:
+        default-timeout-ms: 5000
+        default-publish-timeout-ms: 15000
+        token-ttl-seconds: 3600
+        config-list-page-size: 500
+        config-list-max-items: 2000
+      workday:
+        holiday-api-url: https://timor.tech/api/holiday/year/%d
+        timeout-ms: 5000
+        user-agent: Mozilla/5.0
+    messaging:
+      wecom-bot:
+        ws-url: wss://openws.work.weixin.qq.com
+        health-snapshot-delay: 5s
+        connect-timeout: 30s
+        response-timeout: 10s
+        partial-response-timeout: 5s
+        max-retries: 3
+        log-content-chars: 200
+        think-content-chars: 1000
+        final-think-chars: 500
+        image-download-timeout: 30s
+        heartbeat: 30s
+        pong-timeout: 90s
+        reconnect-min: 2s
+        reconnect-max: 30s
+        retry-delay: 500ms
+        close-delay: 200ms
+        reply-retry-delay: 500ms
+        send-retry-max-wait: 10s
+        stream-finish-retry-max-wait: 60s
+        final-content-log-chars: 500
+
   sandbox:
     # 本地开发设为 false：工作区直接使用宿主机文件系统，且不初始化 TOS 配置仓库。
     enabled: ${SANDBOX_ENABLED:true}
@@ -78,6 +244,14 @@ agent-platform:
     kubeconfig-path: ${SANDBOX_KUBECONFIG_PATH:}
     isolation-scope: ${SANDBOX_ISOLATION_SCOPE:SESSION}
     snapshot:
+      exclude-paths:
+        - code/
+        - node_modules/
+        - target/
+        - dist/
+        - build/
+        - .gradle/
+        - .cache/
       tos:
         region: ${TOS_REGION:cn-beijing}
         endpoint: ${TOS_ENDPOINT:tos-cn-beijing.volces.com}
@@ -103,6 +277,13 @@ agent-platform:
   trace-archive-queue-capacity: 20000
   trace-archive-batch-size: 500
   trace-retention-days: 30
+  analytics:
+    queue-capacity: ${ANALYTICS_QUEUE_CAPACITY:20000}
+    model-fact-retention-days: ${ANALYTICS_MODEL_FACT_RETENTION_DAYS:90}
+    tool-fact-retention-days: ${ANALYTICS_TOOL_FACT_RETENTION_DAYS:90}
+    audit-retention-days: ${ANALYTICS_AUDIT_RETENTION_DAYS:365}
+    max-range-days: ${ANALYTICS_MAX_RANGE_DAYS:90}
+    min-bucket-minutes: ${ANALYTICS_MIN_BUCKET_MINUTES:1}
   trace-stream-recovery-interval-ms: 5000
   trace-stream-heartbeat-ms: 15000
   chat-heartbeat-ms: 15000
@@ -185,6 +366,7 @@ ninedata:
   timeout-ms: 120000
   max-retries: ${NINEDATA_MAX_RETRIES:2}
   retry-backoff-ms: ${NINEDATA_RETRY_BACKOFF_MS:500}
+  max-retry-backoff-ms: ${NINEDATA_MAX_RETRY_BACKOFF_MS:30000}
 
 management:
   endpoints:

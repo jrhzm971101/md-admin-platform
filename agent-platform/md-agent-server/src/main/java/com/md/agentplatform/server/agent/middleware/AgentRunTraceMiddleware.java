@@ -4,6 +4,11 @@ import com.md.agentplatform.model.alert.request.Text;
 
 
 import com.md.admin.common.core.web.RequestIdentity;
+import com.md.agentplatform.server.analytics.AnalyticsTelemetryService;
+import com.md.agentplatform.server.analytics.entity.ModelCallFactEntity;
+import com.md.agentplatform.server.analytics.entity.ToolCallFactEntity;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
+import com.md.agentplatform.server.model.ModelIdentity;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
@@ -51,6 +56,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.UUID;
 
 /**
  * Agent 运行过程记录中间件 —— 把每个 stage 的输入输出写进调用链路注册表，供观测页面成树展示。
@@ -116,12 +122,6 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     /** per-run 状态在 RuntimeContext 里的 key。 */
     private static final String RUN_STATE_KEY = "md.trace.runState";
 
-    /** 文本类字段截断长度：够看清在干什么，又不至于把事件载荷撑爆。 */
-    private static final int TEXT_LIMIT = 300;
-
-    /** 工具入参截断长度：工单类工具的 SQL / JSON 参数往往很长。 */
-    private static final int ARGS_LIMIT = 500;
-
     // 阶段名的词表定义在 AgentTraceEvent 上 —— 写入方 / 成树方 / 测试共用同一份，
     // 这里直接用短名引用，避免同一个字符串在项目里出现两遍。
     // MODEL_CALL 被折叠进 REASONING、SYSTEM_PROMPT 挂着 run 上，都不占事件序号
@@ -141,8 +141,6 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     private static final String TOOL_AGENT_SPAWN = "agent_spawn";
 
     /** 子 agent 派发标题里 label 的截断长度：标题列能装下 512 字符，但列表里太长的标题没法看。 */
-    private static final int LABEL_LIMIT = 60;
-
     /**
      * 调用链路注册表 —— 页面侧的唯一数据来源。
      *
@@ -154,10 +152,22 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * 依赖必须在构造完成时就位且此后不再变化。
      */
     private final AgentTraceRegistry traceRegistry;
+    private final PlatformRuntimeProperties runtimeProperties;
+    private final AnalyticsTelemetryService analyticsTelemetry;
 
     @Autowired
-    public AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry) {
+    public AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
+                                   PlatformRuntimeProperties runtimeProperties,
+                                   AnalyticsTelemetryService analyticsTelemetry) {
         this.traceRegistry = traceRegistry;
+        this.runtimeProperties = runtimeProperties;
+        this.analyticsTelemetry = analyticsTelemetry;
+    }
+
+    /** 单测兼容：不装配运营事实采集。 */
+    AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
+                            PlatformRuntimeProperties runtimeProperties) {
+        this(traceRegistry, runtimeProperties, null);
     }
 
     /**
@@ -179,6 +189,18 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
 
     /** 装配期上下文策略快照：用于在推理节点上展示模式与预算，不回查可变定义。 */
     private final Map<String, ContextPolicyTelemetry> agentContextPolicies = new ConcurrentHashMap<>();
+
+    /** agent → skill 名；每次 run 开始记一条 LOADED 事实。 */
+    private final Map<String, List<String>> agentSkills = new ConcurrentHashMap<>();
+
+    /** agent → MCP 名；每次 run 开始记一条 CONNECTED 事实。 */
+    private final Map<String, List<String>> agentMcpServers = new ConcurrentHashMap<>();
+
+    /** agent → 运行时工具名 → 本地工具/MCP/Skill 分类。 */
+    private final Map<String, Map<String, ToolIdentity>> agentTools = new ConcurrentHashMap<>();
+
+    public record ToolIdentity(String category, String resourceName) {
+    }
 
     private record ContextPolicyTelemetry(
             String mode,
@@ -213,6 +235,21 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             agentContextPolicies.put(agentName, new ContextPolicyTelemetry(
                     mode, maxContextTokens, memoryFlushMode, memoryFlushIntervalMs));
         }
+    }
+
+    public void registerAgentResources(String agentName, List<String> skills, List<String> mcpServers) {
+        if (agentName == null || agentName.isBlank()) {
+            return;
+        }
+        agentSkills.put(agentName, skills == null ? List.of() : List.copyOf(skills));
+        agentMcpServers.put(agentName, mcpServers == null ? List.of() : List.copyOf(mcpServers));
+    }
+
+    public void registerToolIdentities(String agentName, Map<String, ToolIdentity> identities) {
+        if (agentName == null || agentName.isBlank()) {
+            return;
+        }
+        agentTools.put(agentName, identities == null ? Map.of() : Map.copyOf(identities));
     }
 
     /**
@@ -256,6 +293,9 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
          * 每轮收口时取走并清零，所以不会跨轮串数据。
          */
         private final Map<String, ModelCallFold> modelCallFolds = new ConcurrentHashMap<>();
+
+        /** 一次 run 内每个 agent 的 Skill/MCP“已加载”事实只记一次。 */
+        private final java.util.Set<String> resourceOwners = ConcurrentHashMap.newKeySet();
 
         /** 各类事件出现次数，收尾时随 run 的 output 一起落进 Registry。 */
         private final Map<String, Integer> eventCounts = new ConcurrentHashMap<>();
@@ -494,6 +534,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         MDC.put(RequestIdentity.RUN_MDC_KEY, state.traceRun.getRunId());
                         MDC.put(RequestIdentity.AGENT_MDC_KEY, agent.getName());
                     }
+                    recordResourceLoads(agent.getName(), state);
                     return next.apply(input);
                 })
                 .doOnNext(event -> {
@@ -583,8 +624,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                     long costMs = System.currentTimeMillis() - start;
 
                     Map<String, Object> stepOutput = new LinkedHashMap<>();
-                    stepOutput.put("text", digest(text.toString(), TEXT_LIMIT));
-                    stepOutput.put("thinking", digest(thinking.toString(), TEXT_LIMIT));
+                    stepOutput.put("text", digest(
+                            text.toString(), runtimeProperties.getTrace().getTextChars()));
+                    stepOutput.put("thinking", digest(
+                            thinking.toString(), runtimeProperties.getTrace().getTextChars()));
                     stepOutput.put("plannedTools", plannedTools);
                     // 把本轮模型调用折叠进来：MODEL_CALL 不单独成节点（页面语义是"这一轮推理里的
                     // 一次模型请求"），但模型名与 token 用量是推理节点要展示的，必须在这里补上。
@@ -640,6 +683,16 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 这次请求用的模型名。MODEL_CALL 刻意不产生事件：模型名与 token 用量折叠进所属的
         // REASONING 节点展示，上下文消息列表由推理节点负责记录，这里不必重复一份。
         String model = input == null || input.model() == null ? "-" : input.model().getModelName();
+        String modelKey = null;
+        String provider = null;
+        if (input != null && input.model() instanceof ModelIdentity identity) {
+            modelKey = identity.modelKey();
+            provider = identity.provider();
+        }
+        String resolvedModelKey = modelKey;
+        String resolvedProvider = provider;
+        long startedAt = System.currentTimeMillis();
+        AtomicBoolean factRecorded = new AtomicBoolean();
 
         // ---------- 输出 ----------
         return next.apply(input)
@@ -661,6 +714,18 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                     // 汇总，折叠值用于逐轮核对，两处用途不同，不是重复。
                     if (state != null) {
                         state.foldFor(agent.getName()).record(model, usage);
+                        if (usage != null && factRecorded.compareAndSet(false, true)) {
+                            recordModelCall(state, agent, resolvedModelKey, resolvedProvider, model,
+                                    usage, System.currentTimeMillis() - startedAt, "SUCCESS", null,
+                                    end.getId(), reasonOf(end));
+                        }
+                    }
+                })
+                .doOnError(error -> {
+                    if (state != null && factRecorded.compareAndSet(false, true)) {
+                        recordModelCall(state, agent, resolvedModelKey, resolvedProvider, model,
+                                null, System.currentTimeMillis() - startedAt, "ERROR",
+                                error.getClass().getSimpleName(), null, null);
                     }
                 });
     }
@@ -691,6 +756,8 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 并用 toolCallId 记住各自的阶段句柄，等它自己的结果事件到了再收口。
         // 好处是一批并行工具在页面上会同时出现多个"进行中"的节点，而不是等最慢的那个结束才一起冒出来。
         Map<String, Integer> stageSeqByCallId = new ConcurrentHashMap<>();
+        Map<String, String> toolNameByCallId = new ConcurrentHashMap<>();
+        Map<String, ToolIdentity> toolIdentityByCallId = new ConcurrentHashMap<>();
         // 这次调用是"普通工具"还是"子 agent 派发" —— 结果回来时要按它决定要不要解析派发头。
         // 与阶段名的分流同源（都在下面那个 if 里定），所以不会出现"阶段名写成 SUBAGENT、
         // 收口时却按 ACTING 处理"的错配。
@@ -698,10 +765,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 子会话标识，同 onReasoning：每个工具调用节点也带上，成树方按它归位。
         String agentSession = ctx == null ? null : ctx.getSessionId();
         for (ToolUseBlock call : calls) {
+            toolNameByCallId.put(call.getId(), call.getName());
             // 派发子 agent 在框架里就是一次普通工具调用（工具名 agent_spawn），和普通工具走同一个
             // stage；这里只按工具名分流三件事：叫什么阶段、起什么标题、额外记什么入参。
             Map<String, Object> stageInput = toolCallInput(calls, call.getId());
             stageInput.put("agentSession", agentSession);
+            toolIdentityByCallId.put(call.getId(),
+                    toolIdentity(agent.getName(), call.getName(), stageInput));
             String phase;
             String title;
             if (TOOL_AGENT_SPAWN.equals(call.getName())) {
@@ -750,6 +820,16 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                                 textById.getOrDefault(callId, new StringBuilder()).toString());
                         List<String> dataBlocks = dataById.getOrDefault(callId, List.of());
                         long costMs = System.currentTimeMillis() - start;
+                        if (state != null) {
+                            recordToolCall(
+                                    state,
+                                    agent.getName(),
+                                    callId,
+                                    toolNameByCallId.get(callId),
+                                    toolIdentityByCallId.get(callId),
+                                    costMs,
+                                    end.getState() == null ? "UNKNOWN" : end.getState().name());
+                        }
 
                         // 收口这个工具的阶段：句柄是开始时按 toolCallId 存下的，不需要再回查请求侧。
                         // 拿不到句柄时 stageSeq 传 0，endStage 会直接跳过 —— 观测数据宁可少一条，
@@ -817,7 +897,8 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // run 表里躺着 K8s 检查 / Nacos 管理子 agent 的提示词，而 agent_name 还是父 agent。
         // 子 agent 的提示词刻意不留存：这一列的语义是"这个 run 用的系统提示词"，整轮只有一个值。
         if (state != null && state.isRootAgent(agent)) {
-            traceRegistry.systemPrompt(state.traceRun, digest(sysPrompt, TEXT_LIMIT));
+            traceRegistry.systemPrompt(state.traceRun, digest(
+                    sysPrompt, runtimeProperties.getTrace().getTextChars()));
         }
 
         return Mono.just(sysPrompt);
@@ -836,6 +917,138 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>finished 闸保证只执行一次 —— doFinally 在 onComplete / onError / cancel 下都会触发，
      * 而 run 的结束时间只应被第一个到达的信号决定。
      */
+    private void recordResourceLoads(String agentName, RunState state) {
+        if (analyticsTelemetry == null || state == null || agentName == null
+                || !state.resourceOwners.add(agentName)) {
+            return;
+        }
+        String requestId = MDC.get(RequestIdentity.MDC_KEY);
+        String traceId = MDC.get(RequestIdentity.TRACE_MDC_KEY);
+        for (String skill : agentSkills.getOrDefault(agentName, List.of())) {
+            analyticsTelemetry.recordResource(
+                    state.traceRun.getRunId(), requestId, traceId, agentName,
+                    state.traceRun.getUserId(), state.traceRun.getSource(),
+                    "SKILL", skill, "LOADED");
+        }
+        for (String mcp : agentMcpServers.getOrDefault(agentName, List.of())) {
+            analyticsTelemetry.recordResource(
+                    state.traceRun.getRunId(), requestId, traceId, agentName,
+                    state.traceRun.getUserId(), state.traceRun.getSource(),
+                    "MCP", mcp, "CONNECTED");
+        }
+    }
+
+    private void recordModelCall(
+            RunState state,
+            Agent agent,
+            String modelKey,
+            String provider,
+            String modelName,
+            ChatUsage usage,
+            long latencyMs,
+            String status,
+            String errorCode,
+            String callId,
+            String reason) {
+        if (analyticsTelemetry == null || state == null) {
+            return;
+        }
+        ModelCallFactEntity fact = new ModelCallFactEntity();
+        fact.setCallId(callId == null || callId.isBlank() ? "model-" + UUID.randomUUID() : callId);
+        fact.setRequestId(MDC.get(RequestIdentity.MDC_KEY));
+        fact.setTraceId(MDC.get(RequestIdentity.TRACE_MDC_KEY));
+        fact.setRunId(state.traceRun.getRunId());
+        fact.setParentRunId(state.traceRun.getParentRunId());
+        fact.setOccurredAtMs(System.currentTimeMillis());
+        fact.setProvider(blankToNull(provider));
+        fact.setModelKey(blankToNull(modelKey));
+        fact.setModelName(blankToNull(modelName));
+        fact.setOperationType(operationType(state, agent, reason));
+        fact.setAgentName(agent == null ? state.traceRun.getAgentName() : agent.getName());
+        fact.setUserId(state.traceRun.getUserId());
+        fact.setSource(state.traceRun.getSource());
+        fact.setLatencyMs(Math.max(0L, latencyMs));
+        fact.setStatus(status == null ? "ERROR" : status);
+        fact.setErrorCode(errorCode);
+        if (usage != null) {
+            fact.setInputTokens(Math.max(0, usage.getInputTokens()));
+            fact.setCachedTokens(Math.max(0, usage.getCachedTokens()));
+            fact.setCacheCreationTokens(Math.max(0, usage.getCacheCreationTokens()));
+            fact.setOutputTokens(Math.max(0, usage.getOutputTokens()));
+            fact.setReasoningTokens(Math.max(0, usage.getReasoningTokens()));
+            fact.setToolPromptTokens(Math.max(0, usage.getToolUsePromptTokens()));
+            int total = usage.getTotalTokens() > 0
+                    ? usage.getTotalTokens()
+                    : usage.getInputTokens() + usage.getOutputTokens();
+            fact.setTotalTokens(Math.max(0, total));
+            fact.setUpstreamDurationMs(Math.max(0L, Math.round(usage.getTime())));
+        }
+        analyticsTelemetry.recordModelCall(fact);
+    }
+
+    private ToolIdentity toolIdentity(
+            String agentName, String toolName, Map<String, Object> stageInput) {
+        if (TOOL_AGENT_SPAWN.equals(toolName)) {
+            Object target = stageInput == null ? null : stageInput.get("targetAgent");
+            return new ToolIdentity("SUBAGENT", target == null ? null : String.valueOf(target));
+        }
+        return agentTools.getOrDefault(agentName, Map.of())
+                .getOrDefault(toolName, new ToolIdentity("LOCAL", null));
+    }
+
+    private static String reasonOf(ModelCallEndEvent event) {
+        Object reason = event.getMetadata() == null
+                ? null : event.getMetadata().get(AgentEvent.METADATA_GENERATE_REASON);
+        return reason == null ? null : String.valueOf(reason).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private static String operationType(RunState state, Agent agent, String reason) {
+        if (agent != null && !state.traceRun.getAgentName().equals(agent.getName())) {
+            return "SUBAGENT";
+        }
+        if (reason != null) {
+            if (reason.contains("COMPACT")) return "COMPACTION";
+            if (reason.contains("MEMORY")) return "MEMORY";
+            if (reason.contains("TITLE")) return "TITLE";
+        }
+        return "CHAT";
+    }
+
+    private void recordToolCall(
+            RunState state,
+            String agentName,
+            String callId,
+            String toolName,
+            ToolIdentity identity,
+            long durationMs,
+            String resultState) {
+        if (analyticsTelemetry == null || state == null || toolName == null) {
+            return;
+        }
+        ToolIdentity resolved = identity == null
+                ? toolIdentity(agentName, toolName, Map.of()) : identity;
+        ToolCallFactEntity fact = new ToolCallFactEntity();
+        fact.setCallId(callId);
+        fact.setRequestId(MDC.get(RequestIdentity.MDC_KEY));
+        fact.setTraceId(MDC.get(RequestIdentity.TRACE_MDC_KEY));
+        fact.setRunId(state.traceRun.getRunId());
+        fact.setAgentName(agentName);
+        fact.setUserId(state.traceRun.getUserId());
+        fact.setSource(state.traceRun.getSource());
+        fact.setToolName(toolName);
+        fact.setToolCategory(resolved.category());
+        fact.setResourceName(blankToNull(resolved.resourceName()));
+        fact.setDurationMs(Math.max(0L, durationMs));
+        fact.setStatus("SUCCESS".equals(resultState) ? "SUCCESS" : resultState);
+        fact.setErrorCode("SUCCESS".equals(resultState) ? null : resultState);
+        fact.setOccurredAtMs(System.currentTimeMillis());
+        analyticsTelemetry.recordToolCall(fact);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
     private void finishRun(RunState state, String result, Throwable failure, SignalType signal) {
         if (!state.finished.compareAndSet(false, true)) {
             return;
@@ -846,7 +1059,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         TerminalOutcome terminal = classifyTerminal(failure, signal);
 
         Map<String, Object> output = new LinkedHashMap<>();
-        output.put("result", digest(result, TEXT_LIMIT));
+        output.put("result", digest(result, runtimeProperties.getTrace().getTextChars()));
         output.put("signal", signal.name());
         output.put("status", terminal.status());
         if (terminal.errorCode() != null) {
@@ -957,7 +1170,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>存的是 {@code describeMsg} 压出来的字符串而不是原始 Msg 对象：
      * payload 要能直接序列化给前端看，原始 Msg 的字段形态随时可能被框架改。
      */
-    private static Map<String, Object> describeMessages(List<Msg> msgs) {
+    private Map<String, Object> describeMessages(List<Msg> msgs) {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("messageCount", msgs.size());
         List<String> described = new ArrayList<>(msgs.size());
@@ -983,13 +1196,14 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>为什么不在结束事件里取：ToolResultEndEvent 只保证带 toolCallId 与 state，
      * 工具名都可能是 null，更别说入参。入参只有请求侧（ActingInput.toolCalls）才有。
      */
-    private static Map<String, Object> toolCallInput(List<ToolUseBlock> calls, String callId) {
+    private Map<String, Object> toolCallInput(List<ToolUseBlock> calls, String callId) {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("toolCallId", shortId(callId));
         for (ToolUseBlock call : calls) {
             if (callId != null && callId.equals(call.getId())) {
                 summary.put("tool", call.getName());
-                summary.put("args", digest(toJson(call.getInput()), ARGS_LIMIT));
+                summary.put("args", digest(
+                        toJson(call.getInput()), runtimeProperties.getTrace().getArgsChars()));
                 return summary;
             }
         }
@@ -1166,11 +1380,12 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>目标 agent 拿不到时写"未知目标"而不是留空：留空会让标题变成"子 agent 派发 · · 第 3 批"，
      * 看起来像是排版出错；写明"未知目标"才能让人立刻意识到是入参缺失。
      */
-    private static String subagentTitle(String targetAgent, String label) {
+    private String subagentTitle(String targetAgent, String label) {
         StringBuilder title = new StringBuilder("子 agent 派发 · ")
                 .append(targetAgent == null ? "未知目标" : targetAgent);
         if (label != null) {
-            title.append(" · ").append(digest(label, LABEL_LIMIT));
+            title.append(" · ").append(digest(
+                    label, runtimeProperties.getTrace().getLabelChars()));
         }
         return title.toString();
     }
@@ -1181,12 +1396,12 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>dataBlocks 只记类型名：原始数据块体积不可控（一份表格可能几 MB），
      * 而这张表是常驻内存的，绝不能把任意大的对象塞进来。
      */
-    private static Map<String, Object> toolResultOutput(ToolResultEndEvent end, String text,
-                                                        List<String> dataBlocks) {
+    private Map<String, Object> toolResultOutput(ToolResultEndEvent end, String text,
+                                                 List<String> dataBlocks) {
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("state", String.valueOf(end.getState()));
         output.put("resultLength", text.length());
-        output.put("result", digest(text, TEXT_LIMIT));
+        output.put("result", digest(text, runtimeProperties.getTrace().getTextChars()));
         output.put("dataBlocks", dataBlocks);
         return output;
     }
@@ -1196,12 +1411,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     // ==================================================================================
 
     /** 消息摘要：role / name / id / 文本，是排查“上下文里到底有什么”的最小可用信息。 */
-    private static String describeMsg(Msg msg) {
+    private String describeMsg(Msg msg) {
         if (msg == null) {
             return "<null>";
         }
         return "role=" + msg.getRole() + " name=" + msg.getName() + " id=" + shortId(msg.getId())
-                + " text=\"" + digest(msg.getTextContent(), TEXT_LIMIT) + "\"";
+                + " text=\"" + digest(
+                        msg.getTextContent(), runtimeProperties.getTrace().getTextChars()) + "\"";
     }
 
     /** 模型采样参数摘要：排查“为什么输出这么短 / 这么随机”看这里。 */

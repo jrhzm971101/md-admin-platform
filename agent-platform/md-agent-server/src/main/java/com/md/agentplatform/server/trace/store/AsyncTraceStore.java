@@ -60,11 +60,6 @@ public class AsyncTraceStore implements TraceStore {
 
     private static final Logger log = LoggerFactory.getLogger(AsyncTraceStore.class);
 
-    /** 出队等待上限：既不至于空转烧 CPU，也不会让"队列里只有一条"时干等太久。 */
-    private static final long POLL_TIMEOUT_MS = 200L;
-    /** 关停时最多等多久把队列排空 —— 超时就放弃剩余任务（观测数据，宁可丢也不拖住进程退出）。 */
-    private static final long SHUTDOWN_FLUSH_TIMEOUT_MS = 10_000L;
-
     /** 下游：真正干活的存储实现（生产环境是 {@link MyBatisTraceStore}）。 */
     private final TraceStore delegate;
 
@@ -77,6 +72,8 @@ public class AsyncTraceStore implements TraceStore {
     private final int batchSize;
     /** 队列容量，只用于日志与测试断言 —— 队列满了无法从 queue.size() 反推容量。 */
     private final int queueCapacity;
+    private final long pollTimeoutMs;
+    private final long shutdownFlushTimeoutMs;
 
     /** 消费者线程。有名字，便于线程转储时一眼认出是谁在写库。 */
     private final ExecutorService consumer;
@@ -86,15 +83,23 @@ public class AsyncTraceStore implements TraceStore {
     private final TraceArchiveMetrics metrics;
 
     public AsyncTraceStore(TraceStore delegate, int queueCapacity, int batchSize) {
-        this(delegate, queueCapacity, batchSize, new SimpleMeterRegistry());
+        this(delegate, queueCapacity, batchSize, new SimpleMeterRegistry(), 200L, 10_000L);
     }
 
     public AsyncTraceStore(TraceStore delegate, int queueCapacity, int batchSize,
                            MeterRegistry meterRegistry) {
+        this(delegate, queueCapacity, batchSize, meterRegistry, 200L, 10_000L);
+    }
+
+    public AsyncTraceStore(TraceStore delegate, int queueCapacity, int batchSize,
+                           MeterRegistry meterRegistry, long pollTimeoutMs,
+                           long shutdownFlushTimeoutMs) {
         this.delegate = delegate;
         this.queueCapacity = Math.max(1, queueCapacity);
         this.queue = new LinkedBlockingQueue<>(this.queueCapacity);
         this.batchSize = Math.max(1, batchSize);
+        this.pollTimeoutMs = Math.max(20L, pollTimeoutMs);
+        this.shutdownFlushTimeoutMs = Math.max(100L, shutdownFlushTimeoutMs);
         this.metrics = new TraceArchiveMetrics(meterRegistry, queue, this.queueCapacity);
         // 单线程：写入必须串行（见类注释第一节）。
         // daemon = true：本线程不该成为阻止 JVM 退出的理由；正常关停由 @PreDestroy 负责刷盘。
@@ -205,7 +210,7 @@ public class AsyncTraceStore implements TraceStore {
         List<Task> batch = new ArrayList<>(batchSize);
         while (accepting.get() || !queue.isEmpty()) {
             try {
-                Task first = queue.poll(POLL_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                Task first = queue.poll(pollTimeoutMs, TimeUnit.MILLISECONDS);
                 if (first == null) {
                     continue;
                 }
@@ -325,11 +330,11 @@ public class AsyncTraceStore implements TraceStore {
         accepting.set(false);
         consumer.shutdown();
         try {
-            if (!consumer.awaitTermination(SHUTDOWN_FLUSH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            if (!consumer.awaitTermination(shutdownFlushTimeoutMs, TimeUnit.MILLISECONDS)) {
                 consumer.shutdownNow();
                 metrics.dropped(queue.size());
                 log.warn("trace 归档线程未在 {}ms 内排空队列，剩余 {} 条被放弃",
-                        SHUTDOWN_FLUSH_TIMEOUT_MS, queue.size());
+                        shutdownFlushTimeoutMs, queue.size());
             }
         } catch (InterruptedException e) {
             consumer.shutdownNow();

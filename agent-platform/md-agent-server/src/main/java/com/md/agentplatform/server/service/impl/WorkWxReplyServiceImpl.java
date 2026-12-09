@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.service.impl;
 
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.messaging.BotInstance;
 import com.md.agentplatform.server.messaging.BotInstanceManager;
 import com.md.agentplatform.server.messaging.wecom.WeComBotInstance;
@@ -31,6 +32,8 @@ public class WorkWxReplyServiceImpl implements WorkWxReplyService {
     @Lazy
     @Autowired
     private BotInstanceManager botInstanceManager;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     @Override
     public void replyStream(String botName, String reqId, String streamId, String content, boolean finish) {
@@ -39,12 +42,14 @@ public class WorkWxReplyServiceImpl implements WorkWxReplyService {
 
     @Override
     public void replyText(String botName, String reqId, String content) {
-        sendWithRetry(botName, c -> c.replyText(reqId, content), "replyText", reqId, 10);
+        sendWithRetry(botName, c -> c.replyText(reqId, content), "replyText", reqId,
+                sendRetryMaxWaitSeconds());
     }
 
     @Override
     public void pushMarkdown(String botName, String chatid, String chattype, String content) {
-        sendWithRetry(botName, c -> c.pushMarkdown(chatid, chattype, content), "pushMarkdown", chatid, 10);
+        sendWithRetry(botName, c -> c.pushMarkdown(chatid, chattype, content),
+                "pushMarkdown", chatid, sendRetryMaxWaitSeconds());
     }
 
     @Override
@@ -52,14 +57,15 @@ public class WorkWxReplyServiceImpl implements WorkWxReplyService {
                            String content, boolean finish) {
         sendWithRetry(botName,
                 c -> c.pushStream(chatid, chattype, streamId, content, finish),
-                "pushStream", chatid, finish ? 60 : 10);
+                "pushStream", chatid,
+                finish ? streamFinishRetryMaxWaitSeconds() : sendRetryMaxWaitSeconds());
     }
 
     // ==================== 带重试的发送 ====================
 
     private void sendStreamWithRetry(String botName, String reqId, String streamId,
                                      String content, boolean finish) {
-        int maxWaitSec = finish ? 60 : 10;
+        int maxWaitSec = finish ? streamFinishRetryMaxWaitSeconds() : sendRetryMaxWaitSeconds();
         boolean ok = sendWithRetry(botName,
                 c -> c.replyStream(reqId, streamId, content, finish),
                 "stream", reqId, maxWaitSec);
@@ -67,8 +73,10 @@ public class WorkWxReplyServiceImpl implements WorkWxReplyService {
             log.info("[Wx] replyStream 发送成功 bot={} reqId={} finish={}",
                     botName, reqId, finish);
         } else if (finish) {
+            int previewChars = runtimeProperties.getMessaging().getWecomBot()
+                    .getFinalContentLogChars();
             String preview = content != null
-                    ? content.substring(0, Math.min(content.length(), 500)) : "<null>";
+                    ? content.substring(0, Math.min(content.length(), previewChars)) : "<null>";
             log.error("[Wx] ██████ 最终帧发送失败！用户将看不到完整回复！██████\n"
                             + "[Wx]   bot={} reqId={} streamId={}\n"
                             + "[Wx]   content={}",
@@ -109,7 +117,9 @@ public class WorkWxReplyServiceImpl implements WorkWxReplyService {
                 }
             }
             attempt++;
-            try { Thread.sleep(500); }
+            try { Thread.sleep(Math.max(1,
+                    runtimeProperties.getMessaging().getWecomBot()
+                            .getReplyRetryDelay().toMillis())); }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
         }
         log.error("[Wx] ██████ {} 重试耗尽，消息丢失！██████\n"
@@ -125,5 +135,15 @@ public class WorkWxReplyServiceImpl implements WorkWxReplyService {
         }
         log.warn("[Wx] WeCom bot 不存在或未就绪: {}", botName);
         return null;
+    }
+
+    private int sendRetryMaxWaitSeconds() {
+        return Math.max(1, (int) runtimeProperties.getMessaging().getWecomBot()
+                .getSendRetryMaxWait().toSeconds());
+    }
+
+    private int streamFinishRetryMaxWaitSeconds() {
+        return Math.max(1, (int) runtimeProperties.getMessaging().getWecomBot()
+                .getStreamFinishRetryMaxWait().toSeconds());
     }
 }

@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.git;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -40,15 +41,6 @@ import java.util.Set;
 public class GitlabMergeRequests extends AbstractGitlabTool {
 
     private static final String TOOL = "gitlab-merge-requests";
-
-    /** 默认返回条数 */
-    private static final int DEFAULT_MAX_COUNT = 100;
-
-    /** 返回条数硬上限 */
-    private static final int HARD_MAX_COUNT = 1000;
-
-    /** 翻页安全阀 */
-    private static final int MAX_PAGES = 20;
 
     private static final Set<String> SCOPES = Set.of("PROJECT", "GROUP", "ALL");
     private static final Set<String> STATES = Set.of("merged", "opened", "closed", "locked", "all");
@@ -167,7 +159,10 @@ public class GitlabMergeRequests extends AbstractGitlabTool {
             return "[" + TOOL + "] 参数错误: " + e.getMessage();
         }
 
-        int limit = parseInt(maxCount, DEFAULT_MAX_COUNT, 1, HARD_MAX_COUNT);
+        PlatformRuntimeProperties.GitLab config = runtimeProperties.getTools().getGitlab();
+        int limit = parseInt(
+                maxCount, config.getMergeRequestsDefaultCount(), 1,
+                config.getMergeRequestsHardCount());
         String basePath = switch (effectiveScope) {
             case "PROJECT" -> "/projects/" + encodeProject(projectId) + "/merge_requests";
             case "GROUP" -> "/groups/" + encodeProject(group) + "/merge_requests";
@@ -183,7 +178,7 @@ public class GitlabMergeRequests extends AbstractGitlabTool {
         baseQuery.add("state=" + urlEncode(effectiveState));
         baseQuery.add("order_by=" + ("created".equals(effectiveTimeField) ? "created_at" : "updated_at"));
         baseQuery.add("sort=desc");
-        baseQuery.add("per_page=" + PAGE_SIZE);
+        baseQuery.add("per_page=" + pageSize());
         if ("ALL".equals(effectiveScope)) {
             // 不加 scope=all 时全局接口只返回当前账号创建的 MR
             baseQuery.add("scope=all");
@@ -219,7 +214,7 @@ public class GitlabMergeRequests extends AbstractGitlabTool {
 
         try {
             scan:
-            for (int page = 1; page <= MAX_PAGES; page++) {
+            for (int page = 1; page <= config.getMaxPages(); page++) {
                 scannedPages = page;
                 List<String> query = new ArrayList<>(baseQuery);
                 query.add("page=" + page);
@@ -264,7 +259,7 @@ public class GitlabMergeRequests extends AbstractGitlabTool {
                         byDay.merge(day, 1, Integer::sum);
                     }
                 }
-                if (olderThanWindow || pageNode.size() < PAGE_SIZE) {
+                if (olderThanWindow || pageNode.size() < pageSize()) {
                     break;
                 }
             }

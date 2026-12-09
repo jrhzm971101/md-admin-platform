@@ -8,6 +8,8 @@ import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.ContextProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
@@ -50,6 +52,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +91,12 @@ public class ConfigurableAgentBuilder {
 
     @Autowired
     private SandboxProperties sandboxProperties;
+
+    @Autowired
+    private ContextProperties contextProperties;
+
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties;
 
     @Autowired
     private DataSource dataSource;
@@ -162,19 +171,27 @@ public class ConfigurableAgentBuilder {
             Agent agent = harness ? buildHarness(def, subAgentResolver) : buildReact(def);
             runTraceMiddleware.registerAgentKind(def.getName(),
                     harness ? AgentTraceRun.AGENT_KIND_HARNESS : AgentTraceRun.AGENT_KIND_REACT);
-            ContextPolicyResolver.EffectiveContextPolicy contextPolicy = ContextPolicyResolver.resolve(def);
+            ContextPolicyResolver.EffectiveContextPolicy contextPolicy = contextPolicyOf(def);
             runTraceMiddleware.registerAgentContextPolicy(def.getName(),
                     contextPolicy.contextPolicyMode().name(), contextPolicy.maxContextTokens(),
                     contextPolicy.memoryFlush() == null
                             ? null : contextPolicy.memoryFlush().mode().name(),
                     contextPolicy.memoryFlush() == null
                             ? null : contextPolicy.memoryFlush().intervalMs());
+            runTraceMiddleware.registerAgentResources(
+                    def.getName(), def.getSkillNames(), def.getMcpNames());
             return agent;
-        }, def.getName());
+        }, def.getName(), runtimeProperties);
     }
 
-    /** 装配的兜底超时：只为「线程永远挂住」这种情况兜底，正常装配是秒级。 */
-    private static final long ASSEMBLY_TIMEOUT_MS = Duration.ofMinutes(5).toMillis();
+    private ContextPolicyResolver.EffectiveContextPolicy contextPolicyOf(AgentDefinition def) {
+        Duration interval = contextProperties.getMemory().getDefaultFlushInterval();
+        if (interval == null || interval.isZero() || interval.isNegative()) {
+            throw new IllegalStateException(
+                    "agent-platform.context.memory.default-flush-interval 必须大于 0");
+        }
+        return ContextPolicyResolver.resolve(def, interval.toMillis());
+    }
 
     /**
      * 在「允许阻塞的线程」上执行装配，等它结束后把结果交回调用方。
@@ -199,6 +216,11 @@ public class ConfigurableAgentBuilder {
      * （约定见 {@code ModelController} §4），与本方法的正确性无关。
      */
     static <T> T onAssemblyThread(Supplier<T> work, String agentName) {
+        return onAssemblyThread(work, agentName, new PlatformRuntimeProperties());
+    }
+
+    static <T> T onAssemblyThread(
+            Supplier<T> work, String agentName, PlatformRuntimeProperties runtimeProperties) {
         if (!Schedulers.isInNonBlockingThread()) {
             // 启动期（main）与弹性线程：直接用当前线程，不做多余的线程搬运
             return work.get();
@@ -216,8 +238,9 @@ public class ConfigurableAgentBuilder {
             }
         });
         try {
-            if (!done.await(ASSEMBLY_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                throw new IllegalStateException("装配超时（" + ASSEMBLY_TIMEOUT_MS + "ms）: " + agentName);
+            long timeoutMs = runtimeProperties.getAgent().getAssemblyTimeout().toMillis();
+            if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("装配超时（" + timeoutMs + "ms）: " + agentName);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -241,7 +264,7 @@ public class ConfigurableAgentBuilder {
 
     private Agent buildReact(AgentDefinition def) {
         validateTools(def);
-        ContextPolicyResolver.EffectiveContextPolicy contextPolicy = ContextPolicyResolver.resolve(def);
+        ContextPolicyResolver.EffectiveContextPolicy contextPolicy = contextPolicyOf(def);
         CompiledAgentPermission permission = permissionCompiler.compile(def);
         var model = modelFactory.resolve(def.getModelRef());
         ReActAgent.Builder builder = ReActAgent.builder()
@@ -264,7 +287,8 @@ public class ConfigurableAgentBuilder {
         applyTuning(builder, def);
         applyTrace(builder);
         if (contextPolicy.reactGuardEnabled()) {
-            builder.middleware(new ReactContextGuardMiddleware(model, contextPolicy.maxContextTokens()));
+            builder.middleware(new ReactContextGuardMiddleware(
+                    model, contextPolicy.maxContextTokens(), contextProperties.getReact()));
         }
         Agent agent = builder.build();
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
@@ -275,7 +299,7 @@ public class ConfigurableAgentBuilder {
 
     private Agent buildHarness(AgentDefinition def, Function<String, Agent> subAgentResolver) {
         validateTools(def);
-        ContextPolicyResolver.EffectiveContextPolicy contextPolicy = ContextPolicyResolver.resolve(def);
+        ContextPolicyResolver.EffectiveContextPolicy contextPolicy = contextPolicyOf(def);
         CompiledAgentPermission permission = permissionCompiler.compile(def);
         HarnessAgent.Builder builder = HarnessAgent.builder()
                 .name(def.getName())
@@ -953,8 +977,23 @@ public class ConfigurableAgentBuilder {
                         : new PermissionAwareTool(delegate));
             }
         }
-        registerMcpClients(toolkit, resolveMcpBindings(def));
+        Set<String> localToolNames = new LinkedHashSet<>(toolkit.getToolNames());
+        List<McpServerBinding> mcpBindings = resolveMcpBindings(def);
+        registerMcpClients(toolkit, mcpBindings);
         registerSkillToolGroups(toolkit, def);
+        Map<String, AgentRunTraceMiddleware.ToolIdentity> identities = new LinkedHashMap<>();
+        for (String toolName : localToolNames) {
+            identities.put(toolName, new AgentRunTraceMiddleware.ToolIdentity("LOCAL", null));
+        }
+        for (McpServerBinding binding : mcpBindings) {
+            for (String toolName : binding.toolNames()) {
+                identities.put(toolName,
+                        new AgentRunTraceMiddleware.ToolIdentity("MCP", binding.name()));
+            }
+        }
+        if (runTraceMiddleware != null) {
+            runTraceMiddleware.registerToolIdentities(def.getName(), identities);
+        }
         return toolkit;
     }
 

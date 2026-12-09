@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.mysql;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.md.agentplatform.server.config.EnvironmentProperties;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,7 +34,7 @@ class MySqlToolTest {
         registry = new StubEnvironmentRegistry();
         registry.put(ENV, config);
         client = new StubClient();
-        tool = new MySqlTool(registry, client);
+        tool = new MySqlTool(registry, client, new PlatformRuntimeProperties());
     }
 
     @Test

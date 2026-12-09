@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.agent.middleware;
 
+import com.md.agentplatform.server.config.ContextProperties;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -156,11 +157,45 @@ class ReactContextGuardMiddlewareTest {
                 .anyMatch(msg -> "latest question".equals(msg.getTextContent())));
     }
 
+    @Test
+    void usesConfiguredWindowRatioAndFallbackBudget() {
+        Model windowed = mock(Model.class);
+        when(windowed.getContextWindowSize()).thenReturn(1_000);
+        ContextProperties.React configured = defaults();
+        configured.setWindowRatioPercent(25);
+        configured.setFallbackBudgetTokens(300);
+
+        ReactContextGuardMiddleware fromWindow =
+                new ReactContextGuardMiddleware(windowed, null, configured);
+        var windowResult = fromWindow.guardMessages(List.of(user("x".repeat(1_000))));
+        assertTrue(windowResult.tokensAfter() <= 250,
+                "窗口 1000、比例 25% 时预算应为 250，实际=" + windowResult.tokensAfter());
+
+        Model noWindow = mock(Model.class);
+        when(noWindow.getContextWindowSize()).thenReturn(0);
+        ReactContextGuardMiddleware fromFallback =
+                new ReactContextGuardMiddleware(noWindow, null, configured);
+        var fallbackResult = fromFallback.guardMessages(List.of(user("x".repeat(1_000))));
+        assertTrue(fallbackResult.tokensAfter() <= 300,
+                "无模型窗口时应使用配置的回退预算 300，实际=" + fallbackResult.tokensAfter());
+    }
+
     private static ReactContextGuardMiddleware middleware(int budget, int recentToolResults) {
         Model model = mock(Model.class);
         when(model.getContextWindowSize()).thenReturn(0);
-        return new ReactContextGuardMiddleware(
-                model, budget, 200, 50, 4, recentToolResults, 2, 20);
+        ContextProperties.React defaults = defaults();
+        defaults.setKeepMessages(4);
+        defaults.setRecentToolResults(recentToolResults);
+        defaults.setOverflowKeepMessages(2);
+        defaults.setOverflowToolPreviewChars(20);
+        return new ReactContextGuardMiddleware(model, budget, defaults);
+    }
+
+    private static ContextProperties.React defaults() {
+        ContextProperties.React defaults = new ContextProperties.React();
+        defaults.setToolResultMaxChars(200);
+        defaults.setToolResultPreviewChars(50);
+        return defaults;
     }
 
     private static Msg user(String text) {

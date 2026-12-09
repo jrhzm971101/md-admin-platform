@@ -1,9 +1,11 @@
 package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import io.agentscope.core.tool.mcp.McpClientBuilder;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
+import io.modelcontextprotocol.spec.McpSchema;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,14 +52,14 @@ public class DbMcpClientFactory {
 
     private static final Logger log = LoggerFactory.getLogger(DbMcpClientFactory.class);
 
-    /** 建链 + 首轮 listTools 的默认超时；未配 {@code timeout_ms} 时用它。 */
-    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(120);
-
     /** mcpName → 连接与名单。装配期并发建 agent 时按名去重，避免同名 MCP 重复建链。 */
     private final Map<String, McpServerBinding> bindings = new ConcurrentHashMap<>();
 
     @Autowired
     private ControlPlaneStore store;
+
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties;
 
     /**
      * 按名取（或首次构建）MCP 绑定。
@@ -134,7 +136,10 @@ public class DbMcpClientFactory {
         }
 
         Duration timeout = row.getTimeoutMs() != null && row.getTimeoutMs() > 0
-                ? Duration.ofMillis(row.getTimeoutMs()) : DEFAULT_TIMEOUT;
+                ? Duration.ofMillis(row.getTimeoutMs())
+                : ("stateless-http".equals(transport)
+                        ? runtimeProperties.getMcp().getStatelessDefaultTimeout()
+                        : runtimeProperties.getMcp().getDatabaseDefaultTimeout());
         McpClientBuilder builder = McpClientBuilder.create(name).timeout(timeout);
         if (row.getInitTimeoutMs() != null && row.getInitTimeoutMs() > 0) {
             builder.initializationTimeout(Duration.ofMillis(row.getInitTimeoutMs()));
@@ -163,13 +168,18 @@ public class DbMcpClientFactory {
         try {
             // 先握手：只有真正连上的 client 才进缓存，避免坏 client 被后续 agent 复用
             client.initialize().block(timeout);
+            List<String> toolNames = client.listTools().block(timeout).stream()
+                    .map(McpSchema.Tool::name)
+                    .toList();
+            log.info("[MCP] {} 已建链: {} (transport={}, headers={}, tools={}, enableTools={}, disableTools={})",
+                    name, url, transport, headers.keySet(), toolNames,
+                    row.getEnableTools(), row.getDisableTools());
+            return new McpServerBinding(
+                    name, client, row.getEnableTools(), row.getDisableTools(), toolNames);
         } catch (Exception e) {
             client.close();
             throw new IllegalStateException("MCP " + name + " 握手失败: " + e.getMessage(), e);
         }
-        log.info("[MCP] {} 已建链: {} (transport={}, headers={}, enableTools={}, disableTools={})",
-                name, url, transport, headers.keySet(), row.getEnableTools(), row.getDisableTools());
-        return new McpServerBinding(name, client, row.getEnableTools(), row.getDisableTools());
     }
 
     /**

@@ -9,6 +9,7 @@ import com.md.agentplatform.model.state.response.StateTableRow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -62,17 +63,6 @@ public class AgentStateAdminService {
     /** 单值状态的 item_index。 */
     private static final int AGENT_STATE_INDEX = 0;
 
-    /** 原始 JSON 的返回上限。超过就拒绝，避免把几 MB 的字符串灌进浏览器。 */
-    private static final long MAX_RAW_BYTES = 4L * 1024 * 1024;
-
-    /** 对话页回放最多返回多少条消息（从最新往前取），以及单条消息单个字段的截断长度。 */
-    public static final int MAX_MESSAGES = 500;
-    private static final int MESSAGE_FIELD_LIMIT = 20_000;
-
-    /** 详情页预览：最多几条消息、每条截多长。 */
-    private static final int PREVIEW_LIMIT = 20;
-    private static final int PREVIEW_TEXT_LIMIT = 400;
-
     /**
      * 详情里各文本字段的长度上限。
      *
@@ -83,29 +73,18 @@ public class AgentStateAdminService {
      * {@code summary} 是压缩摘要（可能很长），任务标题与工具组名是列表里的短串，
      * 各自给一个与用途匹配的上限。
      */
-    private static final int SUMMARY_TEXT_LIMIT = 2_000;
-    private static final int TASK_TEXT_LIMIT = 200;
-    private static final int PATH_TEXT_LIMIT = 512;
-    private static final int SHORT_TEXT_LIMIT = 64;
-
-    /** 详情里返回的任务条数上限。超出只计数（{@code tasksTotal} 仍是真实值）。 */
-    private static final int TASKS_LIMIT = 200;
-    /** 详情里返回的工具组个数上限。 */
-    private static final int TOOL_GROUPS_LIMIT = 50;
-
-    /** 会话列表的默认/最大分页大小。 */
-    public static final int DEFAULT_PAGE_SIZE = 20;
-    public static final int MAX_PAGE_SIZE = 200;
-
     private final AgentStateMapper mapper;
     private final AgentPlatformProperties properties;
+    private final PlatformRuntimeProperties runtimeProperties;
     private final ObjectMapper objectMapper;
 
     public AgentStateAdminService(AgentStateMapper mapper,
                                   AgentPlatformProperties properties,
+                                  PlatformRuntimeProperties runtimeProperties,
                                   ObjectMapper objectMapper) {
         this.mapper = mapper;
         this.properties = properties;
+        this.runtimeProperties = runtimeProperties;
         this.objectMapper = objectMapper;
     }
 
@@ -173,7 +152,11 @@ public class AgentStateAdminService {
             }
         }
 
-        int size = Math.max(1, Math.min(limit <= 0 ? DEFAULT_PAGE_SIZE : limit, MAX_PAGE_SIZE));
+        int size = Math.max(1, Math.min(
+                limit <= 0
+                        ? runtimeProperties.getState().getDefaultPageSize()
+                        : limit,
+                runtimeProperties.getState().getMaxPageSize()));
         int from = Math.max(0, Math.min(offset, matched.size()));
         int to = Math.min(from + size, matched.size());
         return new AgentStateViews.SessionPage(
@@ -358,9 +341,10 @@ public class AgentStateAdminService {
             throw new StateStoreException(StateStoreException.Kind.NOT_FOUND,
                     "会话没有 agent_state 槽位: " + slotId);
         }
-        if (bytes > MAX_RAW_BYTES) {
+        long maxRawBytes = runtimeProperties.getState().getRawReadBytes();
+        if (bytes > maxRawBytes) {
             throw new StateStoreException(StateStoreException.Kind.TOO_LARGE,
-                    "agent_state 体积 " + (bytes / 1024) + " KB，超过 " + (MAX_RAW_BYTES / 1024 / 1024)
+                    "agent_state 体积 " + (bytes / 1024) + " KB，超过 " + (maxRawBytes / 1024 / 1024)
                             + " MB 上限，不予整包返回");
         }
         String json = mapper.selectStateData(db, table, slotId, AGENT_STATE_KEY, AGENT_STATE_INDEX);
@@ -404,7 +388,8 @@ public class AgentStateAdminService {
                     "会话没有 agent_state 槽位（可能它还没跑过、或这个 agent 没开状态存储）: " + slotId);
         }
 
-        int cap = limit <= 0 ? MAX_MESSAGES : Math.min(limit, MAX_MESSAGES);
+        int maxMessages = runtimeProperties.getState().getMaxMessages();
+        int cap = limit <= 0 ? maxMessages : Math.min(limit, maxMessages);
         try {
             JsonNode context = objectMapper.readTree(json).path("context");
             if (!context.isArray()) {
@@ -446,8 +431,8 @@ public class AgentStateAdminService {
         }
         return new AgentStateViews.Message(
                 node.path("role").asText(""),
-                clip(text.toString(), MESSAGE_FIELD_LIMIT),
-                clip(thinking.toString(), MESSAGE_FIELD_LIMIT),
+                clip(text.toString(), runtimeProperties.getState().getMessageFieldChars()),
+                clip(thinking.toString(), runtimeProperties.getState().getMessageFieldChars()),
                 List.copyOf(tools),
                 node.path("timestamp").asText(""));
     }
@@ -600,7 +585,7 @@ public class AgentStateAdminService {
 
         List<AgentStateViews.MessagePreview> preview = new ArrayList<>();
         if (context.isArray()) {
-            int from = Math.max(0, context.size() - PREVIEW_LIMIT);
+            int from = Math.max(0, context.size() - runtimeProperties.getState().getPreviewMessages());
             for (int i = from; i < context.size(); i++) {
                 preview.add(preview(context.get(i)));
             }
@@ -612,14 +597,14 @@ public class AgentStateAdminService {
         if (tasksNode.isArray()) {
             tasksTotal = tasksNode.size();
             for (JsonNode task : tasksNode) {
-                if (tasks.size() >= TASKS_LIMIT) {
+                if (tasks.size() >= runtimeProperties.getState().getTasksLimit()) {
                     break;
                 }
                 tasks.add(new AgentStateViews.TaskView(
-                        clip(text(task, "id"), SHORT_TEXT_LIMIT),
-                        clip(text(task, "subject"), TASK_TEXT_LIMIT),
-                        clip(text(task, "state"), SHORT_TEXT_LIMIT),
-                        clip(text(task, "owner"), SHORT_TEXT_LIMIT)));
+                        clip(text(task, "id"), runtimeProperties.getState().getShortChars()),
+                        clip(text(task, "subject"), runtimeProperties.getState().getTaskChars()),
+                        clip(text(task, "state"), runtimeProperties.getState().getShortChars()),
+                        clip(text(task, "owner"), runtimeProperties.getState().getShortChars())));
             }
         }
 
@@ -627,10 +612,10 @@ public class AgentStateAdminService {
         JsonNode groupsNode = root.path("tool_context").path("activated_groups");
         if (groupsNode.isArray()) {
             for (JsonNode node : groupsNode) {
-                if (groups.size() >= TOOL_GROUPS_LIMIT) {
+                if (groups.size() >= runtimeProperties.getState().getToolGroupsLimit()) {
                     break;
                 }
-                groups.add(clip(node.asText(""), SHORT_TEXT_LIMIT));
+                groups.add(clip(node.asText(""), runtimeProperties.getState().getShortChars()));
             }
         }
 
@@ -638,14 +623,14 @@ public class AgentStateAdminService {
         JsonNode planFileNode = plan.path("current_plan_file");
         String planFile = planFileNode.isMissingNode() || planFileNode.isNull()
                 ? null
-                : clip(planFileNode.asText(null), PATH_TEXT_LIMIT);
+                : clip(planFileNode.asText(null), runtimeProperties.getState().getPathChars());
 
         return new AgentStateViews.Snapshot(
                 target.getBytes() == null ? 0L : target.getBytes(),
                 target.getVersion() == null ? 0L : target.getVersion(),
                 target.getCreatedAt(),
                 target.getUpdatedAt(),
-                clip(root.path("summary").asText(""), SUMMARY_TEXT_LIMIT),
+                clip(root.path("summary").asText(""), runtimeProperties.getState().getSummaryChars()),
                 messages,
                 root.path("cur_iter").asInt(0),
                 root.path("shutdown_interrupted").asBoolean(false),
@@ -654,7 +639,8 @@ public class AgentStateAdminService {
                 plan.path("plan_active").asBoolean(false),
                 planFile,
                 groups,
-                clip(root.path("permission_context").path("mode").asText(""), SHORT_TEXT_LIMIT),
+                clip(root.path("permission_context").path("mode").asText(""),
+                        runtimeProperties.getState().getShortChars()),
                 preview);
     }
 
@@ -676,7 +662,9 @@ public class AgentStateAdminService {
             collect(content, parts);
         }
 
-        String joined = clip(String.join(" | ", parts).trim(), PREVIEW_TEXT_LIMIT);
+        String joined = clip(
+                String.join(" | ", parts).trim(),
+                runtimeProperties.getState().getPreviewChars());
         return new AgentStateViews.MessagePreview(role, kindOf(kinds), joined, timestamp);
     }
 

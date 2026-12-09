@@ -82,4 +82,57 @@ class TosRemoteSnapshotClientTest {
         assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("./MEMORY.md")).isFalse();
         assertThat(TosRemoteSnapshotClient.isManagedConfigEntry("./tasks/session.json")).isFalse();
     }
+
+    @Test
+    void configuredPathsAreExcludedButRuntimeMemoryRemains() throws Exception {
+        byte[] source = archive(
+                "./code/app/pom.xml", "<project/>",
+                "./target/classes/a.class", "binary",
+                "./memory/2026-12-09.md", "runtime memory",
+                "./MEMORY.md", "summary",
+                "./AGENTS.md", "managed config");
+
+        ByteArrayOutputStream normalized = new ByteArrayOutputStream();
+        TosRemoteSnapshotClient.normalizeSnapshotArchive(
+                new ByteArrayInputStream(source),
+                normalized,
+                List.of("code/", "target/"));
+
+        List<String> names = new ArrayList<>();
+        try (TarArchiveInputStream tar = new TarArchiveInputStream(
+                new ByteArrayInputStream(normalized.toByteArray()))) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextTarEntry()) != null) {
+                names.add(entry.getName());
+            }
+        }
+
+        assertThat(names).containsExactlyInAnyOrder(
+                "./memory/2026-12-09.md",
+                "./MEMORY.md");
+    }
+
+    @Test
+    void configuredGlobPatternsAreSupported() {
+        assertThat(TosRemoteSnapshotClient.matchesExcludePath(
+                "./code/app/target/classes/A.class", List.of("code/**/target/**"))).isTrue();
+        assertThat(TosRemoteSnapshotClient.matchesExcludePath(
+                "./memory/2026-12-09.md", List.of("code/**/target/**"))).isFalse();
+    }
+
+    private static byte[] archive(String... namesAndBodies) throws Exception {
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             TarArchiveOutputStream tar = new TarArchiveOutputStream(output)) {
+            for (int i = 0; i < namesAndBodies.length; i += 2) {
+                byte[] body = namesAndBodies[i + 1].getBytes(StandardCharsets.UTF_8);
+                TarArchiveEntry entry = new TarArchiveEntry(namesAndBodies[i]);
+                entry.setSize(body.length);
+                tar.putArchiveEntry(entry);
+                tar.write(body);
+                tar.closeArchiveEntry();
+            }
+            tar.finish();
+            return output.toByteArray();
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.messaging.wecom;
 
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -46,24 +47,20 @@ public class WorkWxWsClient {
     private static final String MSGTYPE_TEMPLATE_CARD = "template_card";
     private static final String MSGTYPE_STREAM = "stream";
 
-    /** 单次等待响应的超时（毫秒） */
-    private static final long RESPONSE_TIMEOUT_MS = 10_000;
-    /** 失败重试次数（不含首次） */
-    private static final int MAX_RETRIES = 3;
-    /** 日志中 content 最大长度 */
-    private static final int LOG_CONTENT_MAX = 200;
-
     private volatile WebSocket webSocket;
     private final Listener listener;
     private final CountDownLatch connectLatch = new CountDownLatch(1);
+    private final PlatformRuntimeProperties.WeComBot runtime;
 
     /** 待响应的请求：reqId → PendingRequest */
     private final ConcurrentHashMap<String, PendingRequest> pendingRequests = new ConcurrentHashMap<>();
 
     // ==================== 构造 ====================
 
-    public WorkWxWsClient(OkHttpClient httpClient, String url, Listener listener) {
+    public WorkWxWsClient(OkHttpClient httpClient, String url, Listener listener,
+                          PlatformRuntimeProperties.WeComBot runtime) {
         this.listener = listener;
+        this.runtime = runtime;
         log.info("[WS] 开始创建 WebSocket 连接 url={}", url);
         Request request = new Request.Builder().url(url).build();
         httpClient.newWebSocket(request, new WebSocketListener() {
@@ -336,7 +333,7 @@ public class WorkWxWsClient {
                 log.warn("[WS] sendWithRetry ✗ 第 {}/{} 次失败 cmd={} reqId={} errcode={} errmsg={} —— 500ms 后重试",
                         i + 1, totalAttempts, cmd, reqId, errcode, errmsg);
                 try {
-                    Thread.sleep(500);
+                    Thread.sleep(Math.max(1, runtime.getRetryDelay().toMillis()));
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     break;
@@ -363,7 +360,7 @@ public class WorkWxWsClient {
             body.put("msgtype", MSGTYPE_TEXT);
             body.set(MSGTYPE_TEXT, text);
             return body;
-        }, MAX_RETRIES, RESPONSE_TIMEOUT_MS);
+        }, maxRetries(), responseTimeoutMs());
     }
 
     public boolean replyWelcomeMsg(String reqId, String content) {
@@ -374,7 +371,7 @@ public class WorkWxWsClient {
             body.put("msgtype", MSGTYPE_TEXT);
             body.set(MSGTYPE_TEXT, text);
             return body;
-        }, MAX_RETRIES, RESPONSE_TIMEOUT_MS);
+        }, maxRetries(), responseTimeoutMs());
     }
 
     public boolean replyMarkdown(String reqId, String content) {
@@ -385,7 +382,7 @@ public class WorkWxWsClient {
             body.put("msgtype", MSGTYPE_MARKDOWN);
             body.set(MSGTYPE_MARKDOWN, markdown);
             return body;
-        }, MAX_RETRIES, RESPONSE_TIMEOUT_MS);
+        }, maxRetries(), responseTimeoutMs());
     }
 
     public boolean replyTemplateCard(String reqId, ObjectNode templateCard) {
@@ -394,7 +391,7 @@ public class WorkWxWsClient {
             body.put("msgtype", MSGTYPE_TEMPLATE_CARD);
             body.set(MSGTYPE_TEMPLATE_CARD, templateCard);
             return body;
-        }, MAX_RETRIES, RESPONSE_TIMEOUT_MS);
+        }, maxRetries(), responseTimeoutMs());
     }
 
     /**
@@ -402,8 +399,8 @@ public class WorkWxWsClient {
      * <p>流式消息频率高，中间帧超时和重试次数适当缩减。</p>
      */
     public boolean replyStream(String reqId, String streamId, String content, boolean finish) {
-        int retries = finish ? MAX_RETRIES : 1;
-        long timeout = finish ? RESPONSE_TIMEOUT_MS : 5_000;
+        int retries = finish ? maxRetries() : 1;
+        long timeout = finish ? responseTimeoutMs() : partialResponseTimeoutMs();
         log.info("[WS] replyStream 调用 reqId={} streamId={} finish={} contentLen={} retries={} timeout={}ms",
                 reqId, streamId, finish, content != null ? content.length() : 0, retries, timeout);
         return sendWithRetry(CMD_RESPOND_MSG, reqId, attemptReqId -> {
@@ -433,7 +430,7 @@ public class WorkWxWsClient {
             }
             body.set(MSGTYPE_TEMPLATE_CARD, templateCard);
             return body;
-        }, MAX_RETRIES, RESPONSE_TIMEOUT_MS);
+        }, maxRetries(), responseTimeoutMs());
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -455,7 +452,7 @@ public class WorkWxWsClient {
                 body.set(e.getKey(), e.getValue());
             }
             return body;
-        }, MAX_RETRIES, RESPONSE_TIMEOUT_MS);
+        }, maxRetries(), responseTimeoutMs());
     }
 
     public boolean pushText(String chatid, String chattype, String content) {
@@ -515,7 +512,7 @@ public class WorkWxWsClient {
             log.warn("[WS] sendEnvelope sendRaw 失败! cmd={} reqId={} attempt={}/{}",
                     cmd, reqId, i + 1, maxAttempts);
             if (i < maxAttempts - 1) {
-                try { Thread.sleep(200); }
+                try { Thread.sleep(Math.max(1, runtime.getCloseDelay().toMillis())); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
             }
         }
@@ -551,13 +548,26 @@ public class WorkWxWsClient {
         return 0;
     }
 
-    private static String truncateForLog(String s) {
+    private String truncateForLog(String s) {
         if (s == null) {
             return "null";
         }
-        if (s.length() <= LOG_CONTENT_MAX) {
+        int maxChars = runtime.getLogContentChars();
+        if (s.length() <= maxChars) {
             return s;
         }
-        return s.substring(0, LOG_CONTENT_MAX) + "...[truncated total=" + s.length() + "]";
+        return s.substring(0, maxChars) + "...[truncated total=" + s.length() + "]";
+    }
+
+    private long responseTimeoutMs() {
+        return Math.max(100L, runtime.getResponseTimeout().toMillis());
+    }
+
+    private long partialResponseTimeoutMs() {
+        return Math.max(100L, runtime.getPartialResponseTimeout().toMillis());
+    }
+
+    private int maxRetries() {
+        return Math.max(1, runtime.getMaxRetries());
     }
 }

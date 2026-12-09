@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.chat;
 
 import com.md.agentplatform.model.chat.entity.AgentConfirmationEntity;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import io.agentscope.core.message.ToolUseBlock;
 import org.springframework.stereotype.Component;
 
@@ -22,12 +23,22 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
 
     private final PendingConfirmationMapper mapper;
     private final PendingConfirmationToolCodec codec;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     public MyBatisPendingConfirmationStore(
             PendingConfirmationMapper mapper,
             PendingConfirmationToolCodec codec) {
+        this(mapper, codec, new PlatformRuntimeProperties());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MyBatisPendingConfirmationStore(
+            PendingConfirmationMapper mapper,
+            PendingConfirmationToolCodec codec,
+            PlatformRuntimeProperties runtimeProperties) {
         this.mapper = mapper;
         this.codec = codec;
+        this.runtimeProperties = runtimeProperties;
     }
 
     @Override
@@ -50,7 +61,8 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         entity.setToolCallsJson(codec.encode(toolCalls));
         entity.setStatus(PENDING);
         entity.setCreatedAtMs(now);
-        entity.setExpiresAtMs(now + TTL.toMillis());
+        entity.setExpiresAtMs(now + runtimeProperties.getChat()
+                .getPendingConfirmationTtl().toMillis());
         entity.setVersion(0L);
         mapper.insert(entity);
         return toDomain(entity);

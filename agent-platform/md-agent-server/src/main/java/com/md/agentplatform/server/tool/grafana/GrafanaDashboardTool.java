@@ -3,12 +3,14 @@ package com.md.agentplatform.server.tool.grafana;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 
@@ -33,10 +35,9 @@ public class GrafanaDashboardTool {
 
     private static final Logger log = LoggerFactory.getLogger(GrafanaDashboardTool.class);
 
-    private static final int MAX_PANELS = 120;
-    private static final int MAX_EXPR_CHARS = 600;
-
     private final GrafanaClient client;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     public GrafanaDashboardTool(GrafanaClient client) {
         this.client = client;
@@ -206,8 +207,9 @@ public class GrafanaDashboardTool {
         }
         int index = 1;
         for (PanelRow panel : panels) {
-            if (index > MAX_PANELS) {
-                sb.append("... 其余 ").append(panels.size() - MAX_PANELS).append(" 个 panel 已省略\n");
+            int maxPanels = runtimeProperties.getTools().getGrafana().getDashboardPanels();
+            if (index > maxPanels) {
+                sb.append("... 其余 ").append(panels.size() - maxPanels).append(" 个 panel 已省略\n");
                 break;
             }
             sb.append('[').append(index++).append("] ").append(panel.title())
@@ -223,7 +225,10 @@ public class GrafanaDashboardTool {
                 sb.append("    expr: -\n");
             } else {
                 for (String expr : panel.exprs()) {
-                    sb.append("    expr: ").append(abbreviate(expr, MAX_EXPR_CHARS)).append('\n');
+                    sb.append("    expr: ").append(abbreviate(
+                            expr,
+                            runtimeProperties.getTools().getGrafana().getDashboardExpressionChars()))
+                            .append('\n');
                 }
             }
             if (!panel.legends().isEmpty()) {

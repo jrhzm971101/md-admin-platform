@@ -11,6 +11,7 @@ import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.model.ModelAdminService;
+import com.md.agentplatform.server.analytics.mapper.ModelQuotaMapper;
 import com.md.agentplatform.model.resource.response.ModelViews;
 import com.md.agentplatform.model.common.response.PageResult;
 import org.springframework.http.ResponseEntity;
@@ -77,15 +78,18 @@ public class ModelController {
     private final ControlPlanePublishService publishService;
     private final DbModelFactory modelFactory;
     private final DataRoleAccessService authorization;
+    private final ModelQuotaMapper quotaMapper;
 
     public ModelController(ModelAdminService modelAdmin, ControlPlaneStore store,
                            ControlPlanePublishService publishService, DbModelFactory modelFactory,
-                           DataRoleAccessService authorization) {
+                           DataRoleAccessService authorization,
+                           ModelQuotaMapper quotaMapper) {
         this.modelAdmin = modelAdmin;
         this.store = store;
         this.publishService = publishService;
         this.modelFactory = modelFactory;
         this.authorization = authorization;
+        this.quotaMapper = quotaMapper;
     }
 
     // ==================================================================================
@@ -163,6 +167,7 @@ public class ModelController {
                         "referencingAgents", referencing));
             }
             store.deleteModel(modelKey);
+            quotaMapper.deleteById(modelKey);
             // 行都没了，缓存里的实例也不该留着（改内容的失效靠 updated_at 内容戳，见 DbModelFactory）
             modelFactory.invalidate(modelKey);
             return ResponseEntity.ok(Map.of("deleted", modelKey));

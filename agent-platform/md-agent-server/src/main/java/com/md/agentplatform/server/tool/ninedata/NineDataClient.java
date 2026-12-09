@@ -53,9 +53,6 @@ public class NineDataClient {
     /** 可安全重试的 HTTP 状态：限流、超时与网关/服务端临时故障。 */
     private static final Set<Integer> RETRYABLE_STATUS = Set.of(408, 425, 429, 500, 502, 503, 504);
 
-    /** 单次退避上限，避免配置过大时把请求拖死。 */
-    private static final long MAX_BACKOFF_MS = 30_000;
-
     private static final Logger logger = LoggerFactory.getLogger(NineDataClient.class);
 
     private final NineDataProperties properties;
@@ -151,7 +148,9 @@ public class NineDataClient {
     }
 
     private void backoff(String path, int attempt, long baseBackoffMs, String reason) {
-        long delay = Math.min(baseBackoffMs * (1L << Math.min(attempt, 10)), MAX_BACKOFF_MS);
+        long delay = Math.min(
+                baseBackoffMs * (1L << Math.min(attempt, 10)),
+                Math.max(baseBackoffMs, properties.getMaxRetryBackoffMs()));
         logger.warn("NineData {} 请求失败（{}），{}ms 后重试（第 {} 次）", path, reason, delay, attempt + 1);
         try {
             Thread.sleep(delay);

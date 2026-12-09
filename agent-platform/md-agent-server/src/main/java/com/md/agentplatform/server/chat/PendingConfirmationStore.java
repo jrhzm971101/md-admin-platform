@@ -16,8 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public interface PendingConfirmationStore {
 
-    Duration TTL = Duration.ofMinutes(10);
-
     PendingConfirmation create(
             String agentId,
             String sessionId,
@@ -57,9 +55,11 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
         purgeExpired();
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
+        Duration ttl = new com.md.agentplatform.server.config.PlatformRuntimeProperties()
+                .getChat().getPendingConfirmationTtl();
         PendingConfirmation confirmation = new PendingConfirmation(
                 id, agentId, sessionId, userId, runId, replyId,
-                List.copyOf(toolCalls), now, now + TTL.toMillis());
+                List.copyOf(toolCalls), now, now + ttl.toMillis());
         pending.put(id, confirmation);
         return confirmation;
     }

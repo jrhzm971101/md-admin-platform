@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.grafana;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,6 +9,7 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 
@@ -44,13 +46,9 @@ public class GrafanaAlertTool {
     private static final ZoneId CST = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter OUTPUT_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private static final int MAX_ALERTS = 30;
-    private static final int MAX_RULES = 30;
-    private static final int MAX_LABEL_CHARS = 400;
-    private static final int MAX_TEXT_CHARS = 300;
-    private static final int MAX_EXPR_CHARS = 300;
-
     private final GrafanaClient client;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     public GrafanaAlertTool(GrafanaClient client) {
         this.client = client;
@@ -209,9 +207,13 @@ public class GrafanaAlertTool {
                 sb.append("  activeAt=").append(formatIso(row.activeAt()));
             }
             sb.append('\n');
-            sb.append("    labels: ").append(abbreviate(row.labels(), MAX_LABEL_CHARS)).append('\n');
+            sb.append("    labels: ").append(abbreviate(
+                    row.labels(), runtimeProperties.getTools().getGrafana().getAlertLabelChars()))
+                    .append('\n');
             if (!row.summary().isBlank()) {
-                sb.append("    summary: ").append(abbreviate(row.summary(), MAX_TEXT_CHARS)).append('\n');
+                sb.append("    summary: ").append(abbreviate(
+                        row.summary(), runtimeProperties.getTools().getGrafana().getAlertTextChars()))
+                        .append('\n');
             }
         }
         return sb.toString().strip();
@@ -291,7 +293,9 @@ public class GrafanaAlertTool {
             if (!duration.isBlank()) {
                 sb.append("    for: ").append(duration).append('\n');
             }
-            sb.append("    expr: ").append(abbreviate(normalizeExpr(row.rule().path("query").asText("")), MAX_EXPR_CHARS)).append('\n');
+            sb.append("    expr: ").append(abbreviate(
+                    normalizeExpr(row.rule().path("query").asText("")),
+                    runtimeProperties.getTools().getGrafana().getAlertExpressionChars())).append('\n');
         }
         return sb.toString().strip();
     }
@@ -343,7 +347,9 @@ public class GrafanaAlertTool {
                     .append(" ~ ").append(formatIso(node.path("endsAt").asText(""))).append('\n');
             String comment = node.path("comment").asText("");
             if (!comment.isBlank()) {
-                sb.append("    comment: ").append(abbreviate(comment, MAX_TEXT_CHARS)).append('\n');
+                sb.append("    comment: ").append(abbreviate(
+                        comment, runtimeProperties.getTools().getGrafana().getAlertTextChars()))
+                        .append('\n');
             }
         }
         return sb.toString().strip();
@@ -380,9 +386,13 @@ public class GrafanaAlertTool {
             sb.append('[').append(index++).append("] ").append(row.alertname())
                     .append("  severity=").append(display(row.severity()))
                     .append("  state=").append(row.state()).append('\n');
-            sb.append("    labels: ").append(abbreviate(row.labels(), MAX_LABEL_CHARS)).append('\n');
+            sb.append("    labels: ").append(abbreviate(
+                    row.labels(), runtimeProperties.getTools().getGrafana().getAlertLabelChars()))
+                    .append('\n');
             if (!row.summary().isBlank()) {
-                sb.append("    summary: ").append(abbreviate(row.summary(), MAX_TEXT_CHARS)).append('\n');
+                sb.append("    summary: ").append(abbreviate(
+                        row.summary(), runtimeProperties.getTools().getGrafana().getAlertTextChars()))
+                        .append('\n');
             }
         }
         return sb.toString().strip();
@@ -485,14 +495,15 @@ public class GrafanaAlertTool {
         }
     }
 
-    private static int parseLimit(String value) {
+    private int parseLimit(String value) {
+        int defaultLimit = runtimeProperties.getTools().getGrafana().getAlerts();
         if (isBlank(value)) {
-            return MAX_ALERTS;
+            return defaultLimit;
         }
         try {
             return Math.max(1, Math.min(200, Integer.parseInt(value.trim())));
         } catch (NumberFormatException e) {
-            return MAX_ALERTS;
+            return defaultLimit;
         }
     }
 

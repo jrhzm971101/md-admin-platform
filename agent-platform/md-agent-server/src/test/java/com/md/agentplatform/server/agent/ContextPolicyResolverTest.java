@@ -15,27 +15,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 上下文默认值、模型回退和 Flush 优先级的统一解析。 */
 class ContextPolicyResolverTest {
 
+    private static final long DEFAULT_FLUSH_MS = 600_000L;
+
     @Test
     void reactGuardFollowsModeAndDropsNonPositiveBudget() {
         AgentDefinition react = react(ContextPolicyMode.DEFAULT, 32_000);
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(react);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(react);
         assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
         assertTrue(policy.reactGuardEnabled());
-        assertNull(ContextPolicyResolver.resolve(react).maxContextTokens(),
+        assertNull(resolve(react).maxContextTokens(),
                 "平台默认模式不能沿用库里残留的自定义预算");
 
         react.setContextPolicyMode(ContextPolicyMode.OFF);
-        policy = ContextPolicyResolver.resolve(react);
+        policy = resolve(react);
         assertEquals(ContextPolicyMode.OFF, policy.contextPolicyMode());
         assertFalse(policy.reactGuardEnabled());
 
         react.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         react.setMaxContextTokens(32_000);
-        assertEquals(32_000, ContextPolicyResolver.resolve(react).maxContextTokens());
+        assertEquals(32_000, resolve(react).maxContextTokens());
 
         react.setMaxContextTokens(0);
-        assertTrue(ContextPolicyResolver.resolve(react).reactGuardEnabled());
-        assertNull(ContextPolicyResolver.resolve(react).maxContextTokens(),
+        assertTrue(resolve(react).reactGuardEnabled());
+        assertNull(resolve(react).maxContextTokens(),
                 "非法历史值不进入中间件，回落为模型窗口默认预算");
     }
 
@@ -45,7 +47,7 @@ class ContextPolicyResolverTest {
         harness.setType(AgentDefinition.Type.HARNESS);
         harness.setContextPolicyMode(ContextPolicyMode.DEFAULT);
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(harness);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(harness);
         assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
         assertFalse(policy.reactGuardEnabled());
         assertTrue(policy.memoryConfigured());
@@ -53,7 +55,7 @@ class ContextPolicyResolverTest {
                 ContextPolicyResolver.MemoryFlush.Mode.THROTTLED,
                 policy.memoryFlush().mode());
         assertEquals(
-                ContextPolicyResolver.DEFAULT_MEMORY_FLUSH_INTERVAL_MS,
+                DEFAULT_FLUSH_MS,
                 policy.memoryFlush().intervalMs());
     }
 
@@ -64,7 +66,7 @@ class ContextPolicyResolverTest {
         harness.setType(AgentDefinition.Type.HARNESS);
         harness.setContextPolicyMode(ContextPolicyMode.OFF);
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(harness);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(harness);
         assertEquals(ContextPolicyMode.DEFAULT, policy.contextPolicyMode());
         assertTrue(policy.memoryConfigured());
     }
@@ -75,7 +77,7 @@ class ContextPolicyResolverTest {
         harness.setType(AgentDefinition.Type.HARNESS);
         harness.setContextPolicyMode(ContextPolicyMode.CUSTOM);
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(harness);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(harness);
         assertFalse(policy.memoryConfigured());
         assertNull(policy.memoryFlush());
     }
@@ -87,7 +89,7 @@ class ContextPolicyResolverTest {
         definition.setContextPolicyMode(ContextPolicyMode.CUSTOM);
         definition.setAuxiliaryModelRef("aux-model");
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(definition);
         assertEquals("aux-model", policy.compactionModelRef());
         assertEquals("aux-model", policy.memoryModelRef());
         assertTrue(policy.compactionConfigured(),
@@ -96,7 +98,7 @@ class ContextPolicyResolverTest {
 
         definition.setCompactionModelRef("compact-model");
         definition.setMemoryModelRef("memory-model");
-        policy = ContextPolicyResolver.resolve(definition);
+        policy = resolve(definition);
         assertEquals("compact-model", policy.compactionModelRef());
         assertEquals("memory-model", policy.memoryModelRef());
     }
@@ -108,7 +110,7 @@ class ContextPolicyResolverTest {
                 MemoryFlushMode.THROTTLED,
                 null,
                 ContextPolicyResolver.MemoryFlush.Mode.THROTTLED,
-                ContextPolicyResolver.DEFAULT_MEMORY_FLUSH_INTERVAL_MS);
+                DEFAULT_FLUSH_MS);
         assertFlush(
                 MemoryFlushMode.THROTTLED,
                 120_000L,
@@ -129,7 +131,7 @@ class ContextPolicyResolverTest {
         definition.setMemoryFlushMode(MemoryFlushMode.ALWAYS);
         definition.setFlushTrigger(Map.of("mode", "NEVER"));
 
-        ContextPolicyResolver.MemoryFlush flush = ContextPolicyResolver.resolveMemoryFlush(definition);
+        ContextPolicyResolver.MemoryFlush flush = resolveMemoryFlush(definition);
         assertEquals(ContextPolicyResolver.MemoryFlush.Mode.NEVER, flush.mode());
     }
 
@@ -138,7 +140,7 @@ class ContextPolicyResolverTest {
         AgentDefinition definition = new AgentDefinition();
         definition.setType(AgentDefinition.Type.HARNESS);
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(definition);
         assertTrue(policy.memoryConfigured());
         assertEquals(ContextPolicyResolver.MemoryFlush.Mode.THROTTLED, policy.memoryFlush().mode());
     }
@@ -156,7 +158,7 @@ class ContextPolicyResolverTest {
         definition.setEvictDisabled(true);
         definition.setEvictMaxResultChars(50_000);
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(definition);
         assertNull(policy.maxContextTokens());
         assertFalse(policy.compactionDisabled());
         assertFalse(policy.compactionConfigured());
@@ -166,7 +168,7 @@ class ContextPolicyResolverTest {
         assertNull(policy.memoryModelRef());
         assertEquals(ContextPolicyResolver.MemoryFlush.Mode.THROTTLED, policy.memoryFlush().mode());
         assertEquals(
-                ContextPolicyResolver.DEFAULT_MEMORY_FLUSH_INTERVAL_MS,
+                DEFAULT_FLUSH_MS,
                 policy.memoryFlush().intervalMs());
     }
 
@@ -180,7 +182,7 @@ class ContextPolicyResolverTest {
         definition.setEvictDisabled(true);
         definition.setEvictMaxResultChars(50_000);
 
-        ContextPolicyResolver.EffectiveContextPolicy policy = ContextPolicyResolver.resolve(definition);
+        ContextPolicyResolver.EffectiveContextPolicy policy = resolve(definition);
         assertTrue(policy.compactionDisabled());
         assertTrue(policy.evictionDisabled());
         assertTrue(policy.compactionConfigured());
@@ -206,8 +208,16 @@ class ContextPolicyResolverTest {
         definition.setMemoryFlushMode(mode);
         definition.setMemoryFlushIntervalMs(intervalMs);
 
-        ContextPolicyResolver.MemoryFlush flush = ContextPolicyResolver.resolveMemoryFlush(definition);
+        ContextPolicyResolver.MemoryFlush flush = resolveMemoryFlush(definition);
         assertEquals(expectedMode, flush.mode());
         assertEquals(expectedIntervalMs, flush.intervalMs());
+    }
+
+    private static ContextPolicyResolver.EffectiveContextPolicy resolve(AgentDefinition definition) {
+        return ContextPolicyResolver.resolve(definition, DEFAULT_FLUSH_MS);
+    }
+
+    private static ContextPolicyResolver.MemoryFlush resolveMemoryFlush(AgentDefinition definition) {
+        return ContextPolicyResolver.resolveMemoryFlush(definition, DEFAULT_FLUSH_MS);
     }
 }

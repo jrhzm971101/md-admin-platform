@@ -67,7 +67,10 @@ public class SandboxInfrastructureConfig {
             @Qualifier("agentSandboxTosClient") TOSV2 tosClient) {
         SandboxProperties.Tos tos = properties.getSnapshot().getTos();
         return new RemoteSnapshotSpec(new TosRemoteSnapshotClient(
-                tosClient, tos.getBucket(), tos.getPrefix()));
+                tosClient,
+                tos.getBucket(),
+                tos.getPrefix(),
+                properties.getSnapshot().getExcludePaths()));
     }
 
     @Bean("agentSandboxExecutionGuard")

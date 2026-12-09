@@ -54,11 +54,17 @@ public class TraceStoreConfig {
     @Bean
     public TraceStore traceStore(AgentRunMapper runMapper, AgentRunEventMapper eventMapper,
                                  SqlSessionFactory sqlSessionFactory,
-                                 AgentPlatformProperties properties, MeterRegistry meterRegistry) {
-        MyBatisTraceStore mybatisStore = new MyBatisTraceStore(runMapper, eventMapper, sqlSessionFactory);
+                                 AgentPlatformProperties properties,
+                                 PlatformRuntimeProperties runtimeProperties,
+                                 MeterRegistry meterRegistry) {
+        MyBatisTraceStore mybatisStore = new MyBatisTraceStore(
+                runMapper, eventMapper, sqlSessionFactory,
+                runtimeProperties.getTrace().getRecentRuns());
         AsyncTraceStore store = new AsyncTraceStore(mybatisStore,
                 properties.getTraceArchiveQueueCapacity(), properties.getTraceArchiveBatchSize(),
-                meterRegistry);
+                meterRegistry,
+                runtimeProperties.getTrace().getAsyncPollTimeout().toMillis(),
+                runtimeProperties.getTrace().getShutdownFlushTimeout().toMillis());
         log.info("运行链路归档已启用：队列容量={} 批量上限={} 保留天数={}（<=0 表示永久保留）",
                 properties.getTraceArchiveQueueCapacity(), properties.getTraceArchiveBatchSize(),
                 properties.getTraceRetentionDays());

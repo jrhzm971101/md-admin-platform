@@ -1,5 +1,7 @@
 package com.md.agentplatform.server.trace.stream;
 
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -32,22 +34,23 @@ import reactor.core.publisher.Sinks;
 public class TraceStreamNotifier {
 
     /**
-     * 唤醒信号的缓冲上限。
-     *
-     * <p>值本身不敏感：唤醒的语义是"去看一眼"，攒下 256 个"看一眼"和攒 1 个效果完全一样
-     * （读一次就是最新状态）。设上限只是为了订阅者卡死时不会把内存撑爆。
-     */
-    private static final int WAKEUP_BUFFER = 256;
-
-    /**
      * 唤醒通道：多播、不重放、不阻塞。
      *
      * <p>载荷用 runId 而不是"某个事件"：订阅者要按 run 过滤，而一个订阅者只关心一个 run。
      * {@code autoCancel=false} 的意思是"最后一个订阅者退订了也别把这个 sink 关掉" ——
      * 页面上从一个 run 切到另一个 run，旧订阅退、新订阅上，sink 本身必须一直活着。
      */
-    private final Sinks.Many<String> wakeups =
-            Sinks.many().multicast().onBackpressureBuffer(WAKEUP_BUFFER, false);
+    private final Sinks.Many<String> wakeups;
+
+    public TraceStreamNotifier() {
+        this(new PlatformRuntimeProperties());
+    }
+
+    @Autowired
+    public TraceStreamNotifier(PlatformRuntimeProperties runtimeProperties) {
+        this.wakeups = Sinks.many().multicast().onBackpressureBuffer(
+                runtimeProperties.getTrace().getStreamWakeupBuffer(), false);
+    }
 
     /**
      * 唤醒正在看这个 run 的订阅者。

@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.ModelConfigProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.model.resource.entity.ModelEntity;
@@ -57,30 +58,28 @@ public class ModelAdminService {
     /** 与渠道凭据同一套打码取值（{@code ChannelController.MASK}）。 */
     private static final String MASK = "******";
 
-    /** 用量统计的窗口：近 7 日，与页面上那一列的表头一致。 */
-    private static final int USAGE_WINDOW_DAYS = 7;
-
-    /** 探测超时。取值理由：正常 {@code /models} 在几百毫秒内返回，8 秒足够区分"慢"与"不通"。 */
-    private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(8);
-
     private final ModelMapper modelMapper;
     private final ControlPlaneStore store;
     private final DbModelFactory modelFactory;
     private final ModelConfigProperties fallbackConfig;
     private final DataRoleAccessService authorization;
+    private final PlatformRuntimeProperties runtimeProperties;
     private final ObjectMapper json = new ObjectMapper();
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
-            .build();
+    private final HttpClient httpClient;
 
     public ModelAdminService(ModelMapper modelMapper, ControlPlaneStore store,
                              DbModelFactory modelFactory, ModelConfigProperties fallbackConfig,
-                             DataRoleAccessService authorization) {
+                             DataRoleAccessService authorization,
+                             PlatformRuntimeProperties runtimeProperties) {
         this.modelMapper = modelMapper;
         this.store = store;
         this.modelFactory = modelFactory;
         this.fallbackConfig = fallbackConfig;
         this.authorization = authorization;
+        this.runtimeProperties = runtimeProperties;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(runtimeProperties.getModel().getConnectTimeout())
+                .build();
     }
 
     // ==================================================================================
@@ -282,7 +281,7 @@ public class ModelAdminService {
             return new ModelViews.ConnectionTest(false, "端点不是合法 URL: " + url);
         }
         HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(PROBE_TIMEOUT)
+                .timeout(runtimeProperties.getModel().getProbeTimeout())
                 .header("Authorization", "Bearer " + row.getApiKey())
                 .header("Accept", "application/json")
                 .GET()
@@ -367,7 +366,8 @@ public class ModelAdminService {
      * 这批用量确实不属于任何一行，那就如实不显示 —— 不编一个不存在的模型名。
      */
     private Map<String, ModelUsageRow> usage7d() {
-        long since = System.currentTimeMillis() - Duration.ofDays(USAGE_WINDOW_DAYS).toMillis();
+        long since = System.currentTimeMillis()
+                - Duration.ofDays(runtimeProperties.getModel().getUsageWindowDays()).toMillis();
         Map<String, ModelUsageRow> usage = new HashMap<>();
         ModelUsageRow unattributed = null;
         for (ModelUsageRow row : modelMapper.usageSince(since)) {

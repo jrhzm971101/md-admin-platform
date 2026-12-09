@@ -5,6 +5,7 @@ import com.md.agentplatform.model.alert.request.Text;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.config.GitlabProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -55,8 +56,6 @@ public class GitlabWorkspaceManager {
     static final String MANIFEST_FILE = ".md-agent-workspace.json";
     static final String REGISTRY_FILE = ".md-agent-repos.json";
     private static final String MANIFEST_VERSION = "3";
-    private static final int PAGE_SIZE = 100;
-    private static final int MAX_PAGES = 20;
     private static final String ILLEGAL_NAME_CHARS = "\\/:*?\"<>|";
 
     @Autowired
@@ -64,6 +63,9 @@ public class GitlabWorkspaceManager {
 
     @Autowired
     private GitlabTokenProvider gitlabTokenProvider;
+
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     private RestTemplate apiTemplate;
     private RestTemplate archiveTemplate;
@@ -76,6 +78,14 @@ public class GitlabWorkspaceManager {
         apiTemplate = buildRestTemplate(gitlabProperties.getTimeoutMs());
         archiveTemplate = buildRestTemplate(Math.max(
                 gitlabProperties.getTimeoutMs(), gitlabProperties.getArchiveTimeoutMs()));
+    }
+
+    private int pageSize() {
+        return runtimeProperties.getTools().getGitlab().getPageSize();
+    }
+
+    private int maxPages() {
+        return runtimeProperties.getTools().getGitlab().getMaxPages();
     }
 
     public Path baseDir() {
@@ -203,9 +213,9 @@ public class GitlabWorkspaceManager {
 
     public List<Branch> branches(String environment, Project project, String search) {
         List<Branch> result = new ArrayList<>();
-        for (int page = 1; page <= MAX_PAGES; page++) {
+        for (int page = 1; page <= maxPages(); page++) {
             List<String> query = new ArrayList<>();
-            query.add("per_page=" + PAGE_SIZE);
+            query.add("per_page=" + pageSize());
             query.add("page=" + page);
             if (notBlank(search)) {
                 query.add("search=" + urlEncode(search.trim()));
@@ -220,7 +230,7 @@ public class GitlabWorkspaceManager {
                         text(commit, "committed_date"), item.path("merged").asBoolean(false),
                         item.path("protected").asBoolean(false)));
             }
-            if (array.size() < PAGE_SIZE) {
+            if (array.size() < pageSize()) {
                 break;
             }
         }
@@ -229,8 +239,8 @@ public class GitlabWorkspaceManager {
 
     public List<Tag> tags(String environment, Project project) {
         List<Tag> result = new ArrayList<>();
-        for (int page = 1; page <= MAX_PAGES; page++) {
-            List<String> query = List.of("per_page=" + PAGE_SIZE, "page=" + page);
+        for (int page = 1; page <= maxPages(); page++) {
+            List<String> query = List.of("per_page=" + pageSize(), "page=" + page);
             JsonNode array = get(environment, uri(environment, "/projects/" + project.id() + "/repository/tags", query));
             if (array == null || !array.isArray() || array.isEmpty()) {
                 break;
@@ -240,7 +250,7 @@ public class GitlabWorkspaceManager {
                 result.add(new Tag(text(item, "name"), text(commit, "id"),
                         text(commit, "committed_date")));
             }
-            if (array.size() < PAGE_SIZE) {
+            if (array.size() < pageSize()) {
                 break;
             }
         }
@@ -264,8 +274,8 @@ public class GitlabWorkspaceManager {
                                     String username, int maxCount) {
         int limit = Math.max(1, Math.min(maxCount, 200));
         List<Pipeline> result = new ArrayList<>();
-        for (int page = 1; page <= MAX_PAGES && result.size() < limit; page++) {
-            int perPage = Math.min(PAGE_SIZE, limit - result.size());
+        for (int page = 1; page <= maxPages() && result.size() < limit; page++) {
+            int perPage = Math.min(pageSize(), limit - result.size());
             List<String> query = new ArrayList<>();
             query.add("per_page=" + perPage);
             query.add("page=" + page);

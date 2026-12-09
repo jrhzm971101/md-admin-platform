@@ -24,12 +24,19 @@ public record McpServerBinding(
         String name,
         McpClientWrapper client,
         List<String> enableTools,
-        List<String> disableTools) {
+        List<String> disableTools,
+        List<String> toolNames) {
+
+    public McpServerBinding(String name, McpClientWrapper client,
+                            List<String> enableTools, List<String> disableTools) {
+        this(name, client, enableTools, disableTools, List.of());
+    }
 
     /** 空名单归一为 null：框架把 null 与空列表都当作「不过滤」，显式归一便于日志区分。 */
     public McpServerBinding {
         enableTools = (enableTools == null || enableTools.isEmpty()) ? null : List.copyOf(enableTools);
         disableTools = (disableTools == null || disableTools.isEmpty()) ? null : List.copyOf(disableTools);
+        toolNames = toolNames == null ? List.of() : List.copyOf(toolNames);
     }
 
     /** 是否配置了过滤（决定要不要打那行过滤日志）。 */

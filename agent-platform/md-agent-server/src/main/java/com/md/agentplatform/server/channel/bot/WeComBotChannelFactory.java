@@ -6,6 +6,7 @@ import com.md.agentplatform.model.channel.model.ChannelCapability;
 import com.md.agentplatform.model.channel.model.ChannelKind;
 import com.md.agentplatform.model.channel.model.ChannelPropertySpec;
 import com.md.agentplatform.model.channel.model.ChannelTypeDescriptor;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.messaging.BotInstanceManager;
 import com.md.agentplatform.server.messaging.InboundMessageHandler;
 import com.md.agentplatform.server.messaging.config.WeComBotCredentials;
@@ -37,10 +38,13 @@ public class WeComBotChannelFactory implements ChannelAdapterFactory {
 
     private final InboundMessageHandler handler;
     private final BotInstanceManager botRegistry;
+    private final PlatformRuntimeProperties runtimeProperties;
 
-    public WeComBotChannelFactory(InboundMessageHandler handler, BotInstanceManager botRegistry) {
+    public WeComBotChannelFactory(InboundMessageHandler handler, BotInstanceManager botRegistry,
+                                  PlatformRuntimeProperties runtimeProperties) {
         this.handler = handler;
         this.botRegistry = botRegistry;
+        this.runtimeProperties = runtimeProperties;
     }
 
     @Override
@@ -67,6 +71,8 @@ public class WeComBotChannelFactory implements ChannelAdapterFactory {
     @Override
     public ChannelAdapter create(String channelId, ChannelConfig routing, Map<String, Object> properties) {
         WeComBotCredentials credentials = WeComBotCredentials.from(properties);
-        return new WeComBotChannelAdapter(channelId, routing, credentials, handler, botRegistry::logHealth);
+        return new WeComBotChannelAdapter(
+                channelId, routing, credentials, handler, botRegistry::logHealth,
+                runtimeProperties);
     }
 }

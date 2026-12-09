@@ -5,6 +5,7 @@ import com.md.agentplatform.model.alert.request.Text;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.config.GitlabProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,9 +55,6 @@ public abstract class AbstractGitlabTool extends AbstractGitTool {
     protected static final DateTimeFormatter LOCAL_TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    /** GitLab 单页最大条数 */
-    protected static final int PAGE_SIZE = 100;
-
     /** 请求超时取自 gitlab.timeout-ms，注入配置后初始化 */
     protected RestTemplate restTemplate;
 
@@ -66,9 +64,16 @@ public abstract class AbstractGitlabTool extends AbstractGitTool {
     @Autowired
     protected GitlabTokenProvider gitlabTokenProvider;
 
+    @Autowired
+    protected PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
+
     @PostConstruct
     void initRestTemplate() {
         this.restTemplate = buildRestTemplate(gitlabProperties.getTimeoutMs());
+    }
+
+    protected int pageSize() {
+        return runtimeProperties.getTools().getGitlab().getPageSize();
     }
 
     // ==================== 配置 ====================

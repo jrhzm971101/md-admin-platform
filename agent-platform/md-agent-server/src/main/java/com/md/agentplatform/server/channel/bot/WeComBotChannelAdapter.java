@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.channel.bot;
 
 import com.md.agentplatform.server.channel.BotChannelAdapter;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.messaging.BotInstance;
 import com.md.agentplatform.server.messaging.InboundMessageHandler;
 import com.md.agentplatform.server.messaging.config.WeComBotCredentials;
@@ -31,11 +32,13 @@ public final class WeComBotChannelAdapter implements BotChannelAdapter {
     private final WeComBotInstance bot;
 
     public WeComBotChannelAdapter(String channelId, ChannelConfig routing, WeComBotCredentials credentials,
-                                  InboundMessageHandler handler, Runnable onHealthChange) {
+                                  InboundMessageHandler handler, Runnable onHealthChange,
+                                  PlatformRuntimeProperties runtimeProperties) {
         this.channelId = channelId;
         this.routing = routing;
         this.credentials = credentials;
-        this.bot = new WeComBotInstance(channelId, credentials, handler, onHealthChange);
+        this.bot = new WeComBotInstance(
+                channelId, credentials, handler, onHealthChange, runtimeProperties);
     }
 
     @Override

@@ -42,6 +42,22 @@ public class SandboxProperties {
     @Getter
     public static class Snapshot {
         private Tos tos = new Tos();
+
+        /**
+         * 会话快照排除路径；按工作区相对路径匹配。
+         *
+         * <p>受管配置（AGENTS.md、tools.json、subagents、knowledge、
+         * .workspace-config-revision）始终排除，不依赖本列表。
+         * 目录规则以 {@code /} 结尾；也支持 Java glob，例如 {@code code/**}。
+         */
+        private List<String> excludePaths = List.of(
+                "code/",
+                "node_modules/",
+                "target/",
+                "dist/",
+                "build/",
+                ".gradle/",
+                ".cache/");
     }
 
     @Setter

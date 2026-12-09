@@ -45,16 +45,10 @@ public final class DateUtils {
 
     private static final Logger logger = LoggerFactory.getLogger(DateUtils.class);
 
-    /** timor.tech 年度节假日接口。 */
-    public static final String HOLIDAY_API_URL = "https://timor.tech/api/holiday/year/%d";
-
-    /**
-     * 该站点走 Cloudflare，会按 User-Agent 拦截：
-     * curl / okhttp 的默认 UA 直接返回 403，浏览器 UA 正常返回 200，故显式设置。
-     */
-    private static final String USER_AGENT = "Mozilla/5.0";
-
-    private static final int TIMEOUT_MS = 5000;
+    private static volatile String holidayApiUrl =
+            "https://timor.tech/api/holiday/year/%d";
+    private static volatile String userAgent = "Mozilla/5.0";
+    private static volatile int timeoutMs = 5_000;
 
     private static final Map<Integer, Map<LocalDate, HolidayInfo>> CACHE = new ConcurrentHashMap<>();
 
@@ -62,6 +56,21 @@ public final class DateUtils {
     private static volatile HolidayLoader holidayLoader = DateUtils::fetchFromTimor;
 
     private DateUtils() {
+    }
+
+    public static void configure(
+            com.md.agentplatform.server.config.PlatformRuntimeProperties.Workday config) {
+        if (config == null) {
+            return;
+        }
+        if (config.getHolidayApiUrl() != null && !config.getHolidayApiUrl().isBlank()) {
+            holidayApiUrl = config.getHolidayApiUrl().trim();
+        }
+        if (config.getUserAgent() != null && !config.getUserAgent().isBlank()) {
+            userAgent = config.getUserAgent().trim();
+        }
+        timeoutMs = Math.max(100, config.getTimeoutMs());
+        CACHE.clear();
     }
 
     // ============================ 对外方法 ============================
@@ -264,15 +273,15 @@ public final class DateUtils {
 
     /** 默认实现：调用 timor.tech 年度接口；失败返回空 Map，由上层回退周末判定。 */
     static Map<LocalDate, HolidayInfo> fetchFromTimor(int year) {
-        String url = String.format(HOLIDAY_API_URL, year);
+        String url = String.format(holidayApiUrl, year);
         try {
             SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-            factory.setConnectTimeout(TIMEOUT_MS);
-            factory.setReadTimeout(TIMEOUT_MS);
+            factory.setConnectTimeout(timeoutMs);
+            factory.setReadTimeout(timeoutMs);
             RestTemplate restTemplate = new RestTemplate(factory);
 
             HttpHeaders headers = new HttpHeaders();
-            headers.set(HttpHeaders.USER_AGENT, USER_AGENT);
+            headers.set(HttpHeaders.USER_AGENT, userAgent);
             headers.setAccept(List.of(MediaType.APPLICATION_JSON));
 
             ResponseEntity<String> response = restTemplate.exchange(

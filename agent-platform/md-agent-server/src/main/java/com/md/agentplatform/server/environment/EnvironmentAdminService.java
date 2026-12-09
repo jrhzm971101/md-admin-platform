@@ -6,6 +6,7 @@ import com.md.agentplatform.model.environment.response.EnvironmentViews.Environm
 import com.md.agentplatform.model.environment.response.EnvironmentViews.EnvironmentRow;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.common.PageQuery;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.BoundGroup;
 import com.md.agentplatform.model.environment.response.EnvironmentViews.BoundInstance;
 import com.md.agentplatform.model.environment.request.EnvironmentGroupSaveRequest;
@@ -76,14 +77,20 @@ public class EnvironmentAdminService {
 
     private static final List<String> VALUE_TYPES = List.of("STRING", "INT", "BOOL");
 
-    private static final int MAX_VALUE = 4096;
-
     private final EnvironmentStore store;
     private final EnvironmentCatalog catalog;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     public EnvironmentAdminService(EnvironmentStore store, EnvironmentCatalog catalog) {
+        this(store, catalog, new PlatformRuntimeProperties());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public EnvironmentAdminService(EnvironmentStore store, EnvironmentCatalog catalog,
+                                   PlatformRuntimeProperties runtimeProperties) {
         this.store = store;
         this.catalog = catalog;
+        this.runtimeProperties = runtimeProperties;
     }
 
     // ==================================================================================
@@ -558,8 +565,10 @@ public class EnvironmentAdminService {
             if (value.isEmpty()) {
                 continue;
             }
-            if (value.length() > MAX_VALUE) {
-                violations.add(groupCode + "." + keyCode + " 超长（上限 " + MAX_VALUE + " 字符）");
+            int maxValueChars = runtimeProperties.getEnvironment().getMaxValueChars();
+            if (value.length() > maxValueChars) {
+                violations.add(groupCode + "." + keyCode + " 超长（上限 "
+                        + maxValueChars + " 字符）");
                 continue;
             }
             validateValueType(groupCode, declared, value, violations);

@@ -51,7 +51,7 @@ public class StatelessHttpMcpClient extends McpClientWrapper {
         super(name);
         this.url = url;
         this.headers = headers == null ? Map.of() : Map.copyOf(headers);
-        this.timeout = timeout == null ? Duration.ofSeconds(60) : timeout;
+        this.timeout = java.util.Objects.requireNonNull(timeout, "timeout");
         this.http = HttpClient.newBuilder()
                 .connectTimeout(this.timeout)
                 .followRedirects(HttpClient.Redirect.NORMAL)

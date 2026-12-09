@@ -46,6 +46,9 @@ public class NineDataProperties {
     /** 首次重试等待毫秒数，后续按 2 倍指数退避。 */
     private long retryBackoffMs = 500;
 
+    /** 单次指数退避上限，避免异常配置把请求拖死。 */
+    private long maxRetryBackoffMs = 30_000;
+
     public String getSource() {
         return source;
     }
@@ -100,5 +103,13 @@ public class NineDataProperties {
 
     public void setRetryBackoffMs(long retryBackoffMs) {
         this.retryBackoffMs = retryBackoffMs;
+    }
+
+    public long getMaxRetryBackoffMs() {
+        return maxRetryBackoffMs;
+    }
+
+    public void setMaxRetryBackoffMs(long maxRetryBackoffMs) {
+        this.maxRetryBackoffMs = maxRetryBackoffMs;
     }
 }

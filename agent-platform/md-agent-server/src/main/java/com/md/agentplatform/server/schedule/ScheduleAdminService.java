@@ -9,6 +9,7 @@ import com.md.agentplatform.model.schedule.response.AgentScheduleValidationView;
 import com.md.agentplatform.model.schedule.response.AgentScheduleView;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.schedule.store.ScheduleMapper;
@@ -46,6 +47,7 @@ public class ScheduleAdminService {
     private final AgentDefinitionResolver agentDefinitions;
     private final ControlPlaneStore controlPlaneStore;
     private final ScheduleExecutionService executionService;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     public ScheduleAdminService(
             ScheduleMapper scheduleMapper,
@@ -53,13 +55,15 @@ public class ScheduleAdminService {
             QuartzScheduleBackend quartz,
             AgentDefinitionResolver agentDefinitions,
             ControlPlaneStore controlPlaneStore,
-            ScheduleExecutionService executionService) {
+            ScheduleExecutionService executionService,
+            PlatformRuntimeProperties runtimeProperties) {
         this.scheduleMapper = scheduleMapper;
         this.runMapper = runMapper;
         this.quartz = quartz;
         this.agentDefinitions = agentDefinitions;
         this.controlPlaneStore = controlPlaneStore;
         this.executionService = executionService;
+        this.runtimeProperties = runtimeProperties;
     }
 
     public List<AgentScheduleView> list(String keyword, String state, String agentName) {
@@ -415,7 +419,7 @@ public class ScheduleAdminService {
         entity.setConcurrencyPolicy(upper(request.concurrencyPolicy(), "SKIP"));
         entity.setSessionPolicy(upper(request.sessionPolicy(), "SAME_DAY"));
         entity.setRunTimeoutMs(request.runTimeoutMs() == null
-                ? ScheduleConstants.DEFAULT_TIMEOUT_MS : request.runTimeoutMs());
+                ? runtimeProperties.getSchedule().getDefaultTimeoutMs() : request.runTimeoutMs());
     }
 
     private void validateEntity(AgentScheduleEntity entity) {
@@ -452,13 +456,15 @@ public class ScheduleAdminService {
             }
         } else if ("FIXED_RATE".equals(entity.getScheduleMode())) {
             if (entity.getFixedRateMs() == null
-                    || entity.getFixedRateMs() < ScheduleConstants.MIN_INTERVAL_MS) {
-                violations.add("固定频率不能小于 60000 毫秒");
+                    || entity.getFixedRateMs() < runtimeProperties.getSchedule().getMinIntervalMs()) {
+                violations.add("固定频率不能小于 "
+                        + runtimeProperties.getSchedule().getMinIntervalMs() + " 毫秒");
             }
         } else if ("FIXED_DELAY".equals(entity.getScheduleMode())) {
             if (entity.getFixedDelayMs() == null
-                    || entity.getFixedDelayMs() < ScheduleConstants.MIN_INTERVAL_MS) {
-                violations.add("固定延迟不能小于 60000 毫秒");
+                    || entity.getFixedDelayMs() < runtimeProperties.getSchedule().getMinIntervalMs()) {
+                violations.add("固定延迟不能小于 "
+                        + runtimeProperties.getSchedule().getMinIntervalMs() + " 毫秒");
             }
         }
         try {
@@ -485,15 +491,15 @@ public class ScheduleAdminService {
     private void ensureQuota(String actor, String agentName) {
         long count = scheduleMapper.selectCount(Wrappers.<AgentScheduleEntity>lambdaQuery()
                 .eq(AgentScheduleEntity::getCreatedBy, actor));
-        if (count >= ScheduleConstants.MAX_SCHEDULES_PER_ACTOR) {
+        if (count >= runtimeProperties.getSchedule().getMaxPerActor()) {
             throw new IllegalStateException("个人定时任务数量已达到上限 "
-                    + ScheduleConstants.MAX_SCHEDULES_PER_ACTOR);
+                    + runtimeProperties.getSchedule().getMaxPerActor());
         }
         long agentCount = scheduleMapper.selectCount(Wrappers.<AgentScheduleEntity>lambdaQuery()
                 .eq(AgentScheduleEntity::getAgentName, agentName));
-        if (agentCount >= ScheduleConstants.MAX_SCHEDULES_PER_AGENT) {
+        if (agentCount >= runtimeProperties.getSchedule().getMaxPerAgent()) {
             throw new IllegalStateException("该 Agent 的定时任务数量已达到上限 "
-                    + ScheduleConstants.MAX_SCHEDULES_PER_AGENT);
+                    + runtimeProperties.getSchedule().getMaxPerAgent());
         }
     }
 

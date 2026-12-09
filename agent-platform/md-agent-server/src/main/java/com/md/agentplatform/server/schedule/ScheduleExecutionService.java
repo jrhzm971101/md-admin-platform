@@ -7,6 +7,7 @@ import com.md.agentplatform.model.schedule.response.AgentScheduleRunPage;
 import com.md.agentplatform.model.schedule.response.AgentScheduleRunView;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 import com.md.agentplatform.server.runtime.RunAlreadyActiveException;
@@ -47,14 +48,13 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ScheduleExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(ScheduleExecutionService.class);
-    private static final int OUTPUT_PREVIEW_LIMIT = 4_000;
-
     private final ScheduleMapper scheduleMapper;
     private final ScheduleRunMapper runMapper;
     private final ObjectProvider<AgentManager> agentManagerProvider;
     private final ControlPlaneStore controlPlaneStore;
     private final AgentRunExecutionStore executionStore;
     private final QuartzScheduleBackend quartz;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     public ScheduleExecutionService(
             ScheduleMapper scheduleMapper,
@@ -62,13 +62,15 @@ public class ScheduleExecutionService {
             ObjectProvider<AgentManager> agentManagerProvider,
             ControlPlaneStore controlPlaneStore,
             AgentRunExecutionStore executionStore,
-            QuartzScheduleBackend quartz) {
+            QuartzScheduleBackend quartz,
+            PlatformRuntimeProperties runtimeProperties) {
         this.scheduleMapper = scheduleMapper;
         this.runMapper = runMapper;
         this.agentManagerProvider = agentManagerProvider;
         this.controlPlaneStore = controlPlaneStore;
         this.executionStore = executionStore;
         this.quartz = quartz;
+        this.runtimeProperties = runtimeProperties;
     }
 
     public void executeScheduled(String scheduleKey, long fireAtMs) {
@@ -243,7 +245,8 @@ public class ScheduleExecutionService {
         for (AgentScheduleRunEntity run : running) {
             AgentScheduleEntity schedule = scheduleMapper.selectById(run.getScheduleKey());
             long timeout = schedule == null || schedule.getRunTimeoutMs() == null
-                    ? ScheduleConstants.DEFAULT_TIMEOUT_MS : schedule.getRunTimeoutMs();
+                    ? runtimeProperties.getSchedule().getDefaultTimeoutMs()
+                    : schedule.getRunTimeoutMs();
             if (run.getStartedAtMs() != null
                     && run.getStartedAtMs() + timeout + 60_000L < now) {
                 finish(run, "ORPHANED", "RUN_ORPHANED", "执行进程失联或超过租约时间", null);
@@ -337,12 +340,12 @@ public class ScheduleExecutionService {
         return run;
     }
 
-    private static String preview(String text) {
+    private String preview(String text) {
         if (text == null) {
             return null;
         }
-        return text.length() <= OUTPUT_PREVIEW_LIMIT
-                ? text : text.substring(0, OUTPUT_PREVIEW_LIMIT) + "…";
+        int limit = runtimeProperties.getSchedule().getOutputPreviewChars();
+        return text.length() <= limit ? text : text.substring(0, limit) + "…";
     }
 
     private static String formatTime(long epochMs, String zoneId) {

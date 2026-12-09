@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.config.EnvironmentProperties;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -33,18 +34,16 @@ public class MySqlTool {
 
     private static final Logger logger = LoggerFactory.getLogger(MySqlTool.class);
 
-    private static final int DEFAULT_MAX_ROWS = 200;
-    private static final int HARD_MAX_ROWS = 5000;
-    private static final int DEFAULT_TIMEOUT_SECONDS = 30;
-    private static final int HARD_TIMEOUT_SECONDS = 300;
-
     private final EnvironmentRegistry environmentRegistry;
     private final MySqlClient client;
+    private final PlatformRuntimeProperties runtimeProperties;
 
     @Autowired
-    public MySqlTool(EnvironmentRegistry environmentRegistry, MySqlClient client) {
+    public MySqlTool(EnvironmentRegistry environmentRegistry, MySqlClient client,
+                     PlatformRuntimeProperties runtimeProperties) {
         this.environmentRegistry = environmentRegistry;
         this.client = client;
+        this.runtimeProperties = runtimeProperties;
     }
 
     @Tool(
@@ -392,31 +391,35 @@ public class MySqlTool {
     }
 
     private int resolveLimit(Integer requested, MySqlTarget target) {
+        int hardMaxRows = runtimeProperties.getTools().getMysql().getHardMaxRows();
         if (requested != null && requested > 0) {
-            return Math.min(requested, HARD_MAX_ROWS);
+            return Math.min(requested, hardMaxRows);
         }
-        return target.maxRows();
+        return Math.min(target.maxRows(), hardMaxRows);
     }
 
     private int resolveTimeout(Integer requested, MySqlTarget target) {
+        int hardTimeoutSeconds = runtimeProperties.getTools().getMysql().getHardTimeoutSeconds();
         if (requested != null && requested > 0) {
-            return Math.min(requested, HARD_TIMEOUT_SECONDS);
+            return Math.min(requested, hardTimeoutSeconds);
         }
-        return target.queryTimeoutSeconds();
+        return Math.min(target.queryTimeoutSeconds(), hardTimeoutSeconds);
     }
 
-    private static int normalizeLimit(Integer configured) {
+    private int normalizeLimit(Integer configured) {
+        PlatformRuntimeProperties.MySql config = runtimeProperties.getTools().getMysql();
         if (configured == null || configured <= 0) {
-            return DEFAULT_MAX_ROWS;
+            return config.getDefaultRows();
         }
-        return Math.min(configured, HARD_MAX_ROWS);
+        return Math.min(configured, config.getHardMaxRows());
     }
 
-    private static int normalizeTimeout(Integer configured) {
+    private int normalizeTimeout(Integer configured) {
+        PlatformRuntimeProperties.MySql config = runtimeProperties.getTools().getMysql();
         if (configured == null || configured <= 0) {
-            return DEFAULT_TIMEOUT_SECONDS;
+            return config.getDefaultTimeoutSeconds();
         }
-        return Math.min(configured, HARD_TIMEOUT_SECONDS);
+        return Math.min(configured, config.getHardTimeoutSeconds());
     }
 
     private static ObjectNode baseResult(String tool, Context context) {

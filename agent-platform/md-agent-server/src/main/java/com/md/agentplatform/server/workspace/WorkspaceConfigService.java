@@ -10,6 +10,7 @@ import com.md.agentplatform.model.workspace.response.WorkspaceConfigViews;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
 import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
@@ -46,9 +47,6 @@ import java.util.stream.Stream;
 public class WorkspaceConfigService {
 
     public static final String EFFECTIVE_AT_NEXT_CALL = "NEXT_AGENT_CALL";
-    private static final int MAX_READ_BYTES = 2 * 1024 * 1024;
-    private static final int MAX_DIFF_LINES = 4_000;
-    private static final int MAX_CONFIG_PATH_CHARS = 384;
     private static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
     private static final Set<String> TEXT_EXTENSIONS = Set.of(
             ".md", ".txt", ".json", ".yaml", ".yml", ".xml", ".csv", ".properties");
@@ -58,6 +56,7 @@ public class WorkspaceConfigService {
     private final WorkspacePathGuard pathGuard;
     private final AgentPlatformProperties platformProperties;
     private final SandboxProperties sandboxProperties;
+    private final PlatformRuntimeProperties runtimeProperties;
     private final ObjectProvider<WorkspaceObjectStore> objectStoreProvider;
 
     public WorkspaceConfigService(
@@ -66,12 +65,14 @@ public class WorkspaceConfigService {
             WorkspacePathGuard pathGuard,
             AgentPlatformProperties platformProperties,
             SandboxProperties sandboxProperties,
+            PlatformRuntimeProperties runtimeProperties,
             ObjectProvider<WorkspaceObjectStore> objectStoreProvider) {
         this.mapper = mapper;
         this.agentWorkspaceMapper = agentWorkspaceMapper;
         this.pathGuard = pathGuard;
         this.platformProperties = platformProperties;
         this.sandboxProperties = sandboxProperties;
+        this.runtimeProperties = runtimeProperties;
         this.objectStoreProvider = objectStoreProvider;
     }
 
@@ -209,7 +210,7 @@ public class WorkspaceConfigService {
             throw new WorkspaceConfigException(
                     WorkspaceConfigException.Kind.NOT_FOUND, "配置文件不存在: " + path);
         }
-        if (value(file.getSizeBytes()) > MAX_READ_BYTES) {
+        if (value(file.getSizeBytes()) > maxConfigBytes()) {
             throw new WorkspaceConfigException(
                     WorkspaceConfigException.Kind.INVALID, "配置文件超过在线编辑上限: " + path);
         }
@@ -254,9 +255,9 @@ public class WorkspaceConfigService {
                     WorkspaceConfigException.Kind.INVALID, "文件内容不能为 null");
         }
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_READ_BYTES) {
+        if (bytes.length > maxConfigBytes()) {
             throw new WorkspaceConfigException(
-                    WorkspaceConfigException.Kind.INVALID, "配置文件超过 2 MiB 上限");
+                    WorkspaceConfigException.Kind.INVALID, "配置文件超过在线编辑上限");
         }
 
         long now = System.currentTimeMillis();
@@ -353,7 +354,9 @@ public class WorkspaceConfigService {
         Scope scope = scope(agentName, scopeType, scopeId);
         String path = normalizeFile(rawPath);
         pathGuard.assertManaged(path);
-        int size = Math.max(1, Math.min(limit <= 0 ? 50 : limit, 200));
+        int defaultLimit = runtimeProperties.getWorkspace().getVersionDefaultLimit();
+        int maxLimit = runtimeProperties.getWorkspace().getVersionMaxLimit();
+        int size = Math.max(1, Math.min(limit <= 0 ? defaultLimit : limit, maxLimit));
         return mapper.listVersions(agentName, scope.type().name(), scope.id(), path, size).stream()
                 .map(row -> new WorkspaceConfigViews.VersionRow(
                         row.getVersionId(), row.getLogicalPath(), value(row.getRevision()),
@@ -419,7 +422,9 @@ public class WorkspaceConfigService {
         }
         String fromContent = versionContent(from);
         String toContent = versionContent(to);
-        DiffResult diff = lineDiff(fromContent, toContent);
+        DiffResult diff = lineDiff(
+                fromContent, toContent,
+                runtimeProperties.getWorkspace().getConfigDiffLines());
         return new WorkspaceConfigViews.DiffView(
                 path, fromVersionId, toVersionId, fromContent, toContent,
                 diff.added(), diff.removed(), diff.lines());
@@ -551,9 +556,9 @@ public class WorkspaceConfigService {
             String path = root.relativize(candidate).toString().replace('\\', '/');
             try {
                 byte[] bytes = Files.readAllBytes(candidate);
-                if (bytes.length > MAX_READ_BYTES) {
+                if (bytes.length > maxConfigBytes()) {
                     skipped++;
-                    warnings.add("跳过超过 2 MiB 的文件: " + path);
+                    warnings.add("跳过超过在线编辑上限的文件: " + path);
                     continue;
                 }
                 if (!dryRun) {
@@ -683,11 +688,12 @@ public class WorkspaceConfigService {
         return pathGuard.validate(rawPath);
     }
 
-    private static void requirePathLength(String path) {
-        if (path.length() > MAX_CONFIG_PATH_CHARS) {
+    private void requirePathLength(String path) {
+        int maxChars = runtimeProperties.getWorkspace().getConfigPathChars();
+        if (path.length() > maxChars) {
             throw new WorkspaceConfigException(
                     WorkspaceConfigException.Kind.INVALID,
-                    "配置文件逻辑路径不能超过 " + MAX_CONFIG_PATH_CHARS + " 个字符");
+                    "配置文件逻辑路径不能超过 " + maxChars + " 个字符");
         }
     }
 
@@ -733,10 +739,10 @@ public class WorkspaceConfigService {
         return new String(store().get(version.getObjectKey()), StandardCharsets.UTF_8);
     }
 
-    private static DiffResult lineDiff(String from, String to) {
+    private static DiffResult lineDiff(String from, String to, int maxDiffLines) {
         List<String> left = List.of(from.split("\\R", -1));
         List<String> right = List.of(to.split("\\R", -1));
-        if (left.size() > MAX_DIFF_LINES || right.size() > MAX_DIFF_LINES) {
+        if (left.size() > maxDiffLines || right.size() > maxDiffLines) {
             return new DiffResult(0, 0, List.of("文件行数过多，未生成逐行 diff"));
         }
         int[][] lcs = new int[left.size() + 1][right.size() + 1];
@@ -816,6 +822,10 @@ public class WorkspaceConfigService {
 
     private static String shellQuote(String value) {
         return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    private int maxConfigBytes() {
+        return runtimeProperties.getWorkspace().getConfigReadBytes();
     }
 
     private record Scope(WorkspaceConfigScope type, String id) {

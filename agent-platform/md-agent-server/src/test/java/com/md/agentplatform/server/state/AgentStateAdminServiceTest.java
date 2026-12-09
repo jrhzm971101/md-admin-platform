@@ -8,6 +8,7 @@ import com.md.agentplatform.model.state.response.StateTableRow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +51,8 @@ class AgentStateAdminServiceTest {
         mapper = mock(AgentStateMapper.class);
         AgentPlatformProperties properties = new AgentPlatformProperties();
         properties.setStateStoreDatabase("md_agent_state");
-        service = new AgentStateAdminService(mapper, properties, new ObjectMapper());
+        service = new AgentStateAdminService(
+                mapper, properties, new PlatformRuntimeProperties(), new ObjectMapper());
     }
 
     // ==================== 守卫 ====================

@@ -11,6 +11,11 @@
 
 State：REACT 只守边界，HARNESS 官方收敛。
 Workspace：Sandbox 负责运行、TOS 负责快照；本地环境直接使用宿主机文件系统。
+
+运行阈值统一由 `agent-platform.runtime` 配置，包括工作区读写上限、状态回放限制、
+上下文默认值、工具返回边界和渠道超时。配置不能突破代码中的路径、SQL 标识符、
+供应商协议大小等安全边界。完整清单见
+[运行参数配置化审计](../operations/configuration-hardcoding-audit-2026-12-09.md)。
 MySQL 只保存状态和元数据，不再保存工作区文件正文。
 ```
 
@@ -161,8 +166,8 @@ LOCAL 模式（Sandbox 关闭）：
 ```text
 页面 CRUD
   -> /api/workspace/file
-  -> Harness AbstractFilesystem
-  -> 宿主机 workspace/harness/<agent>
+  -> 本地文件系统直连
+  -> <agent workspace>/<userId>
 ```
 
 没有第二份 MySQL 文件副本，也没有 TOS 配置 revision。页面保存结果就是文件的实际内容。

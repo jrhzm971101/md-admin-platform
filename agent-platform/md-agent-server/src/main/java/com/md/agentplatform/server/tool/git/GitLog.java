@@ -6,6 +6,7 @@ import com.md.agentplatform.server.agent.PlatformTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -31,10 +32,6 @@ import java.util.Locale;
 @PlatformTool
 public class GitLog extends AbstractGitlabTool {
 
-    private static final int DEFAULT_MAX_COUNT = 50;
-    private static final int HARD_MAX_COUNT = 1000;
-    private static final int MAX_PAGES = 50;
-    private static final int MAX_MESSAGE_CHARS = 4000;
     private static final DateTimeFormatter GIT_TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z");
 
@@ -58,7 +55,7 @@ public class GitLog extends AbstractGitlabTool {
                     - author: 按作者姓名/邮箱子串过滤（选填，本地过滤）
                     - keyword: 按提交标题/正文关键字过滤（选填，本地过滤）
                     - since / until: 时间范围，格式 yyyy-MM-dd 或 yyyy-MM-dd HH:mm:ss
-                    - maxCount: 返回条数上限（默认 50，最大 1000）
+                    - maxCount: 返回条数上限（默认值与硬上限由平台配置）
                     - skip: 跳过前 N 条（选填，默认 0）
                     - noMerges: 排除合并提交（选填，默认 false）
 
@@ -82,7 +79,7 @@ public class GitLog extends AbstractGitlabTool {
             @ToolParam(name = "keyword", description = "按提交标题/正文关键字过滤（选填）") String keyword,
             @ToolParam(name = "since", description = "起始时间（选填），yyyy-MM-dd 或 yyyy-MM-dd HH:mm:ss") String since,
             @ToolParam(name = "until", description = "结束时间（选填），yyyy-MM-dd 或 yyyy-MM-dd HH:mm:ss") String until,
-            @ToolParam(name = "maxCount", description = "返回条数上限（默认 50，最大 1000）") String maxCount,
+            @ToolParam(name = "maxCount", description = "返回条数上限（默认值与硬上限由平台配置）") String maxCount,
             @ToolParam(name = "skip", description = "跳过前 N 条（默认 0）") String skip,
             @ToolParam(name = "noMerges", description = "是否排除合并提交（默认 false）") String noMerges
     ) {
@@ -100,7 +97,8 @@ public class GitLog extends AbstractGitlabTool {
             return configError;
         }
 
-        int limit = parseInt(maxCount, DEFAULT_MAX_COUNT, 1, HARD_MAX_COUNT);
+        PlatformRuntimeProperties.Git config = runtimeProperties.getTools().getGit();
+        int limit = parseInt(maxCount, config.getLogDefaultCount(), 1, config.getLogHardCount());
         int offset = parseInt(skip, 0, 0, Integer.MAX_VALUE);
         boolean excludeMerges = parseBool(noMerges, false);
         Date from = parseDate(since, false);
@@ -118,9 +116,9 @@ public class GitLog extends AbstractGitlabTool {
             int matched = 0;
             boolean truncated = false;
 
-            for (int page = 1; page <= MAX_PAGES; page++) {
+            for (int page = 1; page <= config.getLogMaxPages(); page++) {
                 List<String> query = new ArrayList<>();
-                query.add("per_page=" + PAGE_SIZE);
+                query.add("per_page=" + pageSize());
                 query.add("page=" + page);
                 if (notBlank(targetRef)) {
                     query.add("ref_name=" + urlEncode(targetRef));
@@ -155,9 +153,9 @@ public class GitLog extends AbstractGitlabTool {
                         truncated = true;
                         break;
                     }
-                    commits.add(toJson(commit, zone));
+                    commits.add(toJson(commit, zone, config.getLogMessageChars()));
                 }
-                if (truncated || array.size() < PAGE_SIZE) {
+                if (truncated || array.size() < pageSize()) {
                     break;
                 }
             }
@@ -222,7 +220,7 @@ public class GitLog extends AbstractGitlabTool {
                 || text(commit, "message").toLowerCase(Locale.ROOT).contains(needle);
     }
 
-    private static ObjectNode toJson(JsonNode commit, ZoneId zone) {
+    private static ObjectNode toJson(JsonNode commit, ZoneId zone, int maxMessageChars) {
         String id = text(commit, "id");
         ObjectNode node = JsonUtil.newObject();
         node.put("commitId", id);
@@ -234,7 +232,7 @@ public class GitLog extends AbstractGitlabTool {
         node.put("committer", text(commit, "committer_name"));
         node.put("commitTime", gitTime(text(commit, "committed_date"), zone));
         node.put("subject", text(commit, "title"));
-        node.put("message", truncate(text(commit, "message"), MAX_MESSAGE_CHARS));
+        node.put("message", truncate(text(commit, "message"), maxMessageChars));
 
         ArrayNode parents = JsonUtil.newArray();
         for (JsonNode parent : commit.path("parent_ids")) {

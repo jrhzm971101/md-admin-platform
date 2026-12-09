@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.nacos;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,24 +45,14 @@ public abstract class AbstractNacosTool {
     @Autowired
     protected EnvironmentRegistry environmentRegistry;
 
+    @Autowired
+    protected PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
+
     /** Nacos 默认分组 */
     protected static final String DEFAULT_GROUP = "DEFAULT_GROUP";
 
-    /** 默认请求超时（毫秒） */
-    protected static final long DEFAULT_TIMEOUT_MS = 5000;
-
-    /** 默认发布超时（毫秒）—— 配置内容可能较大，留更宽的上传时间 */
-    protected static final long DEFAULT_PUBLISH_TIMEOUT_MS = 15000;
-
     private static final String CONFIG_PATH = "/v1/cs/configs";
     private static final String LOGIN_PATH = "/v1/auth/users/login";
-    private static final long DEFAULT_TOKEN_TTL_SECONDS = 3600;
-
-    /** 列表接口单页大小（Nacos 允许的上限） */
-    private static final int CONFIG_LIST_PAGE_SIZE = 500;
-
-    /** 列表工具单次最多返回的配置数，避免超大命名空间撑爆上下文 */
-    private static final int CONFIG_LIST_MAX_ITEMS = 2000;
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -102,7 +93,7 @@ public abstract class AbstractNacosTool {
     }
 
     /**
-     * 查询命名空间下的配置列表；自动翻页聚合，最多返回 {@link #CONFIG_LIST_MAX_ITEMS} 条。
+     * 查询命名空间下的配置列表；自动翻页聚合，最多返回配置规定的条数。
      *
      * <p>{@code dataId} / {@code group} 非空时使用模糊匹配，均为空时返回命名空间下全部配置。
      */
@@ -118,14 +109,16 @@ public abstract class AbstractNacosTool {
 
         while (true) {
             JsonNode root = fetchConfigPage(baseUrl, namespace, token, dataId, group,
-                    pageNo, CONFIG_LIST_PAGE_SIZE, timeoutMs);
+                    pageNo, runtimeProperties.getTools().getNacos().getConfigListPageSize(),
+                    timeoutMs);
             totalCount = root.path("totalCount").asInt(0);
             pagesAvailable = root.path("pagesAvailable").asInt(pageNo);
 
             int pageItemCount = 0;
             for (JsonNode item : root.path("pageItems")) {
                 pageItemCount++;
-                if (items.size() >= CONFIG_LIST_MAX_ITEMS) {
+                if (items.size() >= runtimeProperties.getTools().getNacos()
+                        .getConfigListMaxItems()) {
                     truncated = true;
                     break;
                 }
@@ -258,7 +251,8 @@ public abstract class AbstractNacosTool {
             if (!notBlank(token)) {
                 return null;
             }
-            long ttl = node.path("tokenTtl").asLong(DEFAULT_TOKEN_TTL_SECONDS);
+            long ttl = node.path("tokenTtl").asLong(
+                    runtimeProperties.getTools().getNacos().getTokenTtlSeconds());
             long safeTtlSeconds = Math.max(60, ttl - 60);
             tokenCache.put(cacheKey, new CachedToken(token, System.currentTimeMillis() + safeTtlSeconds * 1000));
             return token;
@@ -278,7 +272,8 @@ public abstract class AbstractNacosTool {
 
     private RestTemplate restTemplate(long timeoutMs) {
         int timeout = timeoutMs > 0 && timeoutMs <= Integer.MAX_VALUE
-                ? (int) timeoutMs : (int) DEFAULT_TIMEOUT_MS;
+                ? (int) timeoutMs
+                : (int) runtimeProperties.getTools().getNacos().getDefaultTimeoutMs();
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(timeout);
         factory.setReadTimeout(timeout);

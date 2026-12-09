@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.workspace.response.WorkspaceRuntimeViews;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -49,7 +50,6 @@ public class WorkspaceRuntimeService {
 
     private static final String MEMORY_FILE = "MEMORY.md";
     private static final String MEMORY_DIR = "memory";
-    private static final int MAX_READ_BYTES = 512 * 1024;
     private static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
     private static final Pattern SESSION_ID = Pattern.compile("[A-Za-z0-9_.:@\\-]{1,255}");
 
@@ -62,6 +62,7 @@ public class WorkspaceRuntimeService {
     private final WorkspaceAdminService workspaceAdmin;
     private final WorkspaceRuntimeMapper runtimeMapper;
     private final SandboxProperties sandboxProperties;
+    private final PlatformRuntimeProperties runtimeProperties;
     private final ObjectProvider<SandboxSnapshotSpec> snapshotSpecProvider;
     private final ObjectMapper objectMapper;
 
@@ -70,6 +71,7 @@ public class WorkspaceRuntimeService {
             WorkspaceAdminService workspaceAdmin,
             WorkspaceRuntimeMapper runtimeMapper,
             SandboxProperties sandboxProperties,
+            PlatformRuntimeProperties runtimeProperties,
             @Qualifier("agentSandboxSnapshotSpec")
             ObjectProvider<SandboxSnapshotSpec> snapshotSpecProvider,
             ObjectMapper objectMapper) {
@@ -77,6 +79,7 @@ public class WorkspaceRuntimeService {
         this.workspaceAdmin = workspaceAdmin;
         this.runtimeMapper = runtimeMapper;
         this.sandboxProperties = sandboxProperties;
+        this.runtimeProperties = runtimeProperties;
         this.snapshotSpecProvider = snapshotSpecProvider;
         this.objectMapper = objectMapper;
     }
@@ -134,7 +137,8 @@ public class WorkspaceRuntimeService {
         if (sandboxProperties.isEnabled()) {
             SnapshotRef snapshot = resolveSnapshot(harness, uid, sid);
             try (InputStream input = snapshot.client().download(snapshot.id())) {
-                ArchiveFile file = readArchiveFile(input, path);
+                ArchiveFile file = readArchiveFile(
+                        input, path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
                 return new WorkspaceRuntimeViews.FileView(
                         agentName, uid, sid, path, file.content(), file.sizeBytes(),
                         file.modifiedAtMs(), "TOS_SNAPSHOT", snapshot.id(),
@@ -240,15 +244,22 @@ public class WorkspaceRuntimeService {
     }
 
     static ArchiveFile readArchiveFile(InputStream input, String wantedPath) throws Exception {
+        return readArchiveFile(
+                input, wantedPath,
+                new PlatformRuntimeProperties.Workspace().getRuntimeReadBytes());
+    }
+
+    private static ArchiveFile readArchiveFile(
+            InputStream input, String wantedPath, int maxReadBytes) throws Exception {
         try (TarArchiveInputStream tar = new TarArchiveInputStream(input)) {
             TarArchiveEntry entry;
             while ((entry = tar.getNextTarEntry()) != null) {
                 if (!entry.isFile() || !wantedPath.equals(archivePath(entry.getName()))) {
                     continue;
                 }
-                byte[] all = tar.readNBytes(MAX_READ_BYTES + 1);
-                boolean truncated = all.length > MAX_READ_BYTES;
-                int length = Math.min(all.length, MAX_READ_BYTES);
+                byte[] all = tar.readNBytes(maxReadBytes + 1);
+                boolean truncated = all.length > maxReadBytes;
+                int length = Math.min(all.length, maxReadBytes);
                 return new ArchiveFile(
                         new String(all, 0, length, StandardCharsets.UTF_8),
                         entry.getSize() >= 0 ? entry.getSize() : all.length,

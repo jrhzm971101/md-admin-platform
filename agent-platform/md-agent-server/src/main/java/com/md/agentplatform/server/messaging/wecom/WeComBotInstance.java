@@ -2,6 +2,7 @@ package com.md.agentplatform.server.messaging.wecom;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.messaging.BotInstance;
 import com.md.agentplatform.server.messaging.BotPlatform;
 import com.md.agentplatform.server.messaging.InboundMessage;
@@ -31,18 +32,13 @@ import java.util.concurrent.atomic.AtomicLong;
 public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
 
     private static final Logger log = LoggerFactory.getLogger(WeComBotInstance.class);
-    private static final String WS_URL = "wss://openws.work.weixin.qq.com";
-    private static final int HEARTBEAT_SEC = 30;
-    private static final int PONG_TIMEOUT_SEC = 90;
-    private static final int RECONNECT_MIN_SEC = 2;
-    private static final int RECONNECT_MAX_SEC = 30;
-
     private final String name;
     private final WeComBotCredentials config;
     private final InboundMessageHandler handler;
 
     /** 订阅状态发生变化（成功/失败）时的健康上报回调，由 {@code BotInstanceManager} 注入，可为 null。 */
     private final Runnable onHealthChange;
+    private final PlatformRuntimeProperties.WeComBot runtime;
 
     private final OkHttpClient okHttpClient = new OkHttpClient.Builder()
             .pingInterval(0, TimeUnit.SECONDS)
@@ -54,18 +50,21 @@ public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
     private volatile boolean subscribed;
     private volatile CountDownLatch closeLatch = new CountDownLatch(1);
     private final AtomicLong lastPong = new AtomicLong(System.currentTimeMillis());
-    private volatile int backoff = RECONNECT_MIN_SEC;
+    private volatile int backoff;
 
     private final ExecutorService sender;
     private final ExecutorService worker;
     private ScheduledExecutorService heartbeat;
 
     public WeComBotInstance(String name, WeComBotCredentials config,
-                            InboundMessageHandler handler, Runnable onHealthChange) {
+                            InboundMessageHandler handler, Runnable onHealthChange,
+                            PlatformRuntimeProperties runtimeProperties) {
         this.name = name;
         this.config = config;
         this.handler = handler;
         this.onHealthChange = onHealthChange;
+        this.runtime = runtimeProperties.getMessaging().getWecomBot();
+        this.backoff = reconnectMinSeconds();
         this.sender = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "wecom-sender-" + name); t.setDaemon(true); return t;
         });
@@ -143,17 +142,19 @@ public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
                     try { this.client.close(); } catch (Exception ignored) {}
                     sleep(2);
                 }
-                WorkWxWsClient c = new WorkWxWsClient(okHttpClient, WS_URL, this);
-                if (!c.connectBlocking(30, TimeUnit.SECONDS)) {
+                WorkWxWsClient c = new WorkWxWsClient(
+                        okHttpClient, runtime.getWsUrl(), this, runtime);
+                if (!c.connectBlocking(
+                        Math.max(1, runtime.getConnectTimeout().toSeconds()), TimeUnit.SECONDS)) {
                     log.error("[{}] 连接失败! {}s 后重试 (退避={}s)", name, backoff, backoff);
                     if (running) {
                         sleep(backoff);
                     }
-                    backoff = Math.min(backoff * 2, RECONNECT_MAX_SEC);
+                    backoff = Math.min(backoff * 2, reconnectMaxSeconds());
                     continue;
                 }
                 this.client = c;
-                backoff = RECONNECT_MIN_SEC;
+                backoff = reconnectMinSeconds();
                 log.info("[{}] WS 连接成功", name);
                 closeLatch.await();
             } catch (InterruptedException e) {
@@ -165,7 +166,10 @@ public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
                 }
                 log.error("[{}] 连接异常，{}s 后重试: {}", name, backoff, e.getMessage(), e);
             }
-            if (running) { sleep(backoff); backoff = Math.min(backoff * 2, RECONNECT_MAX_SEC); }
+            if (running) {
+                sleep(backoff);
+                backoff = Math.min(backoff * 2, reconnectMaxSeconds());
+            }
         }
         log.info("[{}] Connect loop ended", name);
     }
@@ -307,6 +311,7 @@ public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
         heartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "wecom-heartbeat-" + name); t.setDaemon(true); return t;
         });
+        long heartbeatSeconds = Math.max(1, runtime.getHeartbeat().toSeconds());
         heartbeat.scheduleAtFixedRate(() -> {
             submitSend(() -> {
                 WorkWxWsClient c = this.client;
@@ -314,11 +319,12 @@ public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
                     c.sendPing();
                 }
             });
-            if (System.currentTimeMillis() - lastPong.get() > PONG_TIMEOUT_SEC * 1000L) {
-                log.warn("[{}] No pong for {}s — reconnecting", name, PONG_TIMEOUT_SEC);
+            long pongTimeoutSeconds = Math.max(1, runtime.getPongTimeout().toSeconds());
+            if (System.currentTimeMillis() - lastPong.get() > pongTimeoutSeconds * 1000L) {
+                log.warn("[{}] No pong for {}s — reconnecting", name, pongTimeoutSeconds);
                 if (client != null) try { client.close(); } catch (Exception ignored) {}
             }
-        }, HEARTBEAT_SEC, HEARTBEAT_SEC, TimeUnit.SECONDS);
+        }, heartbeatSeconds, heartbeatSeconds, TimeUnit.SECONDS);
     }
 
     private void stopHeartbeat() {
@@ -330,6 +336,14 @@ public class WeComBotInstance implements BotInstance, WorkWxWsClient.Listener {
     }
 
     // ==================== 工具方法 ====================
+
+    private int reconnectMinSeconds() {
+        return Math.max(1, (int) runtime.getReconnectMin().toSeconds());
+    }
+
+    private int reconnectMaxSeconds() {
+        return Math.max(reconnectMinSeconds(), (int) runtime.getReconnectMax().toSeconds());
+    }
 
     private static String getReqId(JsonNode msg) {
         if (msg.has("headers") && msg.get("headers").has("req_id")) {

@@ -29,7 +29,7 @@ public class GetSingleConfig extends AbstractNacosTool {
                     - environment: 环境名（必填），如 cameroon-uat，连接信息从环境目录解析
                     - dataId: 配置 Data ID（必填），如 lms-backend
                     - group: 配置分组（选填，默认 DEFAULT_GROUP）
-                    - timeoutMs: 查询超时毫秒数（选填，默认 5000）
+                    - timeoutMs: 查询超时毫秒数（选填，默认值由平台配置）
 
                     命名空间固定取环境目录 nacos.namespace，无需传参（留空表示 public）。
 
@@ -40,7 +40,7 @@ public class GetSingleConfig extends AbstractNacosTool {
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
             @ToolParam(name = "dataId", description = "配置 Data ID（必填），如 lms-backend") String dataId,
             @ToolParam(name = "group", description = "配置分组（选填，默认 DEFAULT_GROUP）") String group,
-            @ToolParam(name = "timeoutMs", description = "查询超时毫秒数（选填，默认 5000）") String timeoutMs
+            @ToolParam(name = "timeoutMs", description = "查询超时毫秒数（选填，默认值由平台配置）") String timeoutMs
     ) {
         logger.info("get-nacos-config called, environment:{}, dataId:{}, group:{}", environment, dataId, group);
 
@@ -78,6 +78,6 @@ public class GetSingleConfig extends AbstractNacosTool {
                 // 解析失败走默认值
             }
         }
-        return DEFAULT_TIMEOUT_MS;
+        return runtimeProperties.getTools().getNacos().getDefaultTimeoutMs();
     }
 }

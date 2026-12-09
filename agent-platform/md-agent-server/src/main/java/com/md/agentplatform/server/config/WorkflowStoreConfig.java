@@ -36,7 +36,9 @@ public class WorkflowStoreConfig {
     /** 工作流运行记录存储：run 主表 + node 明细表。 */
     @Bean
     public WorkflowRunStore workflowRunStore(WorkflowRunMapper runMapper,
-                                             WorkflowRunNodeMapper nodeMapper) {
-        return new MyBatisWorkflowRunStore(runMapper, nodeMapper);
+                                             WorkflowRunNodeMapper nodeMapper,
+                                             PlatformRuntimeProperties runtimeProperties) {
+        return new MyBatisWorkflowRunStore(
+                runMapper, nodeMapper, runtimeProperties.getTrace().getRecentWorkflowRuns());
     }
 }

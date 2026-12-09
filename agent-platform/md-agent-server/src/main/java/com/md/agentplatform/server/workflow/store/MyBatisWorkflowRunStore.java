@@ -23,14 +23,21 @@ public class MyBatisWorkflowRunStore implements WorkflowRunStore {
      * <p>接口层的参数已经被控制器夹过一次，这里再兜一次底：本类是 public 的，
      * 将来别处直接调用时不该因为忘了传 limit 就把整张表捞出来。
      */
-    private static final int MAX_RECENT = 200;
-
     private final WorkflowRunMapper runMapper;
     private final WorkflowRunNodeMapper nodeMapper;
+    private final int maxRecent;
 
     public MyBatisWorkflowRunStore(WorkflowRunMapper runMapper, WorkflowRunNodeMapper nodeMapper) {
+        this(runMapper, nodeMapper,
+                new com.md.agentplatform.server.config.PlatformRuntimeProperties()
+                        .getTrace().getRecentWorkflowRuns());
+    }
+
+    public MyBatisWorkflowRunStore(WorkflowRunMapper runMapper,
+                                   WorkflowRunNodeMapper nodeMapper, int maxRecent) {
         this.runMapper = runMapper;
         this.nodeMapper = nodeMapper;
+        this.maxRecent = Math.max(1, maxRecent);
     }
 
     @Override
@@ -59,7 +66,7 @@ public class MyBatisWorkflowRunStore implements WorkflowRunStore {
 
     @Override
     public List<WorkflowRunEntity> findRecent(String workflowKey, int limit, int offset) {
-        int capped = limit <= 0 ? 20 : Math.min(limit, MAX_RECENT);
+        int capped = limit <= 0 ? 20 : Math.min(limit, maxRecent);
         int safeOffset = Math.max(0, offset);
         return runMapper.selectList(Wrappers.<WorkflowRunEntity>lambdaQuery()
                 .eq(WorkflowRunEntity::getWorkflowKey, workflowKey)

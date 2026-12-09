@@ -1,7 +1,9 @@
 package com.md.agentplatform.server.tool.mysql;
 
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
@@ -34,19 +36,26 @@ public class JdbcMySqlClient implements MySqlClient {
     private static final Set<String> SYSTEM_DATABASES = Set.of(
             "information_schema", "mysql", "performance_schema", "sys");
 
-    private static final int DEFAULT_METADATA_LIMIT = 1000;
-    private static final int HARD_LIMIT = 5000;
-    private static final int DEFAULT_TIMEOUT_SECONDS = 30;
-    private static final int MAX_TIMEOUT_SECONDS = 300;
-
     private final ConnectionFactory connectionFactory;
+    private final PlatformRuntimeProperties runtimeProperties;
+
+    @Autowired
+    public JdbcMySqlClient(PlatformRuntimeProperties runtimeProperties) {
+        this(DriverManager::getConnection, runtimeProperties);
+    }
 
     public JdbcMySqlClient() {
-        this(DriverManager::getConnection);
+        this(DriverManager::getConnection, new PlatformRuntimeProperties());
     }
 
     JdbcMySqlClient(ConnectionFactory connectionFactory) {
+        this(connectionFactory, new PlatformRuntimeProperties());
+    }
+
+    JdbcMySqlClient(ConnectionFactory connectionFactory,
+                    PlatformRuntimeProperties runtimeProperties) {
         this.connectionFactory = connectionFactory;
+        this.runtimeProperties = runtimeProperties;
     }
 
     @Override
@@ -287,8 +296,12 @@ public class JdbcMySqlClient implements MySqlClient {
         Properties properties = new Properties();
         properties.setProperty("user", nullToEmpty(target.username()));
         properties.setProperty("password", nullToEmpty(target.password()));
-        properties.setProperty("connectTimeout", "10000");
-        properties.setProperty("socketTimeout", String.valueOf(Math.max(10, timeoutSeconds + 5) * 1000L));
+        PlatformRuntimeProperties.MySql config = runtimeProperties.getTools().getMysql();
+        properties.setProperty("connectTimeout",
+                String.valueOf(config.getConnectTimeoutSeconds() * 1000L));
+        properties.setProperty("socketTimeout", String.valueOf(
+                Math.max(config.getConnectTimeoutSeconds(),
+                        timeoutSeconds + config.getSocketTimeoutPaddingSeconds()) * 1000L));
         properties.setProperty("allowMultiQueries", "false");
         properties.setProperty("allowLoadLocalInfile", "false");
 
@@ -330,18 +343,20 @@ public class JdbcMySqlClient implements MySqlClient {
         return candidate;
     }
 
-    private static int normalizeLimit(int maxRows) {
+    private int normalizeLimit(int maxRows) {
+        PlatformRuntimeProperties.MySql config = runtimeProperties.getTools().getMysql();
         if (maxRows <= 0) {
-            return DEFAULT_METADATA_LIMIT;
+            return config.getMetadataDefaultRows();
         }
-        return Math.min(maxRows, HARD_LIMIT);
+        return Math.min(maxRows, config.getHardMaxRows());
     }
 
-    private static int normalizeTimeout(int timeoutSeconds) {
+    private int normalizeTimeout(int timeoutSeconds) {
+        PlatformRuntimeProperties.MySql config = runtimeProperties.getTools().getMysql();
         if (timeoutSeconds <= 0) {
-            return DEFAULT_TIMEOUT_SECONDS;
+            return config.getDefaultTimeoutSeconds();
         }
-        return Math.min(timeoutSeconds, MAX_TIMEOUT_SECONDS);
+        return Math.min(timeoutSeconds, config.getHardTimeoutSeconds());
     }
 
     private MySqlException error(String operation, SQLException e, MySqlTarget target) {

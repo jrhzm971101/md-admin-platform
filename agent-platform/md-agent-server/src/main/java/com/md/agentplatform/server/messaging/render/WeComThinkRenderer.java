@@ -4,6 +4,7 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.md.agentplatform.server.messaging.BotPlatform;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.messaging.InboundMessage;
 import com.md.agentplatform.server.service.WorkWxReplyService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
@@ -35,6 +36,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,11 +60,10 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
 
     private static final Logger log = LoggerFactory.getLogger(WeComThinkRenderer.class);
 
-    /** 思考/推理/工具结果各段的截断长度。 */
-    private static final int THINK_TRUNCATE = 1000;
-
     @Autowired
     private WorkWxReplyService workWxReplyService;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     @Override
     public ReplyStyle style() {
@@ -124,7 +125,8 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
                 if (!thinkingBuf.isEmpty()) {
                     int n = thinkingNum.incrementAndGet();
                     thinkBuf.append("\n\n---\n**🧠 思考过程 (").append(n).append(")**\n")
-                            .append(truncate(thinkingBuf.toString(), THINK_TRUNCATE));
+                            .append(truncate(
+                                    thinkingBuf.toString(), thinkContentChars()));
                     workWxReplyService.replyStream(msg.botName(), reqId, streamId,
                             "<think>" + thinkBuf + "</think>", false);
                     thinkingBuf.setLength(0);
@@ -136,7 +138,7 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
                     lastTextContent[0] = textBuf.toString();
                     int n = reasoningNum.incrementAndGet();
                     thinkBuf.append("\n\n---\n**💬 推理输出 (").append(n).append(")**\n")
-                            .append(truncate(textBuf.toString(), THINK_TRUNCATE));
+                            .append(truncate(textBuf.toString(), thinkContentChars()));
                     workWxReplyService.replyStream(msg.botName(), reqId, streamId,
                             "<think>" + thinkBuf + "</think>", false);
                     textBuf.setLength(0);
@@ -154,7 +156,8 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
                     thinkBuf.append("\n\n---\n**🔧 工具调用 (").append(n).append(")**: ")
                             .append(String.join(", ", toolCallNames)).append("\n\n");
                     if (!toolResultBuf.isEmpty()) {
-                        thinkBuf.append("**📋 工具结果**\n").append(truncate(toolResultBuf.toString(), THINK_TRUNCATE));
+                        thinkBuf.append("**📋 工具结果**\n").append(truncate(
+                                toolResultBuf.toString(), thinkContentChars()));
                     }
                     workWxReplyService.replyStream(msg.botName(), reqId, streamId,
                             "<think>" + thinkBuf + "</think>", false);
@@ -174,8 +177,10 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
 
             if (thinkBuf.length() > 0) {
                 String thinkContent = thinkBuf.toString();
-                if (thinkContent.length() > 500) {
-                    thinkContent = thinkContent.substring(0, 500) + "\n\n...(已截断)";
+                int finalThinkChars = runtimeProperties.getMessaging().getWecomBot()
+                        .getFinalThinkChars();
+                if (thinkContent.length() > finalThinkChars) {
+                    thinkContent = thinkContent.substring(0, finalThinkChars) + "\n\n...(已截断)";
                 }
                 workWxReplyService.replyStream(msg.botName(), reqId, streamId,
                         "<think>" + thinkContent + "</think>\n\n" + answer, true);
@@ -204,9 +209,14 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
                     String imageUrl = imageObj.has("url") ? imageObj.get("url").asText() : null;
                     String aeskey = imageObj.has("aeskey") ? imageObj.get("aeskey").asText() : null;
                     if (imageUrl != null) {
-                        HttpClient client = HttpClient.newHttpClient();
+                        Duration timeout = runtimeProperties.getMessaging().getWecomBot()
+                                .getImageDownloadTimeout();
+                        HttpClient client = HttpClient.newBuilder()
+                                .connectTimeout(timeout)
+                                .build();
                         HttpResponse<byte[]> response = client.send(
-                                HttpRequest.newBuilder().uri(URI.create(imageUrl)).GET().build(),
+                                HttpRequest.newBuilder().uri(URI.create(imageUrl))
+                                        .timeout(timeout).GET().build(),
                                 HttpResponse.BodyHandlers.ofByteArray());
                         byte[] imageBytes = response.body();
                         if (aeskey != null && !aeskey.isEmpty()) {
@@ -283,5 +293,10 @@ public class WeComThinkRenderer extends AbstractReplyRenderer {
      */
     static String sanitize(String raw) {
         return raw.replaceAll("[^A-Za-z0-9._-]", "-");
+    }
+
+    private int thinkContentChars() {
+        return Math.max(100, runtimeProperties.getMessaging().getWecomBot()
+                .getThinkContentChars());
     }
 }

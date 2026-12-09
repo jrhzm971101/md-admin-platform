@@ -6,6 +6,7 @@ import com.md.agentplatform.server.agent.PlatformTool;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -25,8 +26,6 @@ import java.util.List;
 @PlatformTool
 public class GitShowCommit extends AbstractGitlabTool {
 
-    private static final int DEFAULT_MAX_FILES = 200;
-    private static final int HARD_MAX_FILES = 2000;
     private static final DateTimeFormatter GIT_TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z");
 
@@ -47,7 +46,7 @@ public class GitShowCommit extends AbstractGitlabTool {
                     - repoDir: 仓库别名/工作区目录/项目路径/ID（必填）
                     - commitId: 提交 SHA、分支、标签，支持 HEAD、HEAD~1（必填）
                     - path: 只看该文件/目录范围内的改动（选填）
-                    - maxFiles: 返回的文件条数上限（默认 200，最大 2000）
+                    - maxFiles: 返回的文件条数上限（默认值与硬上限由平台配置）
                     - detectRenames: 兼容旧参数；GitLab diff 自带 renamed_file 标记
 
                     返回: JSON（success / commit{...} / files[]{...} / stats{...}）。
@@ -66,7 +65,7 @@ public class GitShowCommit extends AbstractGitlabTool {
             @ToolParam(name = "repoDir", description = "仓库别名/工作区目录/项目路径/ID（必填）") String repoDir,
             @ToolParam(name = "commitId", description = "提交 SHA/分支/标签（必填），支持 HEAD、HEAD~1") String commitId,
             @ToolParam(name = "path", description = "只看该文件/目录范围内的改动（选填）") String path,
-            @ToolParam(name = "maxFiles", description = "返回文件条数上限（默认 200，最大 2000）") String maxFiles,
+            @ToolParam(name = "maxFiles", description = "返回文件条数上限（默认值与硬上限由平台配置）") String maxFiles,
             @ToolParam(name = "detectRenames", description = "兼容旧参数；API 自带重命名标记") String detectRenames
     ) {
         logger.info("git-show-commit called, environment:{}, repoDir:{}, commitId:{}, path:{}",
@@ -86,7 +85,9 @@ public class GitShowCommit extends AbstractGitlabTool {
             return configError;
         }
 
-        int fileLimit = parseInt(maxFiles, DEFAULT_MAX_FILES, 1, HARD_MAX_FILES);
+        PlatformRuntimeProperties.Git config = runtimeProperties.getTools().getGit();
+        int fileLimit = parseInt(
+                maxFiles, config.getShowCommitDefaultFiles(), 1, config.getShowCommitHardFiles());
         ZoneId zone = ZoneId.systemDefault();
 
         try {

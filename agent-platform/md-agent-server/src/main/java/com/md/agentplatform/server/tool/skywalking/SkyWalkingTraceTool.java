@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.skywalking;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -10,6 +11,7 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
 
@@ -67,15 +69,9 @@ public class SkyWalkingTraceTool {
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private static final int MAX_TIMELINE_SPANS = 500;
-    private static final int MAX_SLOW_SPANS = 15;
-    private static final int MAX_EXTERNAL_CALLS = 50;
-    private static final int MAX_SQLS = 50;
-    private static final int MAX_ERRORS = 10;
-    private static final int MAX_SQL_CHARS = 600;
-    private static final int MAX_STACK_CHARS = 1200;
-
     private final SkyWalkingClient client;
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties = new PlatformRuntimeProperties();
 
     public SkyWalkingTraceTool(SkyWalkingClient client) {
         this.client = client;
@@ -223,7 +219,8 @@ public class SkyWalkingTraceTool {
                     String key = data.path("key").asText("");
                     String value = data.path("value").asText("");
                     if ("stack".equals(key)) {
-                        value = abbreviate(value, MAX_STACK_CHARS);
+                        value = abbreviate(
+                                value, runtimeProperties.getTools().getSkywalking().getStackChars());
                     }
                     detail.append(key).append(": ").append(value).append('\n');
                 }
@@ -268,9 +265,10 @@ public class SkyWalkingTraceTool {
     private void appendTimeline(StringBuilder sb, List<Span> spans, long base) {
         sb.append("\n# TIMELINE (relStart -> relEnd, ms from trace start)\n");
         int printed = 0;
+        int maxTimelineSpans = runtimeProperties.getTools().getSkywalking().getTimelineSpans();
         for (Span span : spans) {
-            if (printed >= MAX_TIMELINE_SPANS) {
-                sb.append("... (").append(spans.size() - MAX_TIMELINE_SPANS).append(" spans truncated)\n");
+            if (printed >= maxTimelineSpans) {
+                sb.append("... (").append(spans.size() - maxTimelineSpans).append(" spans truncated)\n");
                 break;
             }
             appendSpanLine(sb, span, base);
@@ -279,10 +277,11 @@ public class SkyWalkingTraceTool {
     }
 
     private void appendSlowSpans(StringBuilder sb, List<Span> spans, long base) {
-        sb.append("\n# SLOW SPANS (top ").append(MAX_SLOW_SPANS).append(")\n");
+        int maxSlowSpans = runtimeProperties.getTools().getSkywalking().getSlowSpans();
+        sb.append("\n# SLOW SPANS (top ").append(maxSlowSpans).append(")\n");
         spans.stream()
                 .sorted(Comparator.comparingLong(Span::duration).reversed())
-                .limit(MAX_SLOW_SPANS)
+                .limit(maxSlowSpans)
                 .forEach(span -> appendSpanLine(sb, span, base));
     }
 
@@ -295,7 +294,8 @@ public class SkyWalkingTraceTool {
                 .toList();
 
         sb.append("\n# EXTERNAL CALLS (").append(calls.size()).append(")\n");
-        calls.stream().limit(MAX_EXTERNAL_CALLS).forEach(span -> {
+        calls.stream().limit(runtimeProperties.getTools().getSkywalking().getExternalCalls())
+                .forEach(span -> {
             sb.append(String.format(Locale.ROOT, "%7d -> %7d  dur=%6dms  %-14s %-12s %s",
                     span.startTime() - base, span.endTime() - base, span.duration(),
                     span.shortService(), span.component(), span.endpointName()));
@@ -330,14 +330,16 @@ public class SkyWalkingTraceTool {
         }
         stats.entrySet().stream()
                 .sorted((a, b) -> Long.compare(b.getValue().max, a.getValue().max))
-                .limit(MAX_SQLS)
+                .limit(runtimeProperties.getTools().getSkywalking().getSqls())
                 .forEach(entry -> {
                     SqlStat stat = entry.getValue();
                     sb.append("x").append(stat.count)
                             .append("  max=").append(stat.max).append("ms")
                             .append(" sum=").append(stat.sum).append("ms")
                             .append("  [").append(stat.service).append("] ")
-                            .append(abbreviate(entry.getKey(), MAX_SQL_CHARS))
+                            .append(abbreviate(
+                                    entry.getKey(),
+                                    runtimeProperties.getTools().getSkywalking().getSqlChars()))
                             .append('\n');
                 });
     }
@@ -350,7 +352,8 @@ public class SkyWalkingTraceTool {
             return;
         }
         int index = 1;
-        for (Span span : errors.stream().limit(MAX_ERRORS).toList()) {
+        for (Span span : errors.stream()
+                .limit(runtimeProperties.getTools().getSkywalking().getErrors()).toList()) {
             sb.append('[').append(index++).append("] ")
                     .append(span.shortService()).append(" | ")
                     .append(span.type()).append(" | ")

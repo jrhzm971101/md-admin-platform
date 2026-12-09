@@ -129,7 +129,8 @@ public class DbModelFactory {
         if (!applicationContext.containsBean(FALLBACK_BEAN)) {
             throw new IllegalStateException("没有任何可用的兜底模型：" + FALLBACK_BEAN + " Bean 也不存在");
         }
-        return applicationContext.getBean(FALLBACK_BEAN, Model.class);
+        Model model = applicationContext.getBean(FALLBACK_BEAN, Model.class);
+        return new ObservedModel(model, "__fallback__", "fallback", model.getModelName());
     }
 
     private Model cached(ModelEntity row) {
@@ -139,10 +140,12 @@ public class DbModelFactory {
             return hit.model();
         }
         Model model = construct(row);
-        cache.put(row.getModelKey(), new Cached(stamp, model));
+        Model observed = new ObservedModel(
+                model, row.getModelKey(), row.getProvider(), row.getModelName());
+        cache.put(row.getModelKey(), new Cached(stamp, observed));
         log.info("[Model] 已构建模型实例 key={} baseUrl={} modelName={} formatter={}",
                 row.getModelKey(), row.getBaseUrl(), row.getModelName(), row.getFormatter());
-        return model;
+        return observed;
     }
 
     /** 行 → 框架实例。所有可空字段都是"没配就不下发"，与库里的三态语义一致。 */

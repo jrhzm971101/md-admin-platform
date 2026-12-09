@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.git;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -34,18 +35,6 @@ import java.util.List;
 public class GitlabCommitDiff extends AbstractGitlabTool {
 
     private static final String TOOL = "gitlab-commit-diff";
-
-    /** 默认返回文件数 */
-    private static final int DEFAULT_MAX_FILES = 20;
-
-    /** 返回文件数硬上限 */
-    private static final int HARD_MAX_FILES = 200;
-
-    /** 默认单个文件 diff 最大字符数 */
-    private static final int DEFAULT_MAX_DIFF_CHARS = 4000;
-
-    /** 单文件 diff 字符数硬上限 */
-    private static final int HARD_MAX_DIFF_CHARS = 20000;
 
     @Tool(
             name = "gitlab-commit-diff",
@@ -108,8 +97,11 @@ public class GitlabCommitDiff extends AbstractGitlabTool {
             return "[" + TOOL + "] 参数缺失: 需要 commitId（单次提交），或者同时给 from 与 to（提交区间）";
         }
 
-        int fileLimit = parseInt(maxFiles, DEFAULT_MAX_FILES, 1, HARD_MAX_FILES);
-        int diffLimit = parseInt(maxDiffChars, DEFAULT_MAX_DIFF_CHARS, 1, HARD_MAX_DIFF_CHARS);
+        PlatformRuntimeProperties.GitLab config = runtimeProperties.getTools().getGitlab();
+        int fileLimit = parseInt(
+                maxFiles, config.getDiffDefaultFiles(), 1, config.getDiffHardFiles());
+        int diffLimit = parseInt(
+                maxDiffChars, config.getDiffDefaultChars(), 1, config.getDiffHardChars());
         boolean withDiff = parseBool(includeDiff, true);
         ZoneId zone = ZoneId.systemDefault();
         String project = encodeProject(projectId);

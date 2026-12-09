@@ -6,6 +6,7 @@ import com.md.agentplatform.model.workspace.response.WorkspaceConfigFileRow;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigVersionRow;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigViews;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
 import io.agentscope.harness.agent.sandbox.ExecResult;
@@ -66,6 +67,7 @@ class WorkspaceConfigServiceTest {
                 new WorkspacePathGuard(),
                 new AgentPlatformProperties(),
                 sandboxProperties,
+                new PlatformRuntimeProperties(),
                 objectStoreProvider);
     }
 

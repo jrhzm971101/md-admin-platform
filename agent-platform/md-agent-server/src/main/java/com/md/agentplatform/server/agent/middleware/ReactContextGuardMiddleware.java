@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.agent.middleware;
 
+import com.md.agentplatform.server.config.ContextProperties;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -42,17 +43,10 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
 
     private static final Logger log = LoggerFactory.getLogger(ReactContextGuardMiddleware.class);
 
-    public static final int DEFAULT_CONTEXT_RATIO_PERCENT = 80;
-    public static final int DEFAULT_FALLBACK_BUDGET_TOKENS = 80_000;
-    public static final int DEFAULT_TOOL_RESULT_MAX_CHARS = 20_000;
-    public static final int DEFAULT_TOOL_RESULT_PREVIEW_CHARS = 1_000;
-    public static final int DEFAULT_KEEP_MESSAGES = 10;
-    public static final int DEFAULT_RECENT_TOOL_RESULTS = 3;
-    public static final int DEFAULT_OVERFLOW_KEEP_MESSAGES = 4;
-    public static final int DEFAULT_OVERFLOW_TOOL_PREVIEW_CHARS = 200;
-
     private final Model model;
     private final Integer configuredBudgetTokens;
+    private final int contextWindowRatioPercent;
+    private final int fallbackBudgetTokens;
     private final int toolResultMaxChars;
     private final int toolResultPreviewChars;
     private final int keepMessages;
@@ -60,19 +54,26 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
     private final int overflowKeepMessages;
     private final int overflowToolPreviewChars;
 
-    public ReactContextGuardMiddleware(Model model, Integer configuredBudgetTokens) {
+    public ReactContextGuardMiddleware(
+            Model model,
+            Integer configuredBudgetTokens,
+            ContextProperties.React defaults) {
         this(model, configuredBudgetTokens,
-                DEFAULT_TOOL_RESULT_MAX_CHARS,
-                DEFAULT_TOOL_RESULT_PREVIEW_CHARS,
-                DEFAULT_KEEP_MESSAGES,
-                DEFAULT_RECENT_TOOL_RESULTS,
-                DEFAULT_OVERFLOW_KEEP_MESSAGES,
-                DEFAULT_OVERFLOW_TOOL_PREVIEW_CHARS);
+                defaults.getWindowRatioPercent(),
+                defaults.getFallbackBudgetTokens(),
+                defaults.getToolResultMaxChars(),
+                defaults.getToolResultPreviewChars(),
+                defaults.getKeepMessages(),
+                defaults.getRecentToolResults(),
+                defaults.getOverflowKeepMessages(),
+                defaults.getOverflowToolPreviewChars());
     }
 
     ReactContextGuardMiddleware(
             Model model,
             Integer configuredBudgetTokens,
+            int contextWindowRatioPercent,
+            int fallbackBudgetTokens,
             int toolResultMaxChars,
             int toolResultPreviewChars,
             int keepMessages,
@@ -81,6 +82,8 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
             int overflowToolPreviewChars) {
         this.model = model;
         this.configuredBudgetTokens = configuredBudgetTokens;
+        this.contextWindowRatioPercent = Math.max(1, Math.min(100, contextWindowRatioPercent));
+        this.fallbackBudgetTokens = Math.max(1, fallbackBudgetTokens);
         this.toolResultMaxChars = Math.max(100, toolResultMaxChars);
         this.toolResultPreviewChars = Math.max(50, toolResultPreviewChars);
         this.keepMessages = Math.max(2, keepMessages);
@@ -353,9 +356,9 @@ public class ReactContextGuardMiddleware implements MiddlewareBase {
         }
         int window = model == null ? 0 : model.getContextWindowSize();
         if (window > 0) {
-            return Math.max(1, (int) Math.floor(window * DEFAULT_CONTEXT_RATIO_PERCENT / 100.0));
+            return Math.max(1, (int) Math.floor(window * contextWindowRatioPercent / 100.0));
         }
-        return DEFAULT_FALLBACK_BUDGET_TOKENS;
+        return fallbackBudgetTokens;
     }
 
     private static int tokens(List<Msg> system, List<Msg> conversation) {

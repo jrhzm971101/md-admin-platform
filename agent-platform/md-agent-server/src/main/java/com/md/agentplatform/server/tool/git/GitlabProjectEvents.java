@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.git;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -40,15 +41,6 @@ import java.util.Map;
 @Component
 @PlatformTool
 public class GitlabProjectEvents extends AbstractGitlabTool {
-
-    /** 默认返回条数 */
-    private static final int DEFAULT_MAX_COUNT = 100;
-
-    /** 返回条数硬上限 */
-    private static final int HARD_MAX_COUNT = 1000;
-
-    /** 翻页安全阀，防止事件量过大时长时间占用 */
-    private static final int MAX_PAGES = 20;
 
     @Tool(
             name = "gitlab-project-events",
@@ -146,7 +138,9 @@ public class GitlabProjectEvents extends AbstractGitlabTool {
             return "[gitlab-project-events] 参数错误: 起始时间晚于结束时间（since=" + since + ", until=" + until + "）";
         }
 
-        int limit = parseInt(maxCount, DEFAULT_MAX_COUNT, 1, HARD_MAX_COUNT);
+        PlatformRuntimeProperties.GitLab config = runtimeProperties.getTools().getGitlab();
+        int limit = parseInt(
+                maxCount, config.getEventsDefaultCount(), 1, config.getEventsHardCount());
         String[] apiWindow = apiDateWindow(from, to);
         String project = projectId.trim();
 
@@ -158,7 +152,7 @@ public class GitlabProjectEvents extends AbstractGitlabTool {
             int scannedPages = 0;
 
             scan:
-            for (int page = 1; page <= MAX_PAGES; page++) {
+            for (int page = 1; page <= config.getMaxPages(); page++) {
                 scannedPages = page;
                 JsonNode pageNode = fetchPage(environment, project, apiWindow[0], apiWindow[1], action, targetType, page);
                 if (pageNode == null || !pageNode.isArray() || pageNode.isEmpty()) {
@@ -193,7 +187,7 @@ public class GitlabProjectEvents extends AbstractGitlabTool {
                     byAction.merge(event.path("actionDesc").asText("未知操作"), 1, Integer::sum);
                     byOperator.merge(event.path("operator").asText("未知"), 1, Integer::sum);
                 }
-                if (olderThanWindow || pageNode.size() < PAGE_SIZE) {
+                if (olderThanWindow || pageNode.size() < pageSize()) {
                     break;
                 }
             }
@@ -240,7 +234,7 @@ public class GitlabProjectEvents extends AbstractGitlabTool {
         List<String> query = new ArrayList<>();
         query.add("after=" + after);
         query.add("before=" + before);
-        query.add("per_page=" + PAGE_SIZE);
+        query.add("per_page=" + pageSize());
         query.add("page=" + page);
         if (notBlank(action)) {
             query.add("action=" + urlEncode(action.trim()));

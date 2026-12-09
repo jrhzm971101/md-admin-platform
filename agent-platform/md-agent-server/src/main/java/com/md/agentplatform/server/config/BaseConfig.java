@@ -25,6 +25,10 @@ public class BaseConfig {
 
     private static final Logger log = LoggerFactory.getLogger(BaseConfig.class);
 
+    public BaseConfig(PlatformRuntimeProperties runtimeProperties) {
+        com.md.agentplatform.server.tools.DateUtils.configure(
+                runtimeProperties.getTools().getWorkday());
+    }
 
     @Bean
     public ArkService arkService(ModelConfigProperties modelConfigProperties) {

@@ -66,7 +66,8 @@ public class PublishConfig extends AbstractNacosTool {
             String ns = nacos.getNamespace();
 
             boolean ok = publishConfig(nacos.getServerAddr(), ns,
-                    nacos.getUsername(), nacos.getPassword(), dataId.trim(), g, content, t, DEFAULT_PUBLISH_TIMEOUT_MS);
+                    nacos.getUsername(), nacos.getPassword(), dataId.trim(), g, content, t,
+                    runtimeProperties.getTools().getNacos().getDefaultPublishTimeoutMs());
             return ok
                     ? "[publish-nacos-config] ✅ 推送成功, dataId=" + dataId.trim() + ", group=" + g + ", type=" + t
                     : "[publish-nacos-config] ❌ 推送失败, dataId=" + dataId.trim() + ", group=" + g;

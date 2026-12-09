@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.util.JsonUtil;
@@ -23,9 +24,6 @@ import java.util.List;
 public class GitlabPipelines extends AbstractGitlabTool {
 
     private static final String TOOL = "gitlab-pipelines";
-    private static final int DEFAULT_MAX_COUNT = 20;
-    private static final int HARD_MAX_COUNT = 200;
-
     @Autowired
     private GitlabWorkspaceManager workspaceManager;
 
@@ -72,7 +70,9 @@ public class GitlabPipelines extends AbstractGitlabTool {
             return "[" + TOOL + "] 参数缺失: projectId 必填";
         }
 
-        int limit = parseLimit(maxCount, DEFAULT_MAX_COUNT, 1, HARD_MAX_COUNT);
+        PlatformRuntimeProperties.GitLab config = runtimeProperties.getTools().getGitlab();
+        int limit = parseLimit(
+                maxCount, config.getPipelinesDefaultCount(), 1, config.getPipelinesHardCount());
         try {
             GitlabWorkspaceManager.Project project = workspaceManager.resolveProject(environment, projectId);
             List<GitlabWorkspaceManager.Pipeline> pipelines = workspaceManager.pipelines(

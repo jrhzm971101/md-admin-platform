@@ -55,19 +55,25 @@ public class MyBatisTraceStore implements TraceStore {
 
     private static final Logger log = LoggerFactory.getLogger(MyBatisTraceStore.class);
 
-    /** 列表查询的硬上限：接口参数已经被控制器夹过一次，这里再兜一次底，防止将来别处直接调用。 */
-    private static final int MAX_RECENT = 500;
-
     private final AgentRunMapper runMapper;
     private final AgentRunEventMapper eventMapper;
     /** 批量插入要用它开 BATCH 模式的 SqlSession —— 这也是本类必须拿到 SqlSessionFactory 的原因。 */
     private final SqlSessionFactory sqlSessionFactory;
+    private final int maxRecent;
 
     public MyBatisTraceStore(AgentRunMapper runMapper, AgentRunEventMapper eventMapper,
                              SqlSessionFactory sqlSessionFactory) {
+        this(runMapper, eventMapper, sqlSessionFactory,
+                new com.md.agentplatform.server.config.PlatformRuntimeProperties()
+                        .getTrace().getRecentRuns());
+    }
+
+    public MyBatisTraceStore(AgentRunMapper runMapper, AgentRunEventMapper eventMapper,
+                             SqlSessionFactory sqlSessionFactory, int maxRecent) {
         this.runMapper = runMapper;
         this.eventMapper = eventMapper;
         this.sqlSessionFactory = sqlSessionFactory;
+        this.maxRecent = Math.max(1, maxRecent);
     }
 
     // ==================================================================================
@@ -165,7 +171,7 @@ public class MyBatisTraceStore implements TraceStore {
 
     @Override
     public List<AgentTraceRun> findRecent(int limit) {
-        int size = Math.max(1, Math.min(limit, MAX_RECENT));
+        int size = Math.max(1, Math.min(limit, maxRecent));
         LambdaQueryWrapper<AgentRunEntity> query = Wrappers.<AgentRunEntity>lambdaQuery()
                 .orderByDesc(AgentRunEntity::getStartedAtMs)
                 // 开始时刻可能相同（同一毫秒内并发起多次），补一个 runId 降序，
@@ -187,7 +193,7 @@ public class MyBatisTraceStore implements TraceStore {
     public List<AgentTraceRun> findPage(
             String keyword, String status, String agentName,
             Long fromMs, Long toMs, int limit, int offset) {
-        int size = Math.max(1, Math.min(limit, MAX_RECENT));
+        int size = Math.max(1, Math.min(limit, maxRecent));
         int safeOffset = Math.max(0, offset);
         List<AgentRunEntity> rows = runMapper.selectList(queryPage(
                 keyword, status, agentName, fromMs, toMs)
