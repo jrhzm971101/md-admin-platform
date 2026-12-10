@@ -1,6 +1,9 @@
 package com.md.agentplatform.server.config;
 
+import org.apache.http.auth.AuthScope;
+import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.conn.ssl.NoopHostnameVerifier;
+import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.elasticsearch.client.RestClientBuilder;
 import org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchProperties;
 import org.springframework.boot.autoconfigure.elasticsearch.RestClientBuilderCustomizer;
@@ -31,9 +34,28 @@ public class ElasticsearchTlsConfig {
             };
         }
         SslBundle bundle = sslBundles.getBundle(bundleName);
-        return builder -> builder.setHttpClientConfigCallback(httpClient ->
-                httpClient
-                        .setSSLContext(bundle.createSslContext())
-                        .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE));
+        /*
+         * setHttpClientConfigCallback 会替换 Spring Boot 默认 callback，而不是叠加。
+         * 默认 callback 里同时装着 ES 用户名/密码，因此这里必须显式补回
+         * BasicCredentialsProvider；否则 TLS 可以成功，但每个请求都会报
+         * security_exception: missing authentication credentials。
+         */
+        boolean hasCredentials = properties.getUsername() != null
+                && !properties.getUsername().isBlank()
+                && properties.getPassword() != null
+                && !properties.getPassword().isBlank();
+        return builder -> builder.setHttpClientConfigCallback(httpClient -> {
+            if (hasCredentials) {
+                BasicCredentialsProvider credentials = new BasicCredentialsProvider();
+                credentials.setCredentials(
+                        AuthScope.ANY,
+                        new UsernamePasswordCredentials(
+                                properties.getUsername(), properties.getPassword()));
+                httpClient.setDefaultCredentialsProvider(credentials);
+            }
+            return httpClient
+                    .setSSLContext(bundle.createSslContext())
+                    .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+        });
     }
 }

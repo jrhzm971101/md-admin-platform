@@ -37,10 +37,14 @@ public class BaseConfig {
                 modelConfigProperties.getKeepAliveDuration(),
                 TimeUnit.SECONDS);
         Dispatcher dispatcher = new Dispatcher();
+        String embeddingApiKey = modelConfigProperties.getEmbeddingApiKey();
+        if (embeddingApiKey == null || embeddingApiKey.isBlank()) {
+            embeddingApiKey = modelConfigProperties.getApiKey();
+        }
         return ArkService.builder()
                 .dispatcher(dispatcher)
                 .connectionPool(connectionPool)
-                .apiKey(modelConfigProperties.getApiKey())
+                .apiKey(embeddingApiKey)
                 .build();
     }
 

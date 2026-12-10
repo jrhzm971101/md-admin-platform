@@ -27,14 +27,38 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 | POST | `/api/rag/documents/import` | URL/服务端路径导入 | `agent:use` |
 | DELETE | `/api/rag/documents/{documentId}` | 删除文档全部 chunk | 本人或管理员 |
 | POST | `/api/rag/search` | 页面检索联调 | `agent:use` |
+| POST | `/api/rag/answer` | 一次完成检索与答案生成；`mode=MODEL/AGENT` | `agent:use` |
 | GET | `/api/rag/wiki/status` | Wiki 同步状态 | `agent:use` |
 | POST | `/api/rag/wiki/sync` | 增量/全量同步 | `agent:manage` |
+
+## 知识问答模式
+
+`POST /api/rag/answer` 是页面唯一需要的问答接口，调用方不再自行组合
+`/api/rag/search` 与 Agent 对话请求。
+
+- `MODEL`：使用同一批检索结果直接调用平台模型，适合基础 RAG 效果评测。
+- `AGENT`：使用同一批检索结果调用指定 Agent，适合评测编排、工具和提示词带来的增益。
+- 标准回答必须显式传入 `modelRef`，不静默使用平台默认模型，便于固定评测变量。
+- Agent 模式必须显式传入 `agentId`，页面从 `/api/agents/options` 选择已装配的 Agent。
+- 两种模式共享检索参数、引用顺序和提示词版本；响应包含 `queryId`、命中来源、
+  实际模型或 Agent、耗时与 token，便于离线评测和问题定位。
+- 每次成功回答写入 `md_rag_answer_record`，保留问题、答案、引用、模型/Agent、
+  耗时和 token。记录采用只追加模型，便于后续做固定样本回归评测。
+- 页面用户身份来自 JWT；Agent 模式构造的 `RuntimeContext` 用户同样来自该 JWT，
+  不接受请求体覆盖。
+- ES 暂不可用时只影响检索与问答，文档维护页面同样应展示明确的不可用状态。
 
 ## 索引约定
 
 - 索引：`doc_vector`。
 - HTTPS 信任证书：`classpath:certs/http_ca_prod.crt`。
 - 当前 NLB 后节点证书 SAN 不含 NLB 域名，因此保留证书链校验、仅关闭主机名匹配；NLB 换发带域名证书后应恢复完整校验。
+- 自定义 NLB HTTP client callback 时必须同时恢复 Elasticsearch Basic Auth 凭据；
+  `setHttpClientConfigCallback` 是替换而不是叠加，遗漏后会表现为
+  `security_exception: missing authentication credentials`。
+- embedding 与聊天模型使用独立凭据：`spring.ai.model.embedding-api-key`。
+- AgentScope 模型传输固定使用 HTTP/1.1，避免 Spring Boot 管理的 Reactor Netty
+  版本缺少 `Http2ConnectionLiveness` 时卡死模型流。
 - 父文档 ID：`parentDocId`，页面列表按该字段折叠，避免把 chunk 当成文档。
 - 上传文档 ID：`upload_<user+source hash>`。
 - Wiki 页面 ID：`wiki_<confluenceId>`。

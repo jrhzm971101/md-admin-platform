@@ -18,8 +18,10 @@ public class ModelConfigProperties {
     private String baseUrl;
     private String modelName;
     private String reasoningEffort;
+    /** Volcengine Ark embedding key；与聊天模型 key 分离，避免串用不同厂商凭据。 */
+    private String embeddingApiKey;
     private int maxIdleConnections = 10;
     private long keepAliveDuration = 60000;
     private String tracingEndpoint;
-    private String embeddingModel = "doubao-embedding-vision-250615";
+    private String embeddingModel = "doubao-embedding-vision-251215";
 }

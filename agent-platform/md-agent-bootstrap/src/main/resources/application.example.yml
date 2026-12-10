@@ -62,7 +62,8 @@ spring:
       base-url: ${MODEL_BASE_URL:https://api.deepseek.com}
       model-name: ${MODEL_NAME:deepseek-v4-flash}
       reasoning-effort: ${MODEL_REASONING_EFFORT:low}
-      embedding-model: ${EMBEDDING_MODEL:doubao-embedding-vision-250615}
+      embedding-api-key: ${ARK_API_KEY:REPLACE_WITH_ARK_API_KEY}
+      embedding-model: ${EMBEDDING_MODEL:doubao-embedding-vision-251215}
 
 # ── 平台核心配置 ──
 agent-platform:

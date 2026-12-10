@@ -7,6 +7,8 @@ import com.md.agentplatform.server.controlplane.store.mapper.ModelMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
+import io.agentscope.core.model.transport.HttpTransportConfig;
+import io.agentscope.core.model.transport.HttpVersion;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +16,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -168,6 +171,20 @@ public class DbModelFactory {
                 .apiKey(row.getApiKey())
                 .baseUrl(row.getBaseUrl())
                 .modelName(row.getModelName())
+                /*
+                 * AgentScope 2.1.0-beta2 编译时依赖 Reactor Netty 1.3.x，而 Spring Boot
+                 * 3.5.2 将运行时版本管理为 1.2.x。HTTPS 自动协商 HTTP/2 时会触发
+                 * Http2ConnectionLiveness 的 NoClassDefFoundError，最终表现为模型流
+                 * 永不结束并卡到调用方超时。模型调用固定使用 HTTP/1.1，既避开版本冲突，
+                 * 也不影响 OpenAI 兼容接口的功能。
+                 */
+                .httpTransportConfig(HttpTransportConfig.builder()
+                        .httpVersion(HttpVersion.HTTP_1_1)
+                        .connectTimeout(Duration.ofSeconds(30))
+                        .responseTimeout(Duration.ofSeconds(90))
+                        .streamIdleTimeout(Duration.ofSeconds(90))
+                        .readTimeout(Duration.ofSeconds(90))
+                        .build())
                 .generateOptions(options.build());
         if (notBlank(row.getEndpointPath())) {
             builder.endpointPath(row.getEndpointPath());

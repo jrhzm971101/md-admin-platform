@@ -15,6 +15,8 @@ import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
 import com.md.agentplatform.server.service.RagKnowledgeAdminService;
 import com.md.agentplatform.server.service.WikiSyncService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -30,6 +32,9 @@ import java.util.Objects;
  */
 @Service
 public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(RagKnowledgeAdminServiceImpl.class);
 
     private final ElasticsearchClient esClient;
     private final RrfProperties rrfProperties;
@@ -243,6 +248,7 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     }
 
     private static ResponseStatusException knowledgeBaseUnavailable(Exception e) {
+        log.error("[RAG] Elasticsearch 文档查询失败", e);
         return new ResponseStatusException(
                 HttpStatus.SERVICE_UNAVAILABLE,
                 "知识库暂时不可用: " + e.getMessage(),

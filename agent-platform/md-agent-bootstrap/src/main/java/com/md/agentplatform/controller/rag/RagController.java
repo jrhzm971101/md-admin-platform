@@ -2,9 +2,11 @@ package com.md.agentplatform.controller.rag;
 
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.rag.RagIngestionResult;
+import com.md.agentplatform.model.rag.request.RagAnswerRequest;
 import com.md.agentplatform.model.rag.request.RagImportRequest;
 import com.md.agentplatform.model.rag.request.RagSearchRequest;
 import com.md.agentplatform.model.rag.request.RagWikiSyncRequest;
+import com.md.agentplatform.model.rag.response.RagAnswerResponse;
 import com.md.agentplatform.model.rag.response.RagDocumentView;
 import com.md.agentplatform.model.rag.response.RagChunkView;
 import com.md.agentplatform.model.rag.response.RagModuleStatsView;
@@ -14,6 +16,7 @@ import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
 import com.md.agentplatform.server.service.RagIngestionService;
 import com.md.agentplatform.server.service.RagKnowledgeAdminService;
+import com.md.agentplatform.server.service.RagAnswerService;
 import com.md.agentplatform.server.service.WikiSyncService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -51,6 +54,7 @@ import java.util.function.Supplier;
  *   <li>POST   /api/rag/documents/import</li>
  *   <li>DELETE /api/rag/documents/{documentId}</li>
  *   <li>POST   /api/rag/search</li>
+ *   <li>POST   /api/rag/answer</li>
  *   <li>GET    /api/rag/wiki/status</li>
  *   <li>POST   /api/rag/wiki/sync</li>
  * </ul>
@@ -62,6 +66,7 @@ public class RagController {
     private final RagKnowledgeAdminService documents;
     private final RagIngestionService ingestion;
     private final IntelligentRetrievalService retrieval;
+    private final RagAnswerService answers;
     private final WikiSyncService wikiSync;
     private final DataRoleAccessService authorization;
 
@@ -69,11 +74,13 @@ public class RagController {
             RagKnowledgeAdminService documents,
             RagIngestionService ingestion,
             IntelligentRetrievalService retrieval,
+            RagAnswerService answers,
             WikiSyncService wikiSync,
             DataRoleAccessService authorization) {
         this.documents = documents;
         this.ingestion = ingestion;
         this.retrieval = retrieval;
+        this.answers = answers;
         this.wikiSync = wikiSync;
         this.authorization = authorization;
     }
@@ -185,10 +192,30 @@ public class RagController {
                 request.limit() == null ? 10 : request.limit()));
     }
 
+    /**
+     * 知识问答统一入口：检索、引用和答案一次返回。
+     *
+     * <p>请求中的 {@code mode} 决定生成侧使用基础模型还是 Agent；
+     * 用户身份只从 JWT 获取，请求体无法覆盖，检索权限与页面文档管理完全一致。
+     */
+    @PostMapping("/answer")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<RagAnswerResponse> answer(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody RagAnswerRequest request) {
+        return blocking(() -> answers.answer(request, userId(jwt)));
+    }
+
     @GetMapping("/wiki/status")
     @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
-    public WikiSyncStatusView wikiStatus() {
-        return wikiSync.status();
+    public Mono<WikiSyncStatusView> wikiStatus() {
+        /*
+         * WebFlux 下 @PreAuthorize 的响应式方法拦截器要求返回 Publisher。
+         * 直接返回对象虽然能通过编译，但每个已认证请求都会在安全拦截器里报
+         * “must return an instance of Publisher”，表现为稳定的 500。
+         */
+        return Mono.fromSupplier(wikiSync::status)
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping("/wiki/sync")
