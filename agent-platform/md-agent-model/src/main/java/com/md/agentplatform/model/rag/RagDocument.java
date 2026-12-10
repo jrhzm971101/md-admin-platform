@@ -1,0 +1,49 @@
+package com.md.agentplatform.model.rag;
+
+import lombok.Data;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 写入 Elasticsearch doc_vector 的统一文档 chunk。
+ */
+@Data
+public class RagDocument {
+
+    public static final String VISIBILITY_PUBLIC = "PUBLIC";
+    public static final String VISIBILITY_PRIVATE = "PRIVATE";
+
+    private String id;
+    private Float[] contentDense;
+    private String title;
+    private String content;
+    private String summary;
+    private Map<String, Float> summarySparse;
+
+    private String parentDocId;
+    private Integer chunkIndex;
+    private String channel;
+    private String mediaType;
+    private String sourceFileName;
+    private String sourceUrl;
+    private Integer pageNumber;
+    private List<String> tags;
+
+    private String docType;
+    private String ownerUserId;
+    private String visibility;
+    private String syncRunId;
+    private Long ingestedAt;
+
+    /** 用户权限过滤字段；为空表示由 visibility 决定。 */
+    private List<String> allowedUserKeys;
+    private List<String> allowedGroupNames;
+
+    private String confluenceId;
+    private String spaceKey;
+    private String spaceId;
+    private String spaceName;
+    private String versionNumber;
+    private String lastModified;
+}

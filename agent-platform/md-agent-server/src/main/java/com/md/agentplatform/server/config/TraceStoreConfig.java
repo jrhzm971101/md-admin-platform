@@ -33,10 +33,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 // 归档关闭时整个配置类都不生效：既没有 TraceStore（Registry 自动退化回纯内存），
 // 也不会注册 @EnableScheduling 带来的定时任务基础设施 —— 「关掉归档」应该是真的什么都不做。
 @ConditionalOnProperty(name = TraceStoreConfig.ENABLED_KEY, havingValue = "true", matchIfMissing = true)
-// 保留期清理需要一个调度器。项目里已有的调度是 xxl-job（见 server/schedule/DailyReportSendWxJob），
-// 那需要有人在 Admin 控制台配一个任务才会跑；观测数据的清理是"部署即应生效"的运维动作，
-// 不适合依赖一个外部控制台的配置，所以这里用 Spring 自带的 @Scheduled。
-// 若将来统一到 xxl-job，删掉本注解、把 TraceRetentionJob 的方法改成 @XxlJob 即可，逻辑无需改动。
+// 观测数据清理是进程内运维任务，使用 Spring @Scheduled 部署即生效。
+// 用户可配置的 Agent 定时任务由独立 Quartz 调度体系负责。
 @EnableScheduling
 public class TraceStoreConfig {
 

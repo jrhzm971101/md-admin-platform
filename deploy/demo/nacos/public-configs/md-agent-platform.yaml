@@ -27,8 +27,8 @@ spring:
       database: 0
       timeout: 10000
   elasticsearch:
-    uris: https://106.53.145.158:9201
-    username: elastic
+    uris: ${ES_URIS:https://nlb-280ub5yt9wzy81g1jlj7n3p8a.nlb.ap-southeast-1.bytepluses.com:30981}
+    username: ${ES_USERNAME:elastic}
     password: ${ES_PASSWORD}
     restclient:
       ssl:
@@ -44,6 +44,8 @@ spring:
 agent-platform:
   workspace-root: /work/workspace
   verbose-trace-users: []
+  daily-report-enabled: ${DAILY_REPORT_ENABLED:false}
+  daily-report-cron: ${DAILY_REPORT_CRON:0 0 9 * * ?}
   sandbox:
     enabled: true
     namespace: md-agent-sandbox
@@ -107,6 +109,17 @@ retrieval:
   top-n: 20
   knn-candidates: 500
   knn-k: 20
+  max-chunks-per-document: 2
+  legacy-documents-public: true
+
+rag:
+  chunk-size: 1200
+  chunk-overlap: 200
+  summary-chars: 800
+  max-file-bytes: 104857600
+  connect-timeout-ms: 10000
+  read-timeout-ms: 60000
+  max-chunks-per-document: 5000
 
 confluence:
   baseUrl: http://wiki.huojintech.com/
@@ -119,12 +132,13 @@ confluence:
   wikiSyncEndYear: 2026
   wikiSyncYearStep: 2
   requestIntervalMs: 500
+  requestTimeoutMs: 30000
+  syncSpaceKeys: []
+  visibility: PUBLIC
 
+# 外部 XXL-Job 管理工具分页默认值；平台自身只使用 Quartz。
 xxl:
   job:
-    adminAddresses: http://nlb-280ub5yt9wzy81g1jlj7n3p8a.nlb.ap-southeast-1.bytepluses.com:30981/
-    appName: md-agent-platform
-    accessToken: ${XXL_ACCESS_TOKEN}
     page:
       jobGroup: 2
       triggerStatus: -1

@@ -1,8 +1,7 @@
 # md-agent-platform（在原有文件基础上改了 Service 与 env/端口）。
 #
 # 改动一：NodePort -> ClusterIP，并去掉两个 nodePort。
-#   30909（http）按"统一入口"的约定交给 md-gateway；
-#   30999（xxl-http）不再对外暴露。
+#   30909（http）按"统一入口"的约定交给 md-gateway。
 #
 # 改动二：端口 9090 -> 9091（统一端口约定：网关 8080 / iam 9090 / agent 9091 / data 9092），
 #   并加上 SPRING_PROFILES_ACTIVE=prod 与 NACOS_SERVER_ADDR。
@@ -10,9 +9,6 @@
 #      换新镜像时，集群里那份旧 Deployment 的 containerPort 还是 9090 —— 必须一起改，
 #      否则 Service 把 9091 转到 Pod 的 9090，表现是全部请求 connection refused。
 #      不确定的话先看镜像里的端口：`SERVER_PORT` 可以直接把应用拉回 9090，不用重新打包。
-#
-# 注意：如果 xxl-job admin 在集群外、并且需要主动触发执行器，9999 就必须保持可达，
-# 那时把 30999 单独留成 NodePort，或改成走网关加一条 /xxl/** 路由。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,9 +38,6 @@ spec:
             - containerPort: 9091
               protocol: TCP
               name: http
-            - containerPort: 9999
-              protocol: TCP
-              name: xxl-http
           env:
             # 环境选择：prod = 由 bootstrap.yml 里 on-profile: prod 那一段打开 Nacos 配置中心(本服务没引
             # nacos-discovery，所以不会注册自己，只拉配置)。
@@ -99,9 +92,5 @@ spec:
       port: 9091          # Service 集群内部暴露的端口；网关路由 URI 用 http://md-agent-platform:9091
       targetPort: 9091
       name: http
-    - protocol: TCP
-      port: 9999
-      targetPort: 9999
-      name: xxl-http
   # 不再对外暴露：智能体平台的接口走网关的 /agent-platform/** 进来。
   type: ClusterIP

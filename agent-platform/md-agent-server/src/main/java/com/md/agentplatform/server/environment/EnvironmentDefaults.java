@@ -66,7 +66,7 @@ public final class EnvironmentDefaults {
     }
 
     // ==================================================================================
-    // 十一个内置分组
+    // 内置分组
     // ==================================================================================
 
     private static GroupSeed nacos() {
@@ -116,13 +116,13 @@ public final class EnvironmentDefaults {
 
     private static GroupSeed xxljob() {
         EnvGroupEntity group = group("xxljob", "XXL-Job", 40,
-                "调度中心地址与登录账号。查执行器 / 加任务这类工具靠它。");
+                "外部 XXL-Job Admin 地址与登录账号。平台仅保留查询/管理工具，不使用 XXL-Job 调度自身任务。");
         List<EnvGroupKeyEntity> keys = new ArrayList<>();
         keys.add(key("xxljob", "consoleUrl", "控制台地址", "STRING", true, false, 10,
                 "https://cmr-uat-job.mindigitaltech.com/xxl-job-admin", "要带上下文路径"));
         keys.add(key("xxljob", "username", "用户名", "STRING", true, false, 20, "admin", null));
         keys.add(key("xxljob", "password", "密码", "STRING", true, true, 30, null,
-                "当前明文存储（调试期决定）"));
+                "仅用于登录外部 XXL-Job Admin"));
         return new GroupSeed(group, keys);
     }
 

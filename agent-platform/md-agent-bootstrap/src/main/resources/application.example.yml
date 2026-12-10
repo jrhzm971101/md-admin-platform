@@ -8,6 +8,9 @@
 # ============================================================================
 
 spring:
+  webflux:
+    multipart:
+      max-in-memory-size: ${WEBFLUX_MULTIPART_IN_MEMORY:2MB}
   # Elasticsearch 自签名证书信任（使用 HTTPS 时保留；HTTP 环境可删除本段）
   ssl:
     bundle:
@@ -65,6 +68,8 @@ spring:
 agent-platform:
   workspace-root: ${WORKSPACE_ROOT:workspace}
   verbose-trace-users: []              # 详细链路输出白名单（openId/userId）
+  daily-report-enabled: ${DAILY_REPORT_ENABLED:false}
+  daily-report-cron: ${DAILY_REPORT_CRON:0 0 9 * * ?}
 
   context:
     react:
@@ -317,6 +322,17 @@ retrieval:
   top-n: 20
   knn-candidates: 500
   knn-k: 20
+  max-chunks-per-document: 2
+  legacy-documents-public: ${RETRIEVAL_LEGACY_PUBLIC:true}
+
+rag:
+  chunk-size: ${RAG_CHUNK_SIZE:1200}
+  chunk-overlap: ${RAG_CHUNK_OVERLAP:200}
+  summary-chars: ${RAG_SUMMARY_CHARS:800}
+  max-file-bytes: ${RAG_MAX_FILE_BYTES:104857600}
+  connect-timeout-ms: ${RAG_CONNECT_TIMEOUT_MS:10000}
+  read-timeout-ms: ${RAG_READ_TIMEOUT_MS:60000}
+  max-chunks-per-document: ${RAG_MAX_CHUNKS:5000}
 
 # ── Confluence Wiki 同步 ──
 confluence:
@@ -330,13 +346,13 @@ confluence:
   wikiSyncEndYear: 2026
   wikiSyncYearStep: 2
   requestIntervalMs: 500
+  requestTimeoutMs: ${CONFLUENCE_TIMEOUT_MS:30000}
+  syncSpaceKeys: ${CONFLUENCE_SYNC_SPACES:}
+  visibility: ${CONFLUENCE_VISIBILITY:PUBLIC}
 
-# ── XXL-Job ──
+# ── 外部 XXL-Job 管理工具分页默认值（平台自身使用 Quartz）──
 xxl:
   job:
-    adminAddresses: ${XXL_JOB_ADMIN_ADDRESSES:}
-    appName: md-agent-platform
-    accessToken: ${XXL_JOB_ACCESS_TOKEN:}
     page:
       jobGroup: 2
       triggerStatus: -1

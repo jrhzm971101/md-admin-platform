@@ -276,7 +276,7 @@ class MyBatisTraceStoreIT {
      * 手工搭一个 MyBatis-Plus 的 SqlSessionFactory。
      *
      * <p>不启动 Spring 容器：这个测试要验的是存储层本身，启动整个应用会连带拉起
-     * Nacos / Redis / xxl-job，既慢又会引入无关的失败源。
+     * Nacos / Redis / 调度器，既慢又会引入无关的失败源。
      */
     private static SqlSessionFactory sqlSessionFactory(DataSource dataSource) throws Exception {
         MybatisSqlSessionFactoryBean factoryBean = new MybatisSqlSessionFactoryBean();

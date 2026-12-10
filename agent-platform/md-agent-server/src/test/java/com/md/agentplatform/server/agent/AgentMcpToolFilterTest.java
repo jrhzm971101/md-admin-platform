@@ -171,7 +171,7 @@ class AgentMcpToolFilterTest {
 
     private static McpSchema.Tool tool(String name) {
         return new McpSchema.Tool(name, null, "desc of " + name,
-                new McpSchema.JsonSchema("object", Map.of(), List.of(), false, null, null),
-                null, null, null);
+                Map.of("type", "object", "properties", Map.of()),
+                null, null, null, null);
     }
 }

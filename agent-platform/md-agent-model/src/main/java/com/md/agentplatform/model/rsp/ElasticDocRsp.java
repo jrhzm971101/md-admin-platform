@@ -22,6 +22,11 @@ public class ElasticDocRsp {
     private Integer pageNumber;
     private String mediaType;
 
+    private String ownerUserId;
+    private String visibility;
+    private String syncRunId;
+    private Long ingestedAt;
+
     // ===== Wiki 空间文档扩展字段 =====
     private String docType;
     private String confluenceId;

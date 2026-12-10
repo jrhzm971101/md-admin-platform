@@ -4,232 +4,264 @@ import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import com.md.admin.observability.webflux.MdcTaskDecorator;
+import com.md.agentplatform.model.rag.response.RagSearchHit;
 import com.md.agentplatform.model.rsp.DoubaoEmbeddingRsp;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
+import com.md.agentplatform.server.rag.RagAccessControl;
 import com.md.agentplatform.server.service.EmbeddingService;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
-import com.md.agentplatform.server.tools.AiTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 
 /**
- * 手动 RRF 混合检索：BM25 全文 + 稀疏向量 + 稠密向量 (kNN)。
+ * BM25 + 稀疏向量 + 稠密 kNN 的三路召回，并手写 RRF 融合。
+ *
+ * <p>用户身份由 Agent 的 RuntimeContext 或页面 JWT 提供，三路查询都带同一权限过滤器。
  */
-@Component
+@Service
 public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalService {
 
-    private static final Logger logger = LoggerFactory.getLogger(IntelligentRetrievalServiceImpl.class);
+    private static final Logger log = LoggerFactory.getLogger(IntelligentRetrievalServiceImpl.class);
 
-    @Autowired
-    private RrfProperties rrf;
+    private final RrfProperties rrf;
+    private final EmbeddingService embeddingService;
+    private final ElasticsearchClient esClient;
+    private final MdcTaskDecorator mdcTaskDecorator;
+    private final RagAccessControl accessControl;
 
-    @Autowired
-    private EmbeddingService embeddingService;
-
-    @Autowired
-    private ElasticsearchClient esClient;
-
-    @Autowired
-    private MdcTaskDecorator mdcTaskDecorator;
-
-    @Override
-    public String search(String query) {
-        return doSearch(query);
+    public IntelligentRetrievalServiceImpl(
+            RrfProperties rrf,
+            EmbeddingService embeddingService,
+            ElasticsearchClient esClient,
+            MdcTaskDecorator mdcTaskDecorator,
+            RagAccessControl accessControl) {
+        this.rrf = rrf;
+        this.embeddingService = embeddingService;
+        this.esClient = esClient;
+        this.mdcTaskDecorator = mdcTaskDecorator;
+        this.accessControl = accessControl;
     }
 
     @Override
-    public String search(String query, String userKey) {
-        return doSearch(query);
-    }
+    public List<RagSearchHit> search(String query, String userId, int limit) {
+        if (query == null || query.isBlank()) {
+            throw new IllegalArgumentException("query 不能为空");
+        }
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException("缺少可信用户身份，不能检索知识库");
+        }
+        int safeLimit = Math.max(1, Math.min(limit <= 0 ? rrf.getTopN() : limit, 100));
 
-    private String doSearch(String query) {
         DoubaoEmbeddingRsp embeddingRsp;
         try {
             embeddingRsp = embeddingService.getVectorByText(query);
         } catch (Exception e) {
-            logger.error("[RRF] 向量化失败，降级为纯 BM25 检索 query={} err={}", query, e.getMessage());
-            List<Hit<ElasticDocRsp>> bm25Hits = searchBM25(query);
-            return buildResult(bm25Hits);
+            log.error("[RRF] 向量化失败，降级为纯 BM25 query={} err={}", query, e.getMessage());
+            return rankedToSearchHits(bm25Only(query, userId), safeLimit);
         }
 
-        long start = System.currentTimeMillis();
-
+        long startedAt = System.currentTimeMillis();
         CompletableFuture<List<Hit<ElasticDocRsp>>> bm25Future = CompletableFuture.supplyAsync(
-                mdcTaskDecorator.wrapSupplier(() -> searchBM25(query)));
+                mdcTaskDecorator.wrapSupplier(() -> searchBM25(query, userId)));
         CompletableFuture<List<Hit<ElasticDocRsp>>> sparseFuture = CompletableFuture.supplyAsync(
-                mdcTaskDecorator.wrapSupplier(
-                        () -> searchSparseVector(embeddingRsp.getSpareEmbeddings())));
+                mdcTaskDecorator.wrapSupplier(() ->
+                        searchSparseVector(embeddingRsp.getSpareEmbeddings(), userId)));
         CompletableFuture<List<Hit<ElasticDocRsp>>> knnFuture = CompletableFuture.supplyAsync(
-                mdcTaskDecorator.wrapSupplier(
-                        () -> searchKnn(embeddingRsp.getDenseEmbeddings())));
+                mdcTaskDecorator.wrapSupplier(() ->
+                        searchKnn(embeddingRsp.getDenseEmbeddings(), userId)));
 
         CompletableFuture.allOf(bm25Future, sparseFuture, knnFuture).join();
 
-        List<Hit<ElasticDocRsp>> bm25Hits = bm25Future.join();
-        List<Hit<ElasticDocRsp>> sparseHits = sparseFuture.join();
-        List<Hit<ElasticDocRsp>> knnHits = knnFuture.join();
-
-        logger.info("[RRF] 三路检索完成 BM25={} sparse={} knn={} 耗时={}ms",
-                bm25Hits.size(), sparseHits.size(), knnHits.size(),
-                System.currentTimeMillis() - start);
-
-        List<Hit<ElasticDocRsp>> merged = rrfMerge(bm25Hits, sparseHits, knnHits);
-        return buildResult(merged);
+        List<RankedHit> merged = rrfMerge(
+                bm25Future.join(), sparseFuture.join(), knnFuture.join());
+        List<RagSearchHit> hits = rankedToSearchHits(merged, safeLimit);
+        log.info("[RRF] 检索完成 user={} bm25/sparse/knn={}/{}/{} merged={} returned={} elapsed={}ms",
+                userId,
+                bm25Future.join().size(), sparseFuture.join().size(), knnFuture.join().size(),
+                merged.size(), hits.size(), System.currentTimeMillis() - startedAt);
+        return hits;
     }
 
-    private List<Hit<ElasticDocRsp>> searchBM25(String query) {
+    private List<RankedHit> bm25Only(String query, String userId) {
+        List<Hit<ElasticDocRsp>> hits = searchBM25(query, userId);
+        List<RankedHit> ranked = new ArrayList<>();
+        for (int i = 0; i < hits.size(); i++) {
+            ranked.add(new RankedHit(hits.get(i), 1.0 / (rrf.getRrfK() + i + 1)));
+        }
+        return diversify(ranked, rrf.getTopN());
+    }
+
+    private List<Hit<ElasticDocRsp>> searchBM25(String query, String userId) {
         try {
-            SearchResponse<ElasticDocRsp> resp = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
                     .index(rrf.getIndexName())
                     .size(rrf.getRrfWindow())
-                    .query(q -> q.multiMatch(mm -> mm
-                            .fields("title^2", "content", "summary")
-                            .query(query))),
+                    .query(q -> q.bool(b -> b
+                            .filter(accessControl.visibilityFilter(userId, false))
+                            .must(m -> m.multiMatch(mm -> mm
+                                    .fields("title^2", "content", "summary")
+                                    .query(query))))),
                     ElasticDocRsp.class);
-            return resp.hits().hits();
+            return response.hits().hits();
         } catch (Exception e) {
-            logger.error("[RRF] BM25 检索失败: {}", e.getMessage(), e);
+            log.error("[RRF] BM25 检索失败: {}", e.getMessage(), e);
             return List.of();
         }
     }
 
-    private List<Hit<ElasticDocRsp>> searchSparseVector(Map<String, Float> sparseEmbeddings) {
+    private List<Hit<ElasticDocRsp>> searchSparseVector(
+            Map<String, Float> sparseEmbeddings, String userId) {
         if (sparseEmbeddings == null || sparseEmbeddings.isEmpty()) {
             return List.of();
         }
         try {
-            SearchResponse<ElasticDocRsp> resp = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
                     .index(rrf.getIndexName())
                     .size(rrf.getRrfWindow())
-                    .query(q -> q.sparseVector(sv -> sv
-                            .field("summarySparse")
-                            .queryVector(sparseEmbeddings))),
+                    .query(q -> q.bool(b -> b
+                            .filter(accessControl.visibilityFilter(userId, false))
+                            .must(m -> m.sparseVector(sv -> sv
+                                    .field("summarySparse")
+                                    .queryVector(sparseEmbeddings))))),
                     ElasticDocRsp.class);
-            return resp.hits().hits();
+            return response.hits().hits();
         } catch (Exception e) {
-            logger.error("[RRF] 稀疏向量检索失败: {}", e.getMessage(), e);
+            log.error("[RRF] 稀疏向量检索失败: {}", e.getMessage(), e);
             return List.of();
         }
     }
 
-    private List<Hit<ElasticDocRsp>> searchKnn(Float[] denseEmbeddings) {
+    private List<Hit<ElasticDocRsp>> searchKnn(Float[] denseEmbeddings, String userId) {
         if (denseEmbeddings == null || denseEmbeddings.length == 0) {
             return List.of();
         }
         try {
-            SearchResponse<ElasticDocRsp> resp = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
                     .index(rrf.getIndexName())
                     .knn(k -> k
                             .field("contentDense")
                             .k(rrf.getKnnK())
                             .numCandidates(rrf.getKnnCandidates())
+                            .filter(accessControl.visibilityFilter(userId, false))
                             .queryVector(Arrays.asList(denseEmbeddings))),
                     ElasticDocRsp.class);
-            return resp.hits().hits();
+            return response.hits().hits();
         } catch (Exception e) {
-            logger.error("[RRF] kNN 检索失败: {}", e.getMessage(), e);
+            log.error("[RRF] kNN 检索失败: {}", e.getMessage(), e);
             return List.of();
         }
     }
 
-    private List<Hit<ElasticDocRsp>> rrfMerge(
+    private List<RankedHit> rrfMerge(
             List<Hit<ElasticDocRsp>> bm25Hits,
             List<Hit<ElasticDocRsp>> sparseHits,
             List<Hit<ElasticDocRsp>> knnHits) {
+        Map<String, Double> scores = new LinkedHashMap<>();
+        Map<String, Hit<ElasticDocRsp>> documents = new LinkedHashMap<>();
+        accumulate(bm25Hits, scores, documents);
+        accumulate(sparseHits, scores, documents);
+        accumulate(knnHits, scores, documents);
 
-        Map<String, Double> rrfScores = new LinkedHashMap<>();
-        Map<String, Hit<ElasticDocRsp>> docMap = new LinkedHashMap<>();
-
-        accumulate(bm25Hits, rrfScores, docMap);
-        accumulate(sparseHits, rrfScores, docMap);
-        accumulate(knnHits, rrfScores, docMap);
-
-        return rrfScores.entrySet().stream()
+        List<RankedHit> ranked = scores.entrySet().stream()
                 .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-                .limit(rrf.getTopN())
-                .map(e -> docMap.get(e.getKey()))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
+                .limit((long) rrf.getTopN() * Math.max(1, rrf.getMaxChunksPerDocument()))
+                .map(entry -> new RankedHit(
+                        documents.get(entry.getKey()), entry.getValue()))
+                .filter(item -> item.hit() != null && item.hit().source() != null)
+                .toList();
+        return diversify(ranked, rrf.getTopN());
     }
 
-    private void accumulate(List<Hit<ElasticDocRsp>> hits,
-                            Map<String, Double> rrfScores,
-                            Map<String, Hit<ElasticDocRsp>> docMap) {
+    private void accumulate(
+            List<Hit<ElasticDocRsp>> hits,
+            Map<String, Double> scores,
+            Map<String, Hit<ElasticDocRsp>> documents) {
         for (int i = 0; i < hits.size(); i++) {
             Hit<ElasticDocRsp> hit = hits.get(i);
-            String docId = hit.id();
-            if (docId == null) {
+            if (hit.id() == null) {
                 continue;
             }
-
-            int rank = i + 1;
-            double score = 1.0 / (rrf.getRrfK() + rank);
-            rrfScores.merge(docId, score, Double::sum);
-            docMap.putIfAbsent(docId, hit);
+            scores.merge(hit.id(), 1.0 / (rrf.getRrfK() + i + 1), Double::sum);
+            documents.putIfAbsent(hit.id(), hit);
         }
     }
 
-    private String buildResult(List<Hit<ElasticDocRsp>> hits) {
-        StringBuilder result = new StringBuilder();
-        for (int idx = 0; idx < hits.size(); idx++) {
-            Hit<ElasticDocRsp> hit = hits.get(idx);
-            ElasticDocRsp source = hit.source();
+    /**
+     * 同一父文档最多保留 N 个 chunk。摘要稀疏向量被所有 chunk 共享，
+     * 不去重时单篇长文档很容易占满 TopN。
+     */
+    private List<RankedHit> diversify(List<RankedHit> ranked, int limit) {
+        Map<String, Integer> perDocument = new LinkedHashMap<>();
+        List<RankedHit> result = new ArrayList<>();
+        for (RankedHit item : ranked) {
+            String documentKey = documentKey(item.hit());
+            int count = perDocument.getOrDefault(documentKey, 0);
+            if (count >= rrf.getMaxChunksPerDocument()) {
+                continue;
+            }
+            perDocument.put(documentKey, count + 1);
+            result.add(item);
+            if (result.size() >= limit) {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static String documentKey(Hit<ElasticDocRsp> hit) {
+        ElasticDocRsp source = hit.source();
+        if (source == null) {
+            return Objects.toString(hit.id(), "_unknown");
+        }
+        if (source.getParentDocId() != null && !source.getParentDocId().isBlank()) {
+            return source.getParentDocId();
+        }
+        return Objects.toString(hit.id(), "_unknown");
+    }
+
+    private static List<RagSearchHit> toSearchHits(List<Hit<ElasticDocRsp>> hits, int limit) {
+        List<RankedHit> ranked = new ArrayList<>();
+        for (int i = 0; i < hits.size(); i++) {
+            ranked.add(new RankedHit(hits.get(i), 1.0 / (i + 1)));
+        }
+        return rankedToSearchHits(ranked, limit);
+    }
+
+    private static List<RagSearchHit> rankedToSearchHits(List<RankedHit> ranked, int limit) {
+        List<RagSearchHit> result = new ArrayList<>();
+        for (RankedHit item : ranked) {
+            ElasticDocRsp source = item.hit().source();
             if (source == null) {
                 continue;
             }
-
-            String cleaned = AiTool.cleanText(source.getContent());
-            if (cleaned == null || cleaned.isBlank()) {
-                continue;
+            result.add(new RagSearchHit(
+                    item.hit().id(),
+                    source.getParentDocId(),
+                    source.getTitle(),
+                    source.getContent(),
+                    source.getSummary(),
+                    source.getSourceUrl(),
+                    source.getChannel(),
+                    source.getDocType(),
+                    source.getSpaceKey(),
+                    item.score()));
+            if (result.size() >= limit) {
+                break;
             }
-
-            String channel = source.getChannel();
-            String channelLabel = channel != null ? channelLabel(channel) : "";
-
-            result.append('[').append(idx + 1).append(']');
-            if (!channelLabel.isEmpty()) {
-                result.append(" 来源:").append(channelLabel);
-            }
-            result.append('\n');
-
-            String title = source.getTitle();
-            if (title != null && !title.isBlank()) {
-                result.append("文档标题: ").append(title).append('\n');
-            }
-
-            String summary = source.getSummary();
-            if (summary != null && !summary.isBlank()) {
-                result.append("文档摘要: ").append(summary).append('\n');
-            }
-
-            result.append("文档内容:\n")
-                    .append(cleaned).append('\n')
-                    .append("文档来源: ")
-                    .append(Objects.toString(source.getSourceUrl(), "未知来源"))
-                    .append("\n\n");
         }
-        return result.toString();
+        return result;
     }
 
-    private static String channelLabel(String channel) {
-        return switch (channel) {
-            case "wiki" -> "Wiki";
-            case "upload" -> "上传文档";
-            case "lark" -> "飞书";
-            case "workwx" -> "企业微信";
-            case "web" -> "网页";
-            default -> "";
-        };
+    private record RankedHit(Hit<ElasticDocRsp> hit, double score) {
     }
 }

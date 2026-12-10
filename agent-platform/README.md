@@ -25,7 +25,7 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 | 页面对话 | `POST /api/agents/{agentId}/chat` 以 SSE 流式返回，runId 语义与 IM 渠道一致 |
 | 全链路观测 | run / event 内存热数据 + MySQL 归档 + SSE 实时事件树，支持子 Agent 父子链路与会话聚合 |
 | 会话与状态 | 会话记录、按 Agent 隔离的 State Store、工作区 KV（可切换本地 / 远端后端） |
-| 工具生态 | MySQL/SQL、Elasticsearch/RAG、SkyWalking、Grafana、GitLab、Nacos、NineData、Workday、RabbitMQ、XXL-Job、容器日志等 |
+| 工具生态 | MySQL/SQL、Elasticsearch/RAG、SkyWalking、Grafana、GitLab、Nacos、NineData、Workday、RabbitMQ、外部 XXL-Job 管理、容器日志等 |
 | 工作流与子 Agent | agent / condition / join 节点编排，子 Agent 支持同步与异步执行形态 |
 | 定时任务 | Quartz Cluster 调度、页面 CRUD、运行记录、执行链路关联、Agent 原生 schedule 工具 |
 | 环境目录 | 环境 → 分组 → 实例三级元数据，为工具提供多环境连接信息与凭据引用 |
@@ -83,7 +83,7 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 - Java 21、Spring Boot 3.5（WebFlux）、Spring Cloud 2025
 - AgentScope 2.1（harness、OpenAI 兼容模型、渠道扩展、MySQL 扩展）
 - MyBatis-Plus 3.5、MySQL 8、Redis、Elasticsearch 9
-- Nacos（可选配置中心）、XXL-Job
+- Nacos（可选配置中心）
 - Lombok、Swagger Annotations
 
 ## 快速开始
@@ -94,7 +94,7 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 - MySQL 8.0（必需）
 - Redis 6+（检索权限 / 缓存）
 - Elasticsearch 9（使用 RAG 检索时需要）
-- Nacos、XXL-Job（可选）
+- Nacos（可选）
 
 ### 2. 初始化数据库
 
@@ -129,7 +129,7 @@ cp application.example.yml application.yml
 | `ES_URIS` / `ES_USERNAME` / `ES_PASSWORD` | Elasticsearch |
 | `MODEL_API_KEY` / `MODEL_BASE_URL` / `MODEL_NAME` | 对话模型 |
 | `CONFLUENCE_BASE_URL` / `CONFLUENCE_USERNAME` / `CONFLUENCE_PASSWORD` | Wiki 同步 |
-| `XXL_JOB_ADMIN_ADDRESSES` / `XXL_JOB_ACCESS_TOKEN` | 调度中心 |
+| `DAILY_REPORT_ENABLED` / `DAILY_REPORT_CRON` | 内置日报 Quartz 任务 |
 | `GITLAB_BASE_DIR` | 代码快照目录 |
 | `SERVER_CONTEXT_PATH` | 接口前缀，默认 `/agent-platform` |
 | `WORKSPACE_ROOT` | Agent 工作区根目录 |

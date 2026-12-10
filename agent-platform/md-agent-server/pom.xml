@@ -96,7 +96,7 @@
             <artifactId>mysql-connector-j</artifactId>
         </dependency>
 
-        <!-- AgentScope 框架（harness + model-openai + xxl-job 调度） -->
+        <!-- AgentScope 框架（harness + model-openai + Quartz 调度） -->
         <dependency>
             <groupId>io.agentscope</groupId>
             <artifactId>agentscope-harness</artifactId>
@@ -109,12 +109,12 @@
         </dependency>
         <dependency>
             <groupId>io.agentscope</groupId>
-            <artifactId>agentscope-extensions-sandbox-kubernetes</artifactId>
+            <artifactId>agentscope-extensions-rag-simple</artifactId>
             <version>${agentscope-version}</version>
         </dependency>
         <dependency>
             <groupId>io.agentscope</groupId>
-            <artifactId>agentscope-extensions-scheduler-xxl-job</artifactId>
+            <artifactId>agentscope-extensions-sandbox-kubernetes</artifactId>
             <version>${agentscope-version}</version>
         </dependency>
         <dependency>

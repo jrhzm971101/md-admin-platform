@@ -1,0 +1,251 @@
+package com.md.agentplatform.server.service.impl;
+
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.elasticsearch._types.SortOrder;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.model.rag.response.RagChunkView;
+import com.md.agentplatform.model.rag.response.RagDocumentView;
+import com.md.agentplatform.model.rag.response.RagModuleStatsView;
+import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
+import com.md.agentplatform.model.rsp.ElasticDocRsp;
+import com.md.agentplatform.server.config.RrfProperties;
+import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.service.RagKnowledgeAdminService;
+import com.md.agentplatform.server.service.WikiSyncService;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * RAG 页面管理实现：文档列表、详情、删除和概览全部直接查询 doc_vector。
+ */
+@Service
+public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
+
+    private final ElasticsearchClient esClient;
+    private final RrfProperties rrfProperties;
+    private final RagAccessControl accessControl;
+    private final WikiSyncService wikiSyncService;
+
+    public RagKnowledgeAdminServiceImpl(
+            ElasticsearchClient esClient,
+            RrfProperties rrfProperties,
+            RagAccessControl accessControl,
+            WikiSyncService wikiSyncService) {
+        this.esClient = esClient;
+        this.rrfProperties = rrfProperties;
+        this.accessControl = accessControl;
+        this.wikiSyncService = wikiSyncService;
+    }
+
+    @Override
+    public PageResult<RagDocumentView> listDocuments(
+            String keyword, String docType, String userId,
+            boolean includeAll, int page, int size) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        Query query = listQuery(keyword, docType, userId, includeAll);
+        try {
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+                    .index(rrfProperties.getIndexName())
+                    .query(query)
+                    .collapse(c -> c.field("parentDocId"))
+                    .from((safePage - 1) * safeSize)
+                    .size(safeSize)
+                    .sort(so -> so.field(f -> f
+                            .field("ingestedAt")
+                            .order(SortOrder.Desc)))
+                    .aggregations("documents", a -> a
+                            .cardinality(c -> c.field("parentDocId"))),
+                    ElasticDocRsp.class);
+            long total = response.aggregations().get("documents").cardinality().value();
+            List<RagDocumentView> items = new ArrayList<>();
+            for (Hit<ElasticDocRsp> hit : response.hits().hits()) {
+                ElasticDocRsp source = hit.source();
+                if (source != null) {
+                    items.add(toView(source));
+                }
+            }
+            return PageResult.of(items, total, safePage, safeSize);
+        } catch (Exception e) {
+            throw knowledgeBaseUnavailable(e);
+        }
+    }
+
+    @Override
+    public RagDocumentView document(String parentDocId, String userId, boolean includeAll) {
+        if (parentDocId == null || parentDocId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "documentId 不能为空");
+        }
+        Query query = Query.of(q -> q.bool(b -> b
+                .filter(accessControl.visibilityFilter(userId, includeAll))
+                .must(m -> m.term(t -> t.field("parentDocId").value(parentDocId)))));
+        try {
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+                    .index(rrfProperties.getIndexName())
+                    .query(query)
+                    .collapse(c -> c.field("parentDocId"))
+                    .size(1),
+                    ElasticDocRsp.class);
+            if (response.hits().hits().isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "文档不存在或无权访问");
+            }
+            return toView(response.hits().hits().getFirst().source());
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            throw knowledgeBaseUnavailable(e);
+        }
+    }
+
+    @Override
+    public List<RagChunkView> chunks(
+            String parentDocId, String userId, boolean includeAll) {
+        if (parentDocId == null || parentDocId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "documentId 不能为空");
+        }
+        Query query = Query.of(q -> q.bool(b -> b
+                .filter(accessControl.visibilityFilter(userId, includeAll))
+                .must(m -> m.term(t -> t.field("parentDocId").value(parentDocId)))));
+        try {
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+                    .index(rrfProperties.getIndexName())
+                    .query(query)
+                    .sort(so -> so.field(f -> f
+                            .field("chunkIndex")
+                            .order(SortOrder.Asc)))
+                    .size(1000),
+                    ElasticDocRsp.class);
+            List<RagChunkView> chunks = new ArrayList<>();
+            for (Hit<ElasticDocRsp> hit : response.hits().hits()) {
+                ElasticDocRsp source = hit.source();
+                if (source != null) {
+                    chunks.add(new RagChunkView(
+                            hit.id(), source.getChunkIndex(),
+                            source.getTitle(), source.getContent()));
+                }
+            }
+            return chunks;
+        } catch (Exception e) {
+            throw knowledgeBaseUnavailable(e);
+        }
+    }
+
+    @Override
+    public void deleteDocument(String parentDocId, String userId, boolean includeAll) {
+        RagDocumentView view = document(parentDocId, userId, includeAll);
+        if (!includeAll && !Objects.equals(view.ownerUserId(), userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能删除自己上传的知识库文档");
+        }
+        try {
+            esClient.deleteByQuery(d -> d
+                    .index(rrfProperties.getIndexName())
+                    .query(q -> q.term(t -> t
+                            .field("parentDocId")
+                            .value(parentDocId))));
+        } catch (Exception e) {
+            throw knowledgeBaseUnavailable(e);
+        }
+    }
+
+    @Override
+    public RagModuleStatsView stats(String userId, boolean includeAll) {
+        long chunks = count(wildcardQuery(userId, includeAll, null), -1);
+        long documents = count(wildcardQuery(userId, includeAll, null), 0);
+        Map<String, Long> documentsByType = new LinkedHashMap<>();
+        documentsByType.put("wiki", count(wildcardQuery(userId, includeAll, "wiki"), 0));
+        documentsByType.put("upload", count(wildcardQuery(userId, includeAll, "upload"), 0));
+        WikiSyncStatusView sync = wikiSyncService.status();
+        return new RagModuleStatsView(
+                rrfProperties.getIndexName(),
+                documents,
+                chunks,
+                documentsByType,
+                sync.running(),
+                sync.lastSyncAt(),
+                sync.lastSyncStatus(),
+                sync.lastSyncMessage());
+    }
+
+    private long count(Query query, int mode) {
+        try {
+            SearchResponse<Void> response = esClient.search(s -> {
+                s.index(rrfProperties.getIndexName())
+                        .query(query)
+                        .size(0)
+                        .trackTotalHits(t -> t.enabled(true));
+                if (mode == 0) {
+                    s.aggregations("documents", a -> a
+                            .cardinality(c -> c.field("parentDocId")));
+                }
+                return s;
+            }, Void.class);
+            if (mode == 0) {
+                return response.aggregations().get("documents").cardinality().value();
+            }
+            return response.hits().total() == null ? 0 : response.hits().total().value();
+        } catch (Exception e) {
+            throw knowledgeBaseUnavailable(e);
+        }
+    }
+
+    private Query listQuery(
+            String keyword, String docType, String userId, boolean includeAll) {
+        Query access = accessControl.visibilityFilter(userId, includeAll);
+        return Query.of(q -> q.bool(b -> {
+            b.filter(access);
+            if (docType != null && !docType.isBlank()) {
+                b.filter(f -> f.term(t -> t.field("docType").value(docType)));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                b.must(m -> m.multiMatch(mm -> mm
+                        .fields("title^2", "content", "summary", "sourceFileName")
+                        .query(keyword)));
+            }
+            return b;
+        }));
+    }
+
+    private Query wildcardQuery(String userId, boolean includeAll, String docType) {
+        Query access = accessControl.visibilityFilter(userId, includeAll);
+        if (docType == null || docType.isBlank()) {
+            return access;
+        }
+        return Query.of(q -> q.bool(b -> b
+                .filter(access)
+                .filter(f -> f.term(t -> t.field("docType").value(docType)))));
+    }
+
+    private static RagDocumentView toView(ElasticDocRsp source) {
+        return new RagDocumentView(
+                source.getParentDocId(),
+                source.getTitle(),
+                source.getSummary(),
+                source.getSourceFileName(),
+                source.getSourceUrl(),
+                source.getChannel(),
+                source.getDocType(),
+                source.getOwnerUserId(),
+                source.getVisibility(),
+                source.getSpaceKey(),
+                source.getSpaceName(),
+                source.getLastModified(),
+                source.getIngestedAt());
+    }
+
+    private static ResponseStatusException knowledgeBaseUnavailable(Exception e) {
+        return new ResponseStatusException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "知识库暂时不可用: " + e.getMessage(),
+                e);
+    }
+}

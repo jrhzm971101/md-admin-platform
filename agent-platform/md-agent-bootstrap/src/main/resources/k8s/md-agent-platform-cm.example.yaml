@@ -117,6 +117,17 @@ data:
       top-n: 20
       knn-candidates: 500
       knn-k: 20
+      max-chunks-per-document: 2
+      legacy-documents-public: true
+
+    rag:
+      chunk-size: 1200
+      chunk-overlap: 200
+      summary-chars: 800
+      max-file-bytes: 104857600
+      connect-timeout-ms: 10000
+      read-timeout-ms: 60000
+      max-chunks-per-document: 5000
 
     openobserve:
       baseUrl: https://REPLACE_WITH_OPENOBSERVE_HOST

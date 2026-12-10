@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -44,7 +45,7 @@ public class StatelessHttpMcpClient extends McpClientWrapper {
     private final Map<String, String> headers;
     private final Duration timeout;
     private final HttpClient http;
-    private final McpJsonMapper mcpJson = McpJsonMapper.getDefault();
+    private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(JSON);
     private final AtomicLong ids = new AtomicLong();
 
     public StatelessHttpMcpClient(String name, String url, Map<String, String> headers, Duration timeout) {

@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 /**
  * 环境目录解析服务 —— 工具侧唯一的入口。
  *
- * <p>只保留 11 个内置分组 + 实例重载的强类型访问器。页面自由创建的业务分组当前没有
+ * <p>只保留内置分组的强类型访问器。页面自由创建的业务分组当前没有
  * 运行时消费方，因此不再保留 {@code group/value/groups} 这类通用读取口，避免形成
  * “页面能建、工具读不到”的悬空能力。
  */
@@ -57,7 +57,7 @@ public class EnvironmentRegistry {
         return catalog.project(environment, "rabbitmq", instance, Rabbit.class);
     }
 
-    /** 指定环境的 XXL-Job 控制台信息；未配置则抛异常。 */
+    /** 外部 XXL-Job Admin 控制台信息；未配置则抛异常。 */
     public XxlJob xxljob(String environment) {
         return catalog.project(environment, "xxljob", XxlJob.class);
     }

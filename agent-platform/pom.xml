@@ -25,7 +25,7 @@
 
     <!-- 仅保留 agent 平台专属版本；spring/cloud/alibaba/lombok/mysql/nacos 等公共版本由父 md-admin-platform 提供 -->
     <properties>
-        <agentscope-version>2.1.0-BETA1</agentscope-version>
+        <agentscope-version>2.1.0-beta2</agentscope-version>
         <elasticsearch-version>9.2.3</elasticsearch-version>
         <lark-version>2.6.1</lark-version>
         <swagger.version>2.2.15</swagger.version>

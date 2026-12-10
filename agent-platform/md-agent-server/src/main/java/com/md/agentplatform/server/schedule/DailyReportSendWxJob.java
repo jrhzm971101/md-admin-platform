@@ -7,13 +7,15 @@ import com.md.agentplatform.model.resource.entity.PromptEntity;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
-import com.xxl.job.core.handler.annotation.XxlJob;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import lombok.extern.slf4j.Slf4j;
+import org.quartz.JobExecutionContext;
+import org.quartz.JobExecutionException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.quartz.QuartzJobBean;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -31,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Slf4j
 @Component
-public class DailyReportSendWxJob {
+public class DailyReportSendWxJob extends QuartzJobBean {
 
     /** 执行任务的 agent 名 —— 运行时的 agent 表（{@code md_agent}）里的主键。 */
     private static final String AGENT_NAME = "trading_anomaly_agent";
@@ -55,7 +57,6 @@ public class DailyReportSendWxJob {
     @Autowired
     private ControlPlaneStore controlPlaneStore;
 
-    @XxlJob("dailyReportSendWxJob")
     public void run() {
         log.info("[DailyReport] 定时任务开始执行");
 
@@ -93,9 +94,9 @@ public class DailyReportSendWxJob {
         String runId = TraceRunIdGenerator.next();
         try {
             RuntimeContext runtime = RuntimeContext.builder()
-                    .sessionId("xxl-job-daily-repor-"
+                    .sessionId("quartz-daily-report-"
                             + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHH")))
-                    .userId("xxl-job")
+                    .userId("quartz-schedule")
                     .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
                     // 来源只影响观测页的筛选与展示，不参与任何业务判断。
                     .put(AgentTraceRegistry.SOURCE_ATTR, AgentTraceRun.SOURCE_SCHEDULE)
@@ -125,6 +126,11 @@ public class DailyReportSendWxJob {
             log.error("[DailyReport] 定时任务执行异常 run={} elapsed={}ms err={}",
                     runId, elapsed, e.getMessage(), e);
         }
+    }
+
+    @Override
+    protected void executeInternal(JobExecutionContext context) throws JobExecutionException {
+        run();
     }
 
     /**

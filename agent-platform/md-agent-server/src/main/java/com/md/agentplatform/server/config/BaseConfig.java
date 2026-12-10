@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 基础设施配置（裁剪自原 BaseConfig）。
  *
- * <p>原 TOS/MinIO/Lark 全局 Client/XXL-Job/Confluence 均已按"核心平台"范围剔除。
+ * <p>原 TOS/MinIO/Lark 全局 Client/Confluence 均已按"核心平台"范围剔除。
  * Lark Client 现由各 {@code FeishuBotInstance} 独立持有，不再作为全局 Bean。
  * 保留 ArkService（供向量化 embedding 用）。
  */

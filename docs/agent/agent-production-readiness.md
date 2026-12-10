@@ -35,7 +35,7 @@
 | T-7 | 记忆 | 记忆保留期未配置 | 工程债 |
 | T-8 | 治理 | 权限层被硬编码为 BYPASS | 高危 |
 | T-9 | 治理 | 未用 askRules 做发送审批闸门 | 高危 |
-| T-10 | 运行 | scheduler-xxl-job 已引依赖但未使用 | 阻塞 |
+| T-10 | 运行 | Quartz Cluster 调度、运行记录与页面管理已接入 | 闭环 |
 | T-11 | 运行 | 无分布式状态，workspace 落本地磁盘 | 高危 |
 | T-12 | 运行 | 异步工具超时 / 任务仓储全默认 | 工程债 |
 | T-13 | 运行 | 中断与优雅停机未接，换实例硬 close | 工程债 |
@@ -66,13 +66,11 @@
 - [ ] 控制面页面能看到 `workwx_batch_agent` 处于「已发布」
 - [ ] 生产配置启动后，`GET /api/agents` 返回里包含它
 
-### B-2 没有任何触发方式 `阻塞`
+### B-2 定时触发已迁移到 Quartz
 
-**现状**：全仓库 `rg "@Scheduled|EnableScheduling|TaskScheduler"` 零命中。`server/tool/xxljob/` 那 6 个类只是**通过 REST 管理 XXL-JOB 控制台**的工具，不是"被调度"。
+**现状**：平台通过 `md_agent_schedule` + Quartz Cluster 提供 CRON / FIXED_RATE / FIXED_DELAY 调度，页面 `/schedules` 和 Agent 原生 schedule 工具共用同一套任务定义与运行记录。
 
-**缺口**：现在只能靠人在企微里发一句话触发。对一个"每月自动提醒填报"的机器人，这不叫上线。
-
-**怎么修**：见 T-10（框架的 `agentscope-extensions-scheduler-xxl-job` 依赖已经在 `md-agent-server/pom.xml:89`，接上即可）；或外部调度直接调 REST / 发一条消息触发。
+**说明**：`server/tool/xxljob/` 保留的是调用其他 XXL-Job Admin 的管理工具，不参与本平台的内部调度。
 
 **验收**：
 - [ ] 有一个不需要人工介入的定时触发路径
@@ -317,13 +315,11 @@ builder.permissionContext(PermissionContextState.builder().mode(PermissionMode.B
 
 ## 第四部分 框架技术：运行与调度
 
-### T-10 scheduler-xxl-job 已引依赖但未使用 `阻塞`
+### T-10 Quartz Cluster 调度 `闭环`
 
-**现状**：`md-agent-server/pom.xml:89-91` 已声明 `agentscope-extensions-scheduler-xxl-job`。但 `rg "agentscope.extensions.scheduler"` 在 `md-agent-server/src` 与 `md-agent-bootstrap/src` **零命中**。
+**现状**：`QuartzScheduleBackend` 负责 CRON / FIXED_RATE / FIXED_DELAY 的后端注册，`PlatformAgentQuartzJob` 统一桥接 `AgentManager`，运行记录写入 `md_agent_schedule_run`。
 
-**缺口**：这是"定时触发 agent"的现成能力，只差接上。
-
-**怎么修**：按扩展的接入方式（executor handler）把 agent 触发注册进去；或先接一个更简单的进程内调度验证链路，再换 XXL-JOB。
+**内置日报**：`DailyReportSendWxJob` 已从 XXL 注解迁移为 `QuartzJobBean`，通过 `agent-platform.daily-report-enabled` 和 `agent-platform.daily-report-cron` 配置。
 
 **验收**：
 - [ ] 定时触发跑通（见 B-2 验收）

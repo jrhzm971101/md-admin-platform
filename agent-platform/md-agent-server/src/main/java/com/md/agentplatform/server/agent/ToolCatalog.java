@@ -6,6 +6,8 @@ import com.md.agentplatform.model.agent.model.ToolMeta;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import io.agentscope.core.tool.AgentTool;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.state.AgentState;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
@@ -46,6 +48,9 @@ public class ToolCatalog {
                 }
                 List<ToolMeta.ParamMeta> params = new ArrayList<>();
                 for (Parameter parameter : method.getParameters()) {
+                    if (isInjectedParameter(parameter.getType())) {
+                        continue;
+                    }
                     ToolParam toolParam = parameter.getAnnotation(ToolParam.class);
                     params.add(new ToolMeta.ParamMeta(
                             toolParam != null ? toolParam.name() : parameter.getName(),
@@ -64,6 +69,14 @@ public class ToolCatalog {
             }
         }
         return result;
+    }
+
+    /**
+     * RuntimeContext / AgentState 由 AgentScope 从执行上下文注入，不是模型参数。
+     */
+    private static boolean isInjectedParameter(Class<?> type) {
+        return RuntimeContext.class.isAssignableFrom(type)
+                || AgentState.class.isAssignableFrom(type);
     }
 
     /**

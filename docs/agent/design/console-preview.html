@@ -1228,7 +1228,7 @@ pre.j::-webkit-scrollbar-thumb{background:#3a3f4b;border-radius:5px}
               <div class="ph">月度工时填报核对<span class="rt">v7</span></div>
               <div class="pb">
                 <div class="steps" style="flex-direction:column;align-items:flex-start;gap:10px;font-size:12px">
-                  <div><span class="ordnum">1</span> 触发 · 工作日 09:00 由 XXL-Job 拉起</div>
+                  <div><span class="ordnum">1</span> 触发 · 工作日 09:00 由 Quartz 拉起</div>
                   <div><span class="ordnum">2</span> workwx_batch_agent 读取 skill <span class="mono">batch-audit-and-notify</span>，取全量名单与当月应提交日</div>
                   <div><span class="ordnum">3</span> 拆片（≤35 人/片）并发派发 workwx_doc_agent 核对工时表</div>
                   <div><span class="ordnum">4</span> 父侧汇总缺失与不规范项，去重后交给 workwx_notify_agent</div>

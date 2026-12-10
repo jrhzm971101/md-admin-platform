@@ -1,0 +1,215 @@
+package com.md.agentplatform.controller.rag;
+
+import com.md.agentplatform.model.common.response.PageResult;
+import com.md.agentplatform.model.rag.RagIngestionResult;
+import com.md.agentplatform.model.rag.request.RagImportRequest;
+import com.md.agentplatform.model.rag.request.RagSearchRequest;
+import com.md.agentplatform.model.rag.request.RagWikiSyncRequest;
+import com.md.agentplatform.model.rag.response.RagDocumentView;
+import com.md.agentplatform.model.rag.response.RagChunkView;
+import com.md.agentplatform.model.rag.response.RagModuleStatsView;
+import com.md.agentplatform.model.rag.response.RagSearchHit;
+import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.service.IntelligentRetrievalService;
+import com.md.agentplatform.server.service.RagIngestionService;
+import com.md.agentplatform.server.service.RagKnowledgeAdminService;
+import com.md.agentplatform.server.service.WikiSyncService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Supplier;
+
+/**
+ * RAG 知识库页面接口。
+ *
+ * <ul>
+ *   <li>GET    /api/rag/stats</li>
+ *   <li>GET    /api/rag/documents</li>
+ *   <li>GET    /api/rag/documents/{documentId}</li>
+ *   <li>POST   /api/rag/documents/upload</li>
+ *   <li>POST   /api/rag/documents/import</li>
+ *   <li>DELETE /api/rag/documents/{documentId}</li>
+ *   <li>POST   /api/rag/search</li>
+ *   <li>GET    /api/rag/wiki/status</li>
+ *   <li>POST   /api/rag/wiki/sync</li>
+ * </ul>
+ */
+@RestController
+@RequestMapping("/api/rag")
+public class RagController {
+
+    private final RagKnowledgeAdminService documents;
+    private final RagIngestionService ingestion;
+    private final IntelligentRetrievalService retrieval;
+    private final WikiSyncService wikiSync;
+    private final DataRoleAccessService authorization;
+
+    public RagController(
+            RagKnowledgeAdminService documents,
+            RagIngestionService ingestion,
+            IntelligentRetrievalService retrieval,
+            WikiSyncService wikiSync,
+            DataRoleAccessService authorization) {
+        this.documents = documents;
+        this.ingestion = ingestion;
+        this.retrieval = retrieval;
+        this.wikiSync = wikiSync;
+        this.authorization = authorization;
+    }
+
+    @GetMapping("/stats")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<RagModuleStatsView> stats(@AuthenticationPrincipal Jwt jwt) {
+        return blocking(() -> documents.stats(
+                userId(jwt), authorization.isSuperAdmin(jwt)));
+    }
+
+    @GetMapping("/documents")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<PageResult<RagDocumentView>> documents(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String docType,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return blocking(() -> documents.listDocuments(
+                keyword, docType, userId(jwt), authorization.isSuperAdmin(jwt),
+                page, size));
+    }
+
+    @GetMapping("/documents/{documentId}")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<RagDocumentView> document(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String documentId) {
+        return blocking(() -> documents.document(
+                documentId, userId(jwt), authorization.isSuperAdmin(jwt)));
+    }
+
+    @GetMapping("/documents/{documentId}/chunks")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<List<RagChunkView>> chunks(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String documentId) {
+        return blocking(() -> documents.chunks(
+                documentId, userId(jwt), authorization.isSuperAdmin(jwt)));
+    }
+
+    @PostMapping(value = "/documents/upload",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<ResponseEntity<RagIngestionResult>> upload(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestPart("file") FilePart file) {
+        String userId = userId(jwt);
+        String fileName = file.filename();
+        Path temp;
+        try {
+            String suffix = fileName != null && fileName.contains(".")
+                    ? fileName.substring(fileName.lastIndexOf('.'))
+                    : ".tmp";
+            temp = Files.createTempFile("rag-upload-", suffix);
+        } catch (Exception e) {
+            return Mono.error(e);
+        }
+        return DataBufferUtils.write(file.content(), temp)
+                .then(blocking(() -> ingestion.ingestPath(temp, fileName, userId)))
+                .map(result -> result.success()
+                        ? ResponseEntity.ok(result)
+                        : ResponseEntity.unprocessableEntity().body(result))
+                .doFinally(signal -> {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (Exception ignored) {
+                    }
+                });
+    }
+
+    @PostMapping("/documents/import")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<ResponseEntity<RagIngestionResult>> importDocument(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody RagImportRequest request) {
+        return blocking(() -> ingestion.ingestLocation(request.location(), userId(jwt)))
+                .map(result -> result.success()
+                        ? ResponseEntity.ok(result)
+                        : ResponseEntity.unprocessableEntity().body(result));
+    }
+
+    @DeleteMapping("/documents/{documentId}")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<ResponseEntity<?>> deleteDocument(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String documentId) {
+        return blocking(() -> {
+            documents.deleteDocument(
+                    documentId, userId(jwt), authorization.isSuperAdmin(jwt));
+            return ResponseEntity.ok(java.util.Map.of(
+                    "deleted", documentId,
+                    "message", "文档索引已删除"));
+        });
+    }
+
+    @PostMapping("/search")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public Mono<List<RagSearchHit>> search(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody RagSearchRequest request) {
+        if (request == null || request.query() == null || request.query().isBlank()) {
+            return Mono.error(new IllegalArgumentException("query 不能为空"));
+        }
+        return blocking(() -> retrieval.search(
+                request.query(),
+                userId(jwt),
+                request.limit() == null ? 10 : request.limit()));
+    }
+
+    @GetMapping("/wiki/status")
+    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    public WikiSyncStatusView wikiStatus() {
+        return wikiSync.status();
+    }
+
+    @PostMapping("/wiki/sync")
+    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    public Mono<WikiSyncStatusView> syncWiki(
+            @RequestBody(required = false) RagWikiSyncRequest request) {
+        return blocking(() -> wikiSync.trigger(
+                request != null && Boolean.TRUE.equals(request.full())));
+    }
+
+    private String userId(Jwt jwt) {
+        String userId = authorization.userId(jwt, null);
+        if (userId == null || userId.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "缺少可信用户身份");
+        }
+        return userId;
+    }
+
+    private static <T> Mono<T> blocking(Supplier<T> work) {
+        return Mono.fromCallable(work::get)
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+}

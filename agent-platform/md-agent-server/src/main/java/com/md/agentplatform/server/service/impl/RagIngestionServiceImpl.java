@@ -1,0 +1,211 @@
+package com.md.agentplatform.server.service.impl;
+
+import com.md.agentplatform.model.rag.RagDocument;
+import com.md.agentplatform.model.rag.RagIngestionResult;
+import com.md.agentplatform.server.config.RagProperties;
+import com.md.agentplatform.server.rag.RagIndexRequest;
+import com.md.agentplatform.server.rag.RagIndexer;
+import com.md.agentplatform.server.rag.RagTextUtils;
+import com.md.agentplatform.server.service.RagIngestionService;
+import io.agentscope.core.rag.model.Document;
+import io.agentscope.core.rag.reader.PDFReader;
+import io.agentscope.core.rag.reader.ReaderInput;
+import io.agentscope.core.rag.reader.SplitStrategy;
+import io.agentscope.core.rag.reader.TextReader;
+import io.agentscope.core.rag.reader.WordReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.util.FileCopyUtils;
+
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 上传文档入库：PDF / Word / 纯文本 → chunk → dense + summary sparse → ES。
+ */
+@Service
+public class RagIngestionServiceImpl implements RagIngestionService {
+
+    private static final Logger log = LoggerFactory.getLogger(RagIngestionServiceImpl.class);
+
+    private final RagIndexer indexer;
+    private final RagProperties properties;
+
+    public RagIngestionServiceImpl(RagIndexer indexer, RagProperties properties) {
+        this.indexer = indexer;
+        this.properties = properties;
+    }
+
+    @Override
+    public RagIngestionResult ingestLocation(String location, String userId) {
+        if (isBlank(userId)) {
+            return failure("缺少当前用户身份，不能写入知识库");
+        }
+        if (isBlank(location)) {
+            return failure("文件路径或 URL 不能为空");
+        }
+
+        Path temp = null;
+        try {
+            String fileName = RagTextUtils.fileName(location);
+            Path sourcePath;
+            if (location.startsWith("http://") || location.startsWith("https://")) {
+                temp = download(location, fileName);
+                sourcePath = temp;
+            } else {
+                sourcePath = Path.of(location).toAbsolutePath().normalize();
+            }
+            if (!Files.isRegularFile(sourcePath)) {
+                return failure("文件不存在: " + sourcePath);
+            }
+            long size = Files.size(sourcePath);
+            if (size <= 0 || size > properties.getMaxFileBytes()) {
+                return failure("文件大小不合法，允许范围 1B-" + properties.getMaxFileBytes() + "B");
+            }
+            return ingestFile(sourcePath, fileName, location, userId);
+        } catch (Exception e) {
+            log.warn("[RAG] 文档入库失败 location={} user={}: {}", location, userId, e.getMessage(), e);
+            return failure("文档入库失败: " + e.getMessage());
+        } finally {
+            deleteTemp(temp);
+        }
+    }
+
+    @Override
+    public RagIngestionResult ingestPath(Path path, String fileName, String userId) {
+        if (isBlank(userId)) {
+            return failure("缺少当前用户身份，不能写入知识库");
+        }
+        if (path == null || !Files.isRegularFile(path)) {
+            return failure("上传文件不存在");
+        }
+        String safeName = isBlank(fileName) ? "upload.txt" : fileName;
+        return ingestFile(path, safeName, "upload://" + safeName, userId);
+    }
+
+    private RagIngestionResult ingestFile(
+            Path path, String fileName, String sourceLocation, String userId) {
+        try {
+            List<String> chunks = readChunks(path, fileName);
+            if (chunks.isEmpty()) {
+                return failure("文档解析后没有可入库文本");
+            }
+
+            String sourceName = RagTextUtils.stripExtension(fileName);
+            String parentId = RagTextUtils.stableDocumentId(
+                    "upload", userId, RagTextUtils.sourceKey(sourceLocation));
+            String runId = "upload-" + UUID.randomUUID();
+            RagIndexRequest request = RagIndexRequest.builder()
+                    .parentDocId(parentId)
+                    .titleBase(sourceName)
+                    .sourceName(sourceName)
+                    .sourceUrl(sourceLocation)
+                    .channel("upload")
+                    .docType("upload")
+                    .mediaType(mediaType(fileName))
+                    .ownerUserId(userId)
+                    .visibility(RagDocument.VISIBILITY_PRIVATE)
+                    .allowedUserKeys(List.of(userId))
+                    .allowedGroupNames(List.of())
+                    .syncRunId(runId)
+                    .chunks(chunks)
+                    .build();
+            return indexer.index(request);
+        } catch (Exception e) {
+            log.warn("[RAG] 解析文档失败 fileName={}: {}", fileName, e.getMessage(), e);
+            return failure("解析文档失败: " + e.getMessage());
+        }
+    }
+
+    private List<String> readChunks(Path path, String fileName) {
+        String lower = fileName.toLowerCase();
+        List<Document> documents;
+        if (lower.endsWith(".pdf")) {
+            documents = new PDFReader(
+                    properties.getChunkSize(), SplitStrategy.PARAGRAPH,
+                    properties.getChunkOverlap())
+                    .read(ReaderInput.fromPath(path.toString())).block();
+        } else if (lower.endsWith(".docx") || lower.endsWith(".doc")) {
+            documents = new WordReader().read(ReaderInput.fromPath(path.toString())).block();
+        } else {
+            try {
+                documents = new TextReader()
+                        .read(ReaderInput.fromFile(path.toFile())).block();
+            } catch (Exception e) {
+                throw new IllegalStateException("读取文本文件失败", e);
+            }
+        }
+
+        List<String> chunks = new ArrayList<>();
+        if (documents != null) {
+            for (Document document : documents) {
+                String text = document.getMetadata().getContentText();
+                if (text != null && !text.isBlank()) {
+                    chunks.addAll(RagTextUtils.splitText(
+                            text, properties.getChunkSize(), properties.getChunkOverlap()));
+                }
+            }
+        }
+        return chunks;
+    }
+
+    private Path download(String location, String fileName) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) URI.create(location)
+                .toURL().openConnection();
+        connection.setInstanceFollowRedirects(true);
+        connection.setConnectTimeout(properties.getConnectTimeoutMs());
+        connection.setReadTimeout(properties.getReadTimeoutMs());
+        long contentLength = connection.getContentLengthLong();
+        if (contentLength > properties.getMaxFileBytes()) {
+            throw new IllegalArgumentException("远程文件超过大小限制");
+        }
+        Path temp = Files.createTempFile(
+                "rag-download-", "." + RagTextUtils.extension(fileName));
+        try (InputStream input = connection.getInputStream();
+             FileOutputStream output = new FileOutputStream(temp.toFile())) {
+            FileCopyUtils.copy(input, output);
+        }
+        return temp;
+    }
+
+    private static String mediaType(String fileName) {
+        String extension = RagTextUtils.extension(fileName);
+        return switch (extension) {
+            case "pdf" -> "application/pdf";
+            case "doc" -> "application/msword";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "md" -> "text/markdown";
+            case "csv" -> "text/csv";
+            case "json" -> "application/json";
+            case "html", "htm" -> "text/html";
+            default -> "text/plain";
+        };
+    }
+
+    private static RagIngestionResult failure(String message) {
+        return new RagIngestionResult(false, null, null, 0, message);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static void deleteTemp(Path path) {
+        if (path == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(path);
+        } catch (Exception e) {
+            log.debug("[RAG] 临时文件删除失败 path={}", path, e);
+        }
+    }
+}

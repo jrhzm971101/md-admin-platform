@@ -1,7 +1,16 @@
 package com.md.agentplatform.server.schedule;
 
+import com.md.agentplatform.server.config.AgentPlatformProperties;
 import jakarta.annotation.PreDestroy;
+import org.quartz.CronScheduleBuilder;
+import org.quartz.JobBuilder;
+import org.quartz.JobDetail;
+import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.quartz.Trigger;
+import org.quartz.TriggerBuilder;
+import org.quartz.TriggerKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -17,10 +26,16 @@ import java.util.concurrent.TimeUnit;
 public class ScheduleLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(ScheduleLifecycle.class);
+    private static final JobKey DAILY_REPORT_JOB_KEY =
+            new JobKey("dailyReportSendWxJob", "internal");
+    private static final TriggerKey DAILY_REPORT_TRIGGER_KEY =
+            new TriggerKey("dailyReportSendWxTrigger", "internal");
 
     private final ScheduleAdminService schedules;
     private final ScheduleExecutionService executions;
     private final QuartzScheduleBackend quartz;
+    private final Scheduler scheduler;
+    private final AgentPlatformProperties properties;
     private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "agent-schedule-maintenance");
         thread.setDaemon(true);
@@ -30,10 +45,14 @@ public class ScheduleLifecycle {
     public ScheduleLifecycle(
             ScheduleAdminService schedules,
             ScheduleExecutionService executions,
-            QuartzScheduleBackend quartz) {
+            QuartzScheduleBackend quartz,
+            Scheduler scheduler,
+            AgentPlatformProperties properties) {
         this.schedules = schedules;
         this.executions = executions;
         this.quartz = quartz;
+        this.scheduler = scheduler;
+        this.properties = properties;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -41,6 +60,7 @@ public class ScheduleLifecycle {
         try {
             int stale = executions.expireStaleRuns();
             schedules.reconcileAll();
+            registerDailyReport();
             quartz.startIfNeeded();
             maintenance.scheduleWithFixedDelay(() -> {
                 try {
@@ -54,6 +74,37 @@ public class ScheduleLifecycle {
             log.error("[Schedule] Quartz 启动失败", e);
             throw new IllegalStateException("定时任务调度器启动失败", e);
         }
+    }
+
+    private void registerDailyReport() throws SchedulerException {
+        if (!properties.isDailyReportEnabled()) {
+            if (scheduler.checkExists(DAILY_REPORT_JOB_KEY)) {
+                scheduler.deleteJob(DAILY_REPORT_JOB_KEY);
+                log.info("[Schedule] 内置日报任务已停用，删除遗留 Quartz Job");
+            }
+            return;
+        }
+
+        JobDetail job = JobBuilder.newJob(DailyReportSendWxJob.class)
+                .withIdentity(DAILY_REPORT_JOB_KEY)
+                .storeDurably(true)
+                .build();
+        scheduler.addJob(job, true);
+
+        Trigger trigger = TriggerBuilder.newTrigger()
+                .withIdentity(DAILY_REPORT_TRIGGER_KEY)
+                .forJob(job)
+                .withSchedule(CronScheduleBuilder
+                        .cronSchedule(properties.getDailyReportCron())
+                        .inTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
+                        .withMisfireHandlingInstructionDoNothing())
+                .build();
+        if (scheduler.checkExists(DAILY_REPORT_TRIGGER_KEY)) {
+            scheduler.rescheduleJob(DAILY_REPORT_TRIGGER_KEY, trigger);
+        } else {
+            scheduler.scheduleJob(trigger);
+        }
+        log.info("[Schedule] 内置日报任务已注册 cron={}", properties.getDailyReportCron());
     }
 
     @PreDestroy

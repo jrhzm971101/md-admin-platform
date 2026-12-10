@@ -4,6 +4,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Confluence Data Center REST API 配置属性。
@@ -59,6 +61,18 @@ public class ConfluenceProperties {
     /** 请求间隔毫秒数，防止触发 Confluence 限流 */
     private long requestIntervalMs = 500;
 
+    /** 请求超时毫秒数。 */
+    private int requestTimeoutMs = 30000;
+
+    /**
+     * 需要同步的空间 key。空列表表示同步所有 global/current 空间。
+     * 建议生产环境显式配置，避免误拉整个 Wiki。
+     */
+    private List<String> syncSpaceKeys = new ArrayList<>();
+
+    /** Wiki 页面在平台内的可见性：PUBLIC 或 PRIVATE。 */
+    private String visibility = "PUBLIC";
+
     // ── getter/setter ──
 
     public String getBaseUrl() { return baseUrl; }
@@ -90,4 +104,17 @@ public class ConfluenceProperties {
 
     public long getRequestIntervalMs() { return requestIntervalMs; }
     public void setRequestIntervalMs(long requestIntervalMs) { this.requestIntervalMs = requestIntervalMs; }
+
+    public int getRequestTimeoutMs() { return requestTimeoutMs; }
+    public void setRequestTimeoutMs(int requestTimeoutMs) { this.requestTimeoutMs = requestTimeoutMs; }
+
+    public List<String> getSyncSpaceKeys() { return syncSpaceKeys; }
+    public void setSyncSpaceKeys(List<String> syncSpaceKeys) {
+        this.syncSpaceKeys = syncSpaceKeys == null ? new ArrayList<>() : syncSpaceKeys;
+    }
+
+    public String getVisibility() { return visibility; }
+    public void setVisibility(String visibility) {
+        this.visibility = visibility == null || visibility.isBlank() ? "PUBLIC" : visibility;
+    }
 }

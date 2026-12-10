@@ -78,6 +78,13 @@ public class PlatformPermissionWebFilter implements WebFilter {
         if (path.matches("^/api/agents/[^/]+/confirm$")) {
             return "agent:use";
         }
+        // RAG 普通用户可检索、上传和删除自己的文档；Wiki 同步属于知识库维护操作。
+        if (path.startsWith("/api/rag/wiki/sync")) {
+            return "agent:manage";
+        }
+        if (path.startsWith("/api/rag/")) {
+            return "agent:use";
+        }
         return method == HttpMethod.GET ? "agent:use" : "agent:manage";
     }
 

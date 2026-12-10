@@ -54,6 +54,12 @@ public class AgentPlatformProperties {
      */
     private String dailyReportPromptKey = "dailyReportSendWxJob";
 
+    /** 是否启用内置卡单日报 Quartz 任务。默认关闭，避免部署后意外向业务群发送消息。 */
+    private boolean dailyReportEnabled = false;
+
+    /** 内置卡单日报 Quartz Cron，默认每天 09:00（Asia/Shanghai）。 */
+    private String dailyReportCron = "0 0 9 * * ?";
+
     // ==================== 控制面元数据（Agent / Prompt / Skill / MCP 落库） ====================
 
     /**

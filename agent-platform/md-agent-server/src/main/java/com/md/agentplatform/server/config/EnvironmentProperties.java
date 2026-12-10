@@ -57,6 +57,7 @@ public class EnvironmentProperties {
         private String authorization;
     }
 
+    /** 外部 XXL-Job Admin 控制台连接信息。 */
     @Data
     public static class XxlJob {
         private String consoleUrl;

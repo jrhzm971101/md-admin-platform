@@ -469,7 +469,6 @@ public class ConfigurableAgentBuilder {
         AgentStateStore store = resolveStateStore(def, sandboxProperties.isEnabled());
         if (store != null) {
             builder.stateStore(store);
-            builder.legacySessionHistory(true);
         }
     }
 
