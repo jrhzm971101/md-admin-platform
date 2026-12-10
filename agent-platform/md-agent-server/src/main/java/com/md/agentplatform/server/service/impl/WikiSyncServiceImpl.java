@@ -16,6 +16,7 @@ import com.md.agentplatform.server.rag.RagIndexRequest;
 import com.md.agentplatform.server.rag.RagIndexer;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.WikiSyncService;
+import com.md.agentplatform.server.tools.AiTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -232,7 +233,7 @@ public class WikiSyncServiceImpl implements WikiSyncService {
         String confluenceId = page.path("id").asText();
         String title = page.path("title").asText("未命名页面");
         String html = page.path("body").path("storage").path("value").asText("");
-        String text = RagTextUtils.confluenceHtmlToText(html);
+        String text = AiTool.cleanText(RagTextUtils.confluenceHtmlToText(html));
         if (text.isBlank()) {
             return new RagIngestionResult(
                     false, "wiki_" + confluenceId, title, 0, "没有可入库的文本片段");

@@ -7,6 +7,7 @@ import com.md.agentplatform.server.rag.RagIndexRequest;
 import com.md.agentplatform.server.rag.RagIndexer;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.RagIngestionService;
+import com.md.agentplatform.server.tools.AiTool;
 import io.agentscope.core.rag.model.Document;
 import io.agentscope.core.rag.reader.PDFReader;
 import io.agentscope.core.rag.reader.ReaderInput;
@@ -149,8 +150,9 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             for (Document document : documents) {
                 String text = document.getMetadata().getContentText();
                 if (text != null && !text.isBlank()) {
+                    String cleaned = AiTool.cleanText(text);
                     chunks.addAll(RagTextUtils.splitText(
-                            text, properties.getChunkSize(), properties.getChunkOverlap()));
+                            cleaned, properties.getChunkSize(), properties.getChunkOverlap()));
                 }
             }
         }

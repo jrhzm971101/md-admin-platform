@@ -128,7 +128,7 @@ public final class RagTextUtils {
                 String suffix = previous.length() > safeOverlap
                         ? previous.substring(previous.length() - safeOverlap)
                         : previous;
-                chunks.set(i, suffix + "\n...\n" + chunks.get(i));
+                chunks.set(i, suffix + "\n" + chunks.get(i));
             }
         }
         for (String chunk : chunks) {
@@ -137,6 +137,58 @@ public final class RagTextUtils {
             }
         }
         return result;
+    }
+
+    /**
+     * 低信息 Chunk 门槛。
+     *
+     * <p>只拦截标点/图形符号占绝对多数、有效文字很少的片段。代码块直接保留，
+     * 避免 JSON、SQL、路径等正常技术文本因符号较多被误删。
+     */
+    public static boolean isLowQualityChunk(String text) {
+        if (text == null || text.isBlank()) {
+            return true;
+        }
+        if (text.contains("```")) {
+            return false;
+        }
+        int meaningful = 0;
+        int punctuation = 0;
+        for (int offset = 0; offset < text.length(); ) {
+            int codePoint = text.codePointAt(offset);
+            offset += Character.charCount(codePoint);
+            if (Character.isWhitespace(codePoint)) {
+                continue;
+            }
+            if (Character.isLetterOrDigit(codePoint)) {
+                meaningful += 1;
+            } else {
+                punctuation += 1;
+            }
+        }
+        if (meaningful == 0) {
+            return true;
+        }
+        double punctuationRatio = punctuation / (double) (meaningful + punctuation);
+        return punctuationRatio > 0.85
+                || (meaningful < 80 && punctuationRatio > 0.65)
+                || (meaningful < 30 && punctuationRatio > 0.5);
+    }
+
+    /** 多次目录点线通常来自 PDF/PPT 目录页，不适合作为知识 Chunk。 */
+    public static boolean isTocLikeChunk(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        Matcher matcher = Pattern.compile("(?:\\.{4,}|…{2,}|·{4,})").matcher(text);
+        int leaders = 0;
+        while (matcher.find()) {
+            leaders += 1;
+            if (leaders >= 4) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<String> splitRecursive(String text, int chunkSize, int level) {

@@ -1,7 +1,5 @@
 package com.md.agentplatform.server.tools;
 
-import com.md.agentplatform.model.alert.request.Text;
-
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,14 +20,18 @@ public class AiTool {
         }
 
         String cleanedDoc = text;
-        cleanedDoc = cleanedDoc.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F]", "");
+        cleanedDoc = cleanedDoc.replaceAll(
+                "[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F"
+                        + "\\u00AD\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]",
+                "");
 
         // 保护代码块：先占位，避免清洗规则破坏代码内容
         List<String> codeBlocks = new ArrayList<>();
         java.util.regex.Matcher codeMatcher = java.util.regex.Pattern.compile("(?s)```(.*?)```").matcher(cleanedDoc);
         StringBuffer sb = new StringBuffer();
         while (codeMatcher.find()) {
-            String placeholder = "%%CODE_BLOCK_" + codeBlocks.size() + "%%";
+            // 占位符不能包含 Markdown 下划线语法，否则 removeMarkdownMark 会把占位符本身改坏。
+            String placeholder = "%%RAGCODEBLOCK" + codeBlocks.size() + "%%";
             codeBlocks.add(codeMatcher.group(1).trim());
             codeMatcher.appendReplacement(sb, placeholder);
         }
@@ -39,13 +41,15 @@ public class AiTool {
         cleanedDoc = removeHtmlMark(cleanedDoc);
         cleanedDoc = removeMarkdownMark(cleanedDoc);
         cleanedDoc = removeUselessSymbols(cleanedDoc);
+        cleanedDoc = normalizePunctuation(cleanedDoc);
+        cleanedDoc = removeDecorativeLines(cleanedDoc);
         cleanedDoc = standardizeWhitespaceForNonCode(cleanedDoc);
 
         for (int i = 0; i < codeBlocks.size(); i++) {
             String code = codeBlocks.get(i);
             code = code.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F]", "");
             code = code.replaceAll("[\n\r]{3,}", "\n\n");
-            cleanedDoc = cleanedDoc.replace("%%CODE_BLOCK_" + i + "%%", "\n" + code + "\n");
+            cleanedDoc = cleanedDoc.replace("%%RAGCODEBLOCK" + i + "%%", "\n" + code + "\n");
         }
 
         return cleanedDoc;
@@ -80,9 +84,42 @@ public class AiTool {
                 "");
     }
 
+    /**
+     * 折叠目录点线、连续省略号和装饰符，不清理代码块。
+     */
+    private static String normalizePunctuation(String doc) {
+        String value = doc;
+        // "产品介绍........64" → "产品介绍 64"
+        value = value.replaceAll(
+                "(?m)(?:[.·…]{3,}|[ \\t]{6,})(?=\\d+[ \\t]*$)",
+                " ");
+        value = value.replaceAll("\\.{3,}", "...");
+        value = value.replaceAll("…{2,}", "……");
+        value = value.replaceAll("·{3,}", "··");
+        value = value.replaceAll("([。！？!?；;，,])\\1+", "$1");
+        value = value.replaceAll("([_=*~#])\\1{3,}", "$1");
+        return value;
+    }
+
+    /**
+     * 删除 PDF/PPT 导出中常见的纯点线、分隔符和页码行。
+     */
+    private static String removeDecorativeLines(String doc) {
+        String value = doc;
+        value = value.replaceAll(
+                "(?im)^\\s*(?:第\\s*\\d+\\s*页(?:\\s*[/，,]?\\s*共\\s*\\d+\\s*页)?"
+                        + "|page\\s+\\d+\\s*(?:of\\s+\\d+)?)\\s*$",
+                "");
+        value = value.replaceAll(
+                "(?m)^[\\s.·…•_=*~#+\\-]{1,}$",
+                "");
+        return value;
+    }
+
     private static String standardizeWhitespaceForNonCode(String doc) {
-        doc = doc.replaceAll("[\n\r]+", "\n");
-        doc = doc.replaceAll("[\\s　]+", " ");
-        return doc.trim();
+        doc = doc.replaceAll("[\\t\\x0B\\f\\u00A0\\u3000]+", " ");
+        doc = doc.replaceAll("(?m)^[ ]+", "").replaceAll("(?m)[ ]+$", "");
+        doc = doc.replaceAll("\n{3,}", "\n\n");
+        return doc.strip();
     }
 }

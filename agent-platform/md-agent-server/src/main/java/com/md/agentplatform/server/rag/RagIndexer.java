@@ -15,8 +15,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 统一的 Elasticsearch chunk 写入、摘要稀疏向量生成和旧 chunk 清理。
@@ -48,14 +50,31 @@ public class RagIndexer {
         }
 
         List<String> chunks = new ArrayList<>();
+        Set<String> chunkHashes = new HashSet<>();
+        int lowQualityDropped = 0;
+        int duplicatesDropped = 0;
         for (String chunk : request.chunks()) {
             String cleaned = AiTool.cleanText(RagTextUtils.standardClean(chunk));
-            if (cleaned != null && !cleaned.isBlank()) {
-                chunks.add(cleaned);
+            if (cleaned == null || cleaned.isBlank()) {
+                continue;
             }
+            if (RagTextUtils.isTocLikeChunk(chunk)
+                    || RagTextUtils.isLowQualityChunk(cleaned)) {
+                lowQualityDropped += 1;
+                continue;
+            }
+            if (!chunkHashes.add(RagTextUtils.sha256(cleaned))) {
+                duplicatesDropped += 1;
+                continue;
+            }
+            chunks.add(cleaned);
             if (chunks.size() >= ragProperties.getMaxChunksPerDocument()) {
                 break;
             }
+        }
+        if (lowQualityDropped > 0 || duplicatesDropped > 0) {
+            log.info("[RAG] Chunk 清洗过滤 doc={} lowQuality={} duplicates={} kept={}",
+                    request.parentDocId(), lowQualityDropped, duplicatesDropped, chunks.size());
         }
         if (chunks.isEmpty()) {
             return result(false, request, 0, "文本清洗后为空");

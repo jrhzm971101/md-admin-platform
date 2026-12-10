@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.rag;
 
+import com.md.agentplatform.server.tools.AiTool;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -19,7 +20,7 @@ class RagTextUtilsTest {
 
         assertTrue(chunks.size() > 1);
         assertFalse(chunks.getFirst().isBlank());
-        assertTrue(chunks.get(1).contains("..."));
+        assertFalse(chunks.get(1).contains("\n...\n"));
     }
 
     @Test
@@ -44,5 +45,46 @@ class RagTextUtilsTest {
         assertTrue(text.contains("标题"));
         assertTrue(text.contains("正文 内容"));
         assertTrue(text.contains("System.out.println(1);"));
+    }
+
+    @Test
+    void cleaningCollapsesDotLeadersAndDecorativeLines() {
+        String dirty = "产品说明" + ".".repeat(25) + "64\n\n"
+                + "......\n\n"
+                + "第 3 页 / 共 20 页\n\n"
+                + "正常内容：请阅读。。。。。";
+
+        String cleaned = AiTool.cleanText(dirty);
+
+        assertTrue(cleaned.contains("产品说明 64"));
+        assertFalse(cleaned.contains("......"));
+        assertFalse(cleaned.contains("第 3 页"));
+        assertTrue(cleaned.contains("正常内容：请阅读。"));
+    }
+
+    @Test
+    void cleaningPreservesCodeBlocks() {
+        String text = "```\nconst dots = \"........\";\n```\n正文........结束";
+
+        String cleaned = AiTool.cleanText(text);
+
+        assertTrue(cleaned.contains("const dots = \"........\";"));
+        assertTrue(cleaned.contains("正文...结束"));
+    }
+
+    @Test
+    void lowQualityGateDropsPunctuationOnlyChunks() {
+        assertTrue(RagTextUtils.isLowQualityChunk(
+                "........................ 64 72 ················"));
+        assertFalse(RagTextUtils.isLowQualityChunk(
+                "报销流程包括提交申请、主管审批和财务复核，员工需要在十个工作日内完成材料提交。"));
+    }
+
+    @Test
+    void tocLikeChunksAreDetectedByRepeatedDotLeaders() {
+        assertTrue(RagTextUtils.isTocLikeChunk(
+                "第一章........1\n第二章........5\n第三章........9\n第四章........12"));
+        assertFalse(RagTextUtils.isTocLikeChunk(
+                "项目规范仍在完善……后续会补充更多示例。"));
     }
 }
