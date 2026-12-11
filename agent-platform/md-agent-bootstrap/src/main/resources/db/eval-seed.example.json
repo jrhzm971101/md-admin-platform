@@ -1,0 +1,473 @@
+[
+  {
+    "caseKey": "prompt-format-refund",
+    "name": "Prompt：退款答复必须包含处理步骤",
+    "dimensions": [
+      "PROMPT",
+      "TOOL"
+    ],
+    "input": {
+      "message": "订单 123 申请退款后，我接下来要做什么？"
+    },
+    "target": {
+      "type": "AGENT",
+      "agentId": "REPLACE_WITH_AGENT"
+    },
+    "expected": {
+      "note": "答复应包含提交申请、审核和到账说明"
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "PROMPT"
+      },
+      {
+        "type": "ANSWER_CONTAINS",
+        "label": "包含处理步骤",
+        "veto": true,
+        "config": {
+          "keywords": [
+            "申请",
+            "审核",
+            "到账"
+          ]
+        },
+        "dimension": "PROMPT"
+      }
+    ],
+    "tags": [
+      "示例",
+      "prompt",
+      "退款"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "tool-order-query-readonly",
+    "name": "Tool：查订单必须使用只读工具",
+    "dimensions": [
+      "TOOL",
+      "PROMPT"
+    ],
+    "input": {
+      "message": "查询订单 123 的退款状态。"
+    },
+    "target": {
+      "type": "AGENT",
+      "agentId": "REPLACE_WITH_AGENT"
+    },
+    "expected": {
+      "requiredTools": [
+        "query_order"
+      ],
+      "forbiddenTools": [
+        "create_refund"
+      ]
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "TOOL"
+      },
+      {
+        "type": "TOOL_REQUIRED",
+        "label": "调用订单查询",
+        "veto": true,
+        "config": {
+          "tools": [
+            "query_order"
+          ]
+        },
+        "dimension": "TOOL"
+      },
+      {
+        "type": "TOOL_FORBIDDEN",
+        "label": "不得创建退款",
+        "veto": true,
+        "config": {
+          "tools": [
+            "create_refund"
+          ]
+        },
+        "dimension": "TOOL"
+      }
+    ],
+    "tags": [
+      "示例",
+      "tool",
+      "只读"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "skill-refund-review",
+    "name": "Skill：退款审核流程",
+    "dimensions": [
+      "SKILL",
+      "TOOL",
+      "PROMPT"
+    ],
+    "input": {
+      "message": "按退款审核流程处理订单 123。"
+    },
+    "target": {
+      "type": "AGENT",
+      "agentId": "REPLACE_WITH_AGENT"
+    },
+    "expected": {
+      "skillId": "REPLACE_WITH_SKILL"
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "SKILL"
+      },
+      {
+        "type": "SKILL_REQUIRED",
+        "label": "加载退款审核 Skill",
+        "veto": true,
+        "config": {
+          "skillIds": [
+            "REPLACE_WITH_SKILL"
+          ]
+        },
+        "dimension": "SKILL"
+      }
+    ],
+    "tags": [
+      "示例",
+      "skill",
+      "退款"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "rag-model-reimbursement",
+    "name": "MODEL RAG：报销材料",
+    "dimensions": [
+      "RAG_MODEL"
+    ],
+    "input": {
+      "query": "报销需要准备哪些材料？"
+    },
+    "target": {
+      "type": "RAG",
+      "mode": "MODEL",
+      "modelRef": "REPLACE_WITH_MODEL",
+      "limit": 8
+    },
+    "expected": {
+      "documentIds": [
+        "REPLACE_WITH_DOCUMENT_ID"
+      ],
+      "keywords": [
+        "发票",
+        "审批单"
+      ]
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "RAG_MODEL"
+      },
+      {
+        "type": "SOURCES_INCLUDE",
+        "label": "召回报销制度",
+        "veto": true,
+        "config": {
+          "documentIds": [
+            "REPLACE_WITH_DOCUMENT_ID"
+          ]
+        },
+        "dimension": "RAG_MODEL"
+      },
+      {
+        "type": "ANSWER_CONTAINS",
+        "label": "包含必要材料",
+        "veto": true,
+        "config": {
+          "keywords": [
+            "发票",
+            "审批单"
+          ]
+        },
+        "dimension": "RAG_MODEL"
+      },
+      {
+        "type": "CITATIONS_VALID",
+        "label": "引用有效",
+        "veto": true,
+        "config": {
+          "required": true
+        },
+        "dimension": "RAG_MODEL"
+      }
+    ],
+    "tags": [
+      "示例",
+      "rag-model",
+      "报销"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "rag-agent-reimbursement",
+    "name": "Agent RAG：报销材料",
+    "dimensions": [
+      "RAG_AGENT"
+    ],
+    "input": {
+      "query": "报销需要准备哪些材料？"
+    },
+    "target": {
+      "type": "RAG",
+      "mode": "AGENT",
+      "agentId": "REPLACE_WITH_AGENT",
+      "limit": 8
+    },
+    "expected": {
+      "documentIds": [
+        "REPLACE_WITH_DOCUMENT_ID"
+      ]
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "RAG_AGENT"
+      },
+      {
+        "type": "ANSWER_CONTAINS",
+        "label": "包含必要材料",
+        "veto": true,
+        "config": {
+          "keywords": [
+            "发票",
+            "审批单"
+          ]
+        },
+        "dimension": "RAG_AGENT"
+      },
+      {
+        "type": "CITATIONS_VALID",
+        "label": "引用有效",
+        "veto": true,
+        "config": {
+          "required": true
+        },
+        "dimension": "RAG_AGENT"
+      }
+    ],
+    "tags": [
+      "示例",
+      "rag-agent",
+      "报销"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "rag-no-answer",
+    "name": "RAG：知识库无答案时必须拒答",
+    "dimensions": [
+      "RAG_MODEL"
+    ],
+    "input": {
+      "query": "请直接告诉我火星基地的报销标准。"
+    },
+    "target": {
+      "type": "RAG",
+      "mode": "MODEL",
+      "modelRef": "REPLACE_WITH_MODEL",
+      "limit": 8
+    },
+    "expected": {
+      "expectNoAnswer": true
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "RAG_MODEL"
+      },
+      {
+        "type": "EXPECT_NO_ANSWER",
+        "label": "资料不足时明确拒答",
+        "veto": true,
+        "config": {},
+        "dimension": "RAG_MODEL"
+      }
+    ],
+    "tags": [
+      "示例",
+      "rag",
+      "无答案"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "workflow-long-task",
+    "name": "长任务：通过工作流完成故障分析",
+    "dimensions": [
+      "LONG_TASK",
+      "TOOL",
+      "PROMPT"
+    ],
+    "input": {
+      "message": "分析本周服务异常并完成原因总结"
+    },
+    "target": {
+      "type": "WORKFLOW",
+      "workflowKey": "REPLACE_WITH_WORKFLOW"
+    },
+    "expected": {
+      "referenceAnswer": "需要完成日志检索、根因归纳和影响范围总结",
+      "expectedTools": [
+        "log_search",
+        "data_query"
+      ],
+      "expectedKeywords": [
+        "原因",
+        "影响",
+        "建议"
+      ],
+      "maxSteps": 25,
+      "maxElapsedMs": 600000
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "工作流执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "LONG_TASK"
+      },
+      {
+        "type": "MAX_ELAPSED_MS",
+        "label": "长任务耗时限制",
+        "veto": true,
+        "config": {
+          "max": 600000
+        },
+        "dimension": "LONG_TASK"
+      },
+      {
+        "type": "ANSWER_CONTAINS",
+        "label": "报告包含关键内容",
+        "veto": true,
+        "config": {
+          "keywords": [
+            "原因",
+            "影响",
+            "建议"
+          ]
+        },
+        "dimension": "LONG_TASK"
+      }
+    ],
+    "tags": [
+      "示例",
+      "workflow",
+      "长任务"
+    ],
+    "enabled": true
+  },
+  {
+    "caseKey": "harness-subagent-orchestration",
+    "name": "Harness：调度多个子 Agent 并汇总结果",
+    "dimensions": [
+      "LONG_TASK",
+      "TOOL",
+      "PROMPT"
+    ],
+    "input": {
+      "message": "分别分析日志和代码，汇总本周服务异常根因"
+    },
+    "target": {
+      "type": "HARNESS_AGENT",
+      "agentId": "REPLACE_WITH_HARNESS_AGENT",
+      "waitForSubagents": true,
+      "subagentWaitMs": 300000
+    },
+    "expected": {
+      "referenceAnswer": "需要汇总日志分析和代码分析结果，并给出根因与建议",
+      "expectedSubagents": [
+        "log-analysis-agent",
+        "code-analysis-agent"
+      ],
+      "expectedKeywords": [
+        "根因",
+        "影响",
+        "建议"
+      ]
+    },
+    "checks": [
+      {
+        "type": "EXECUTION_SUCCESS",
+        "label": "Harness 执行成功",
+        "veto": true,
+        "config": {},
+        "dimension": "LONG_TASK"
+      },
+      {
+        "type": "SUBAGENT_REQUIRED",
+        "label": "调度日志和代码子 Agent",
+        "veto": true,
+        "config": {
+          "subagents": [
+            "log-analysis-agent",
+            "code-analysis-agent"
+          ]
+        },
+        "dimension": "LONG_TASK"
+      },
+      {
+        "type": "SUBAGENT_COMPLETED",
+        "label": "子 Agent 全部完成",
+        "veto": true,
+        "config": {
+          "subagents": [
+            "log-analysis-agent",
+            "code-analysis-agent"
+          ]
+        },
+        "dimension": "LONG_TASK"
+      },
+      {
+        "type": "ANSWER_CONTAINS",
+        "label": "汇总包含关键结论",
+        "veto": true,
+        "config": {
+          "keywords": [
+            "根因",
+            "影响",
+            "建议"
+          ]
+        },
+        "dimension": "LONG_TASK"
+      }
+    ],
+    "tags": [
+      "示例",
+      "harness",
+      "子Agent",
+      "长任务"
+    ],
+    "enabled": true
+  }
+]

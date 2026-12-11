@@ -122,6 +122,7 @@ public class AuditWebFilter implements WebFilter {
             case "channels" -> "CHANNEL";
             case "workspace" -> "WORKSPACE";
             case "environments" -> "ENVIRONMENT";
+            case "evaluations" -> "EVALUATION";
             case "analytics" -> path.contains("/quotas") ? "MODEL_QUOTA" : "ANALYTICS";
             default -> root.toUpperCase(Locale.ROOT);
         };
@@ -130,6 +131,9 @@ public class AuditWebFilter implements WebFilter {
     private static String resourceKey(String path) {
         String[] parts = path.split("/");
         if (path.startsWith("/api/analytics/quotas/") && parts.length > 4) {
+            return parts[4];
+        }
+        if (path.startsWith("/api/evaluations/") && parts.length > 4) {
             return parts[4];
         }
         return parts.length > 3 ? parts[3] : null;

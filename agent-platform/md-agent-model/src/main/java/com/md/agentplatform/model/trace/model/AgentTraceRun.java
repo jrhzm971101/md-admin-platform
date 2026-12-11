@@ -62,6 +62,8 @@ public class AgentTraceRun {
      * 其余来源这两个字段都是 null。取值与另外几个来源一样是历史事实，写一次不再变。
      */
     public static final String SOURCE_WORKFLOW = "workflow";
+    /** 由质量评测执行器发起；与用户对话隔离，便于筛选和统计。 */
+    public static final String SOURCE_EVALUATION = "evaluation";
 
     /** 来源列宽，与 md_agent_run.source VARCHAR(32) 对齐 —— 超长就在这里截，别丢给数据库报错。 */
     private static final int SOURCE_MAX_LENGTH = 32;

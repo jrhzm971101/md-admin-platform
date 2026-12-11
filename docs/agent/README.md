@@ -8,6 +8,7 @@
 - [Architecture overview](../changelog/agent/2026-09-22_architecture-overview.md)
 - [Platform maturity roadmap](../changelog/agent/2026-11-17_platform-maturity-roadmap.md)
 - [Production readiness](agent-production-readiness.md)
+- [Interview learning plan](2026-12-11_agent-interview-learning-plan.md)
 - [Timeline](TIMELINE.md)
 
 ## Control Plane
@@ -26,6 +27,7 @@
 - [Cancellation](../changelog/agent/2026-12-04_runtime-cancellation-step3.md)
 - [Confirmation persistence](../changelog/agent/2026-12-04_pending-confirmation-persistence-step4.md)
 - [Scheduled runs](../changelog/agent/2026-12-07_agent-schedule-runtime.md)
+- [Quality evaluation](evaluation-module.md)
 
 ## Context Management
 

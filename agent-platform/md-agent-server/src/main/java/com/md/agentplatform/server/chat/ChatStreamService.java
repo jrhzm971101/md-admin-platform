@@ -134,7 +134,25 @@ public class ChatStreamService {
         String userId = resolveUserId(requestedUserId);
 
         List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).textContent(message).build());
-        return execute(agentId, msgs, sessionId, userId);
+        return execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
+    }
+
+    /**
+     * 评测专用执行入口。
+     *
+     * <p>复用与页面对话完全相同的流式事件组装，但使用独立来源标记和调用方指定的
+     * 隔离会话。评测器只需要消费返回值收集答案与工具信息，不再通过 HTTP/SSE 绕行。
+     */
+    public Flux<ChatStreamEvent> evaluate(String agentId, String message,
+                                          String sessionId, String userId) {
+        if (!hasAgent(agentId)) {
+            throw new IllegalStateException("Agent 不存在: " + agentId);
+        }
+        String resolvedSession = resolveSessionId(sessionId);
+        String resolvedUser = resolveUserId(userId);
+        List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).textContent(message).build());
+        return execute(agentId, msgs, resolvedSession, resolvedUser,
+                AgentTraceRun.SOURCE_EVALUATION);
     }
 
     /**
@@ -250,14 +268,16 @@ public class ChatStreamService {
                 pending.agentId(),
                 List.of(resume),
                 pending.sessionId(),
-                pending.userId());
+                pending.userId(),
+                AgentTraceRun.SOURCE_CONSOLE);
     }
 
     private Flux<ChatStreamEvent> execute(
             String agentId,
             List<Msg> msgs,
             String sessionId,
-            String userId) {
+            String userId,
+            String source) {
         return Flux.defer(() -> {
             long startedAt = System.currentTimeMillis();
             String runId = TraceRunIdGenerator.next();
@@ -265,7 +285,7 @@ public class ChatStreamService {
                     .sessionId(sessionId)
                     .userId(userId)
                     .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
-                    .put(AgentTraceRegistry.SOURCE_ATTR, AgentTraceRun.SOURCE_CONSOLE)
+                    .put(AgentTraceRegistry.SOURCE_ATTR, source)
                     .build();
 
             AtomicBoolean streamedText = new AtomicBoolean(false);

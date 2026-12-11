@@ -76,6 +76,18 @@ public class RagAnswerServiceImpl implements RagAnswerService {
 
     @Override
     public RagAnswerResponse answer(RagAnswerRequest request, String userId) {
+        return answerInternal(request, userId, false);
+    }
+
+    @Override
+    public RagAnswerResponse answerForEvaluation(RagAnswerRequest request, String userId) {
+        return answerInternal(request, userId, true);
+    }
+
+    private RagAnswerResponse answerInternal(
+            RagAnswerRequest request,
+            String userId,
+            boolean evaluation) {
         if (request == null || request.query() == null || request.query().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "query 不能为空");
         }
@@ -98,7 +110,7 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         if ("AGENT".equals(mode)) {
             response = agentAnswer(
                     request, userId, queryId, query, prompt, sources,
-                    retrievalElapsedMs, startedNanos);
+                    retrievalElapsedMs, startedNanos, evaluation);
         } else {
             response = modelAnswer(
                     request, queryId, query, prompt, sources,
@@ -172,7 +184,8 @@ public class RagAnswerServiceImpl implements RagAnswerService {
             String prompt,
             List<RagSearchHit> sources,
             long retrievalElapsedMs,
-            long startedNanos) {
+            long startedNanos,
+            boolean evaluation) {
         String agentId = blankToNull(request.agentId());
         if (agentId == null) {
             throw new ResponseStatusException(
@@ -189,11 +202,12 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         AtomicReference<String> runId = new AtomicReference<>();
         AtomicReference<String> failure = new AtomicReference<>();
         String targetAgentId = agentId;
-        chatStreamService.chat(
-                        agentId,
-                        SYSTEM_PROMPT + "\n\n" + prompt,
-                        request.sessionId(),
-                        userId)
+        var stream = evaluation
+                ? chatStreamService.evaluate(
+                agentId, SYSTEM_PROMPT + "\n\n" + prompt, request.sessionId(), userId)
+                : chatStreamService.chat(
+                agentId, SYSTEM_PROMPT + "\n\n" + prompt, request.sessionId(), userId);
+        stream
                 .doOnNext(event -> {
                     switch (event.type()) {
                         case ChatStreamEvent.TYPE_RUN -> {

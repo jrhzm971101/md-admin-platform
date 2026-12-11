@@ -159,7 +159,8 @@ class ChatStreamServiceTest {
 
         Object runId = frames.get(0).data().get("runId");
         assertTrue(runId instanceof String, "run 帧必须带 runId: " + frames.get(0).data());
-        assertTrue(String.valueOf(runId).matches("[0-9a-z]{8}-[0-9a-z]{6}"),
+        assertTrue(String.valueOf(runId).matches(
+                        "run-[0-9]{8}t[0-9]{9}[+-][0-9]{4}-[0-9a-z]{6}"),
                 "runId 形状应与 TraceRunIdGenerator 一致: " + runId);
     }
 

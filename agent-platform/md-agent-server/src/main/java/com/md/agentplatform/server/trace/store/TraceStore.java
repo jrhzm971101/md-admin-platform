@@ -44,6 +44,16 @@ public interface TraceStore extends TraceRowWriter {
     /** 最近 limit 次 run，新的在前；<b>不含事件</b>（原因见类注释第二节）。 */
     List<AgentTraceRun> findRecent(int limit);
 
+    /** 直接子 Run；评测 Harness 异步子 Agent 时使用。默认从最近归档中过滤。 */
+    default List<AgentTraceRun> findChildren(String parentRunId) {
+        if (parentRunId == null || parentRunId.isBlank()) {
+            return List.of();
+        }
+        return findRecent(500).stream()
+                .filter(run -> parentRunId.equals(run.getParentRunId()))
+                .toList();
+    }
+
     /**
      * 列表页查询。筛选、排序、LIMIT 全部在存储层完成，避免先拉全量再在内存里分页。
      */

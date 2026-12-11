@@ -447,6 +447,47 @@ public class AgentTraceRegistry {
         return topUpFromStore(hot, limit);
     }
 
+    /** 某个父 run 的直接子链路；内存优先，不足时回归档补齐。 */
+    public List<AgentTraceRun> children(String parentRunId) {
+        if (parentRunId == null || parentRunId.isBlank()) {
+            return List.of();
+        }
+        Map<String, AgentTraceRun> merged = new java.util.LinkedHashMap<>();
+        for (AgentTraceRun run : runs.values()) {
+            if (parentRunId.equals(run.getParentRunId())) {
+                merged.put(run.getRunId(), run);
+            }
+        }
+        if (traceStore != null) {
+            for (AgentTraceRun run : traceStore.findChildren(parentRunId)) {
+                merged.putIfAbsent(run.getRunId(), run);
+            }
+        }
+        return List.copyOf(merged.values());
+    }
+
+    /** 递归收集整棵子 Run 树，深度有限，避免异常数据造成无限遍历。 */
+    public List<AgentTraceRun> descendants(String parentRunId, int maxDepth) {
+        List<AgentTraceRun> result = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        List<String> frontier = List.of(parentRunId);
+        int depth = 0;
+        while (!frontier.isEmpty() && depth < Math.max(1, maxDepth)) {
+            List<String> next = new ArrayList<>();
+            for (String parent : frontier) {
+                for (AgentTraceRun child : children(parent)) {
+                    if (visited.add(child.getRunId())) {
+                        result.add(child);
+                        next.add(child.getRunId());
+                    }
+                }
+            }
+            frontier = next;
+            depth += 1;
+        }
+        return List.copyOf(result);
+    }
+
     /**
      * 列表页分页查询。有归档存储时由数据库完成筛选、计数与 LIMIT；只有纯内存模式才退化为
      * 内存筛选。这样列表页不会因为"先取最近 N 条再在 Java 里分页"而漏掉更早的数据。

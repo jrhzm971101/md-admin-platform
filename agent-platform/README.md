@@ -24,6 +24,7 @@ Md-Agent-Platform 把这些事情收敛为 **一个控制面 + 四条运行时�
 | 多 IM 渠道接入 | 企业微信（应用 / 机器人）、飞书（应用 / 机器人）、钉钉、GitLab；统一路由与按渠道能力渲染回复 |
 | 页面对话 | `POST /api/agents/{agentId}/chat` 以 SSE 流式返回，runId 语义与 IM 渠道一致 |
 | 全链路观测 | run / event 内存热数据 + MySQL 归档 + SSE 实时事件树，支持子 Agent 父子链路与会话聚合 |
+| 质量评测 | Agent 的 Prompt / Tool / Skill / 长任务与 RAG 的 MODEL / Agent 模式共用 Case、Run、Result 和 Trace 证据 |
 | 会话与状态 | 会话记录、按 Agent 隔离的 State Store、工作区 KV（可切换本地 / 远端后端） |
 | 工具生态 | MySQL/SQL、Elasticsearch/RAG、SkyWalking、Grafana、GitLab、Nacos、NineData、Workday、RabbitMQ、外部 XXL-Job 管理、容器日志等 |
 | 工作流与子 Agent | agent / condition / join 节点编排，子 Agent 支持同步与异步执行形态 |

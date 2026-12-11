@@ -13,4 +13,7 @@ public interface RagAnswerService {
      * @param userId  来自 JWT 的可信用户身份
      */
     RagAnswerResponse answer(RagAnswerRequest request, String userId);
+
+    /** 质量评测专用入口；行为与 answer 一致，但 Agent Trace 来源标为 evaluation。 */
+    RagAnswerResponse answerForEvaluation(RagAnswerRequest request, String userId);
 }

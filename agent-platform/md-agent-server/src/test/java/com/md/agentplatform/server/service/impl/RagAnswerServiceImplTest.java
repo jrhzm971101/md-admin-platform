@@ -132,6 +132,34 @@ class RagAnswerServiceImplTest {
     }
 
     @Test
+    void evaluationAgentModeUsesEvaluationEntryAndNotConsoleChat() {
+        IntelligentRetrievalService retrieval = mock(IntelligentRetrievalService.class);
+        DbModelFactory modelFactory = mock(DbModelFactory.class);
+        ChatStreamService chat = mock(ChatStreamService.class);
+        RagAnswerRecordService records = mock(RagAnswerRecordService.class);
+
+        when(retrieval.search("怎么报销", "user-5", 8)).thenReturn(List.of(HIT));
+        when(chat.hasAgent("rag_agent")).thenReturn(true);
+        when(chat.evaluate(eq("rag_agent"), any(), eq("eval-session"), eq("user-5")))
+                .thenReturn(Flux.just(
+                        ChatStreamEvent.run(
+                                "rag_agent", "eval-session", "user-5", "run-eval", 1L),
+                        ChatStreamEvent.delta("请先提交发票。[1]"),
+                        ChatStreamEvent.done(ChatStreamEvent.STATUS_DONE, 12L)));
+
+        RagAnswerServiceImpl service = new RagAnswerServiceImpl(
+                retrieval, modelFactory, chat, records);
+        RagAnswerResponse response = service.answerForEvaluation(
+                new RagAnswerRequest(
+                        "怎么报销", "AGENT", null, "rag_agent", 8, "eval-session"),
+                "user-5");
+
+        assertEquals("run-eval", response.runId());
+        verify(chat).evaluate(eq("rag_agent"), any(), eq("eval-session"), eq("user-5"));
+        verify(chat, never()).chat(any(), any(), any(), any());
+    }
+
+    @Test
     void agentModeRequiresAnExplicitAgentSelection() {
         IntelligentRetrievalService retrieval = mock(IntelligentRetrievalService.class);
         DbModelFactory modelFactory = mock(DbModelFactory.class);
