@@ -9,6 +9,7 @@
 - [Platform maturity roadmap](../changelog/agent/2026-11-17_platform-maturity-roadmap.md)
 - [Production readiness](agent-production-readiness.md)
 - [Interview learning plan](2026-12-11_agent-interview-learning-plan.md)
+- [Quick code review route](2026-12-11_agent-code-review-route.md)
 - [Timeline](TIMELINE.md)
 
 ## Control Plane

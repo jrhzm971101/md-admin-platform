@@ -38,7 +38,7 @@
 
 1. 一张系统架构图。
 2. 五张核心时序图。
-3. 十张功能卡。
+3. 十一张功能卡。
 4. 至少 30 道高频面试题及答案。
 5. 每个核心功能的 2–3 分钟讲解稿。
 6. 一份“已实现、部分实现、设计取舍、待演进”清单。
@@ -57,6 +57,7 @@
 | HITL | 审批请求如何暂停、持久化并在重启后恢复 |
 | RAG | 文档如何入库、切分、检索、生成答案并关联引用 |
 | Trace | 一次请求的 Trace 数据如何产生、传播、聚合和查询 |
+| 质量评测 | Case、Run、Result 如何组织，如何根据答案和 Trace 证据判定通过 |
 | 权限与隔离 | 用户身份如何透传，工具、工作区和数据如何隔离 |
 | 上下文管理 | 上下文如何组装、截断、压缩并避免无限增长 |
 
@@ -64,7 +65,6 @@
 
 - Quartz 定时任务和 Agent 调度。
 - 模型、工具和 Agent 的配置体系。
-- 评测模块的离线执行、目标解析和 LLM Judge。
 - 日志、指标、告警和运行概览。
 - SSE 流式输出、心跳、断连和异常终止。
 - Nacos 配置、部署和运行时资源限制。
@@ -176,6 +176,10 @@
 
 - [RAG 模块](rag-module.md)。
 - [评测模块](evaluation-module.md)。
+- 评测 Case、Run、Result 三层模型和状态流转。
+- Agent、Harness Agent、Workflow、RAG 四类实际执行器。
+- 确定性检查、Trace 证据和 LLM 影子判官。
+- 目标版本快照、维度通过率、P95 耗时和版本对比。
 - Trace 上下文传播、数据结构、持久化和查询。
 - 模型 Token、延迟、工具耗时和失败率等指标。
 - RBAC、身份透传、工作区和工具权限边界。
@@ -185,7 +189,8 @@
 
 - RAG 入库与问答双链路图。
 - Trace 生命周期图。
-- 评测执行链路。
+- 评测 Case → Run → Result 执行链路图。
+- 评测证据、确定性检查和影子判官关系图。
 - 一张安全边界图。
 
 **验收问题**
@@ -194,6 +199,9 @@
 - 向量检索、关键词检索和混合检索有什么区别？
 - 召回到错误内容时如何降低幻觉？
 - 引用信息如何与最终答案绑定？
+- 如何评测一个 Agent 的工具选择、Skill 加载和长任务完成情况？
+- 为什么确定性检查决定通过率，LLM Judge 只做影子结果？
+- 如何比较两个 Agent 或 Prompt 版本的评测效果？
 - 一次 Agent 请求应该记录哪些指标？
 - 如何发现并阻止高危工具调用？
 - 如何防止用户通过工具读取其他工作区数据？
@@ -214,7 +222,7 @@
 - 薄弱点清单。
 - 一版可背诵但不死记的“项目故事”。
 
-## 6. 十条必须掌握的代码链路
+## 6. 十一条必须掌握的代码链路
 
 学习代码时按链路阅读，不从目录第一行读到最后一行：
 
@@ -236,7 +244,9 @@
    - 文档解析、切分、索引、召回、重排、答案和引用。
 9. **Trace 链路**
    - Run、模型调用、工具调用和上下文的关联与持久化。
-10. **权限与安全链路**
+10. **质量评测链路**
+    - Case 选择、目标规范化、复用执行器、证据提取、规则判定和结果聚合。
+11. **权限与安全链路**
     - 身份透传、接口授权、资源授权和沙箱数据隔离。
 
 每条链路至少记录：
@@ -246,6 +256,142 @@
 - 三次关键数据转换。
 - 两个异常分支。
 - 一个核心设计取舍。
+
+### 6.1 质量评测链路重点
+
+评测模块是 Agent 平台从“能运行”走向“可验证”的关键，面试中应能完整讲清下面这条链路：
+
+```text
+EvaluationPage
+  → EvaluationController
+  → EvaluationRunService
+  → EvaluationExecutor
+  → EvaluationTargetResolver
+  → Agent / Workflow / RAG 执行器
+  → EvaluationExecutionEvidence
+  → EvaluationCheckEvaluator
+  → EvaluationResult / EvaluationRun
+```
+
+#### 核心模型
+
+| 模型 | 作用 | 关键内容 |
+| --- | --- | --- |
+| Case | 稳定的评测输入 | 维度、输入、目标、预期、检查规则、标签 |
+| Run | 一次批量执行 | Case 清单、目标覆盖、基线、判官模型、运行状态 |
+| Result | 单个 Case 的结果 | 答案、Trace、工具、来源、检查、耗时、Token、判官结果 |
+
+数据库对应 `md_eval_case`、`md_eval_run`、`md_eval_result`。首次访问评测 API 时由 `EvaluationSchemaStore` 幂等建表。
+
+#### 评测维度与执行目标
+
+当前维度为：
+
+```text
+PROMPT | TOOL | SKILL | LONG_TASK
+RAG_MODEL | RAG_AGENT | RAG_AGENTIC
+```
+
+执行目标必须在 JSON 中显式声明 `type`：
+
+- `AGENT`：普通 REACT Agent。
+- `HARNESS_AGENT`：HARNESS Agent，可检查子 Agent 编排。
+- `WORKFLOW`：执行一条工作流并保留节点结果。
+- `MODEL`：模型目标类型已建模，但当前尚未开放独立执行器。
+- `RAG + MODEL`：平台检索后由指定模型回答。
+- `RAG + AGENT`：平台检索一次后交给 Agent 生成；当前不是自主多轮 Agentic RAG。
+
+`EvaluationTargetResolver` 根据所选维度的交集校验目标类型，并检查 Agent 实际是 REACT 还是 HARNESS。执行器不相信 `agentId/modelRef` 的隐式含义，统一使用规范化后的 `EvaluationTarget`。
+
+#### Run 级覆盖与版本快照
+
+Case 保存默认目标，Run 可以覆盖 Agent、模型或检索数量。创建 Run 时还会保存当时的版本快照，包括：
+
+- Agent 类型、当前版本和发布版本。
+- Prompt Key、版本和发布版本。
+- 工具、Skill 和 MCP 引用。
+- Workflow 和模型版本。
+- 快照时间。
+
+因此同一批 Case 可以对不同版本重复运行，面试时可以把这解释成“评测结果可追溯、可复现和可比较”。
+
+#### 执行过程
+
+1. `POST /api/evaluations/runs` 创建状态为 `PENDING` 的 Run。
+2. Controller 对 Case 目标与 Run 覆盖后的目标执行资源权限校验。
+3. `EvaluationRunService` 保存目标快照，并通过 `@Async` 启动 `EvaluationExecutor`。
+4. Run 进入 `RUNNING`，Case 串行执行，避免首版并发放大模型、工具和知识库成本。
+5. 单个 Case 最长等待 5 分钟。
+6. Agent Case 调用 `ChatStreamService.evaluate()`，复用页面对话相同的模型、工具、上下文和流式事件链路，但 Trace 来源标记为 `evaluation`，每个 Case 使用独立会话。
+7. RAG Case 调用 `RagAnswerService.answerForEvaluation()`，并把检索权限绑定到 Run 创建用户。
+8. Harness Case 会等待有限时间内的异步子 Agent，并把父子 Trace 合并到证据中。
+9. Workflow Case 保存工作流 Run、节点状态和节点对应的 Agent Run。
+10. 执行结果转换为统一 `EvaluationExecutionEvidence`。
+11. `EvaluationCheckEvaluator` 执行确定性规则。
+12. 如果 Run 配置了判官模型，`EvaluationJudgeService` 对 `LLM_RUBRIC` 做影子判断。
+13. Result 写入 `md_eval_result`，Run 的通过数、失败数和状态同步更新。
+14. 全部 Case 结束后 Run 进入 `SUCCEEDED`；执行异常进入 `FAILED`。
+
+#### 证据来源
+
+评测不是只比较最终文本，而是统一收集：
+
+- 最终答案。
+- Trace Run ID。
+- 工具名称、调用顺序、输入、输出、耗时和状态。
+- Skill 加载记录，从 Skill 工具调用参数中提取。
+- 子 Agent 名称、同步/异步模式、完成状态、父子 Run。
+- RAG Query ID、召回文档、Chunk、标题、分数和来源地址。
+- 检索耗时、生成耗时、总耗时和输入/输出 Token。
+
+这道设计可以回答“如何评测 Agent 过程，而不是只评测最终答案”的面试题。
+
+#### 确定性检查与 LLM Judge
+
+确定性检查当前覆盖：
+
+- 执行成功、答案包含/禁止包含。
+- 工具必须调用、禁止调用和调用顺序。
+- Skill 必须加载或禁止加载。
+- 子 Agent 必须/禁止调用、顺序、数量、完成状态和同步/异步模式。
+- 最大工具步骤和最大耗时。
+- RAG 资料必须/禁止召回、引用编号有效和资料不足时拒答。
+
+核心取舍是：
+
+- 最终通过率只由确定性检查决定，便于解释和自动回归。
+- `LLM_RUBRIC` 只对显式配置的 Case 执行，结果以 `shadow=true` 单独保存。
+- 判官尚未人工校准时，不直接阻断发布。
+- 未显式配置检查规则时，默认使用 `EXECUTION_SUCCESS`。
+- 当前任一确定性规则失败都会使 Case 失败；`veto` 字段已保留，但尚未实现“非否决规则失败仍通过”的语义。
+
+#### 聚合与对比
+
+`EvaluationRunService` 负责：
+
+- 总通过率按 Case 去重计算。
+- 多维度 Case 在每个已选维度中各计一次，但维度内部仍按 Case 去重。
+- 汇总平均耗时、P95、输入 Token 和输出 Token。
+- 将候选 Run 与基线 Run 按整体、维度和性能指标比较。
+- 打开 Result 对应的 Trace 或 RAG Query，形成“指标 → 失败 Case → 执行证据”的诊断路径。
+
+#### 前端实现
+
+- `/evaluations` 页面同时承载 Case 和 Run 两个工作区。
+- `api/evaluation.ts` 封装 Case CRUD、批量导入、Run 创建、详情、取消和对比。
+- `features/evaluation/schema.ts` 维护“维度 → 允许目标 → 允许检查类型 → 检查参数字段”的矩阵。
+- 页面按选择结果动态生成表单，最终组装 `target / expected / checks`，避免用户直接编辑原始 JSON。
+- 结果页可查看检查明细、判官结果、Token、耗时，并跳转到 Trace。
+
+#### 当前边界
+
+- Run 内 Case 串行执行。
+- 取消是协作式的，主要在 Case 之间检查；不承诺立即中断正在执行的 Case。
+- 评测触发 HITL 人工确认时，首版直接失败，不自动替用户审批。
+- 独立 `MODEL` 执行器尚未开放。
+- RAG Agent 当前是“一次平台检索 + Agent 生成”，不是自主多轮 Agentic RAG。
+- LLM Judge 是影子结果，不进入本轮通过率。
+- 单次成本尚未基于模型价格表计算。
 
 ## 7. 常见 AI Agent 面试题覆盖
 
@@ -281,14 +427,27 @@
 - 无召回、错误召回和模型幻觉如何处理。
 - RAG 的离线评测和线上指标。
 
-### 7.5 可观测性与成本
+### 7.5 Agent 质量评测
+
+- Case、Run、Result 为什么拆成三层？
+- 为什么评测 Agent 要复用真实执行链路，而不是直接调用模型？
+- 如何评测工具选择、工具顺序、Skill 加载和子 Agent 编排？
+- 为什么每个 Case 要使用独立会话，并把 Trace 来源标记为 `evaluation`？
+- 为什么确定性规则决定通过率，LLM Judge 只做影子结果？
+- 如何避免评测放大模型和工具成本？
+- 如何保证不同时间的评测结果可比较？
+- 取消正在运行的评测时，如何定义一致性？
+- 如何评测 RAG 的召回、引用和“不知道”能力？
+- 如何从通过率下降定位到具体 Agent、Prompt 或工具版本？
+
+### 7.6 可观测性与成本
 
 - 如何定义 Agent Trace 层级。
 - 如何统计首 Token 延迟、总耗时和工具耗时。
 - 如何统计 Token 和模型成本。
 - 如何定位一次失败请求的具体阶段。
 
-### 7.6 安全与系统设计
+### 7.7 安全与系统设计
 
 - Prompt Injection 的防护边界。
 - 模型参数和数据库凭据如何隔离。
@@ -349,6 +508,9 @@
 - 服务重启时仍有运行中的任务。
 - SSE 连接中断。
 - RAG 没有召回正确文档。
+- 评测目标与维度不匹配。
+- 评测执行超时或触发人工确认。
+- LLM Judge 输出非法 JSON。
 - 用户尝试访问其他工作区。
 
 ### 10.3 第三轮：系统设计
@@ -356,6 +518,7 @@
 - 如何从单节点演示环境演进到多租户。
 - 如何支持高并发 Sandbox 调度。
 - 如何控制模型成本。
+- 如何把串行评测演进成受控并发评测。
 - 如何设计限流、队列和优先级。
 - 如何保证快照一致性和任务幂等。
 
