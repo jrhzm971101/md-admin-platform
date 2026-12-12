@@ -36,7 +36,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-iam
-          image: md-iam:v20261209
+          image: md-iam:v20261212-otel-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -60,6 +60,12 @@ spec:
               value: nacos:8848
             - name: NACOS_NAMESPACE
               value: ""
+            - name: OTEL_TRACE_SAMPLE_RATE
+              value: "1.0"
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              value: http://otel-collector.observability.svc.cluster.local:4318/v1/traces
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=prod,service.namespace=md-admin-platform
           ports:
             - name: http
               containerPort: 9090
@@ -140,7 +146,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-gateway
-          image: md-gateway:v20261209
+          image: md-gateway:v20261212-otel-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -178,6 +184,12 @@ spec:
               value: http://md-iam:9090
             - name: MD_IAM_PUBLIC_JWKS
               value: http://md-iam:9090/auth/jwks
+            - name: OTEL_TRACE_SAMPLE_RATE
+              value: "1.0"
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              value: http://otel-collector.observability.svc.cluster.local:4318/v1/traces
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=prod,service.namespace=md-admin-platform
           ports:
             - name: http
               containerPort: 18080
@@ -281,6 +293,12 @@ spec:
               value: http://md-iam:9090/auth/jwks
             - name: NACOS_NAMESPACE
               value: ""
+            - name: OTEL_TRACE_SAMPLE_RATE
+              value: "1.0"
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              value: http://otel-collector.observability.svc.cluster.local:4318/v1/traces
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=prod,service.namespace=md-admin-platform
           ports:
             - name: http
               containerPort: 9130
@@ -377,7 +395,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-agent-platform
-          image: md-agent-platform:v20261212-domain-r1
+          image: md-agent-platform:v20261212-otel-r2
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -405,6 +423,14 @@ spec:
               value: nacos:8848
             - name: MD_SECURITY_JWKS_URI
               value: http://md-iam:9090/auth/jwks
+            - name: OTEL_TRACE_SAMPLE_RATE
+              value: "1.0"
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              value: http://otel-collector.observability.svc.cluster.local:4318/v1/traces
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=prod,service.namespace=md-admin-platform
+            - name: OTEL_INSTRUMENTATION_ELASTICSEARCH_CAPTURE_SEARCH_QUERY
+              value: "false"
           ports:
             - name: http
               containerPort: 9091

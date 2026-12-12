@@ -22,6 +22,7 @@ import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.middleware.MiddlewareBase;
+import io.agentscope.core.tracing.OtelTracingMiddleware;
 import io.agentscope.core.skill.AgentSkill;
 import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
@@ -122,6 +123,10 @@ public class ConfigurableAgentBuilder {
      */
     @Autowired
     private AgentRunTraceMiddleware runTraceMiddleware;
+
+    /** AgentScope 官方标准 OTel Span 中间件；SDK/Exporter 由 Spring 统一持有。 */
+    @Autowired(required = false)
+    private OtelTracingMiddleware otelTracingMiddleware;
 
     /** 工具目录：把工具组成员从 Spring bean 名映射成模型侧 @Tool 名。 */
     @Autowired
@@ -481,14 +486,23 @@ public class ConfigurableAgentBuilder {
      */
     private void applyTrace(ReActAgent.Builder builder) {
         builder.middleware(runTraceMiddleware);
+        if (otelTracingMiddleware != null) {
+            builder.middleware(otelTracingMiddleware);
+        }
     }
 
     private void applyTrace(HarnessAgent.Builder builder) {
         builder.middleware(runTraceMiddleware);
+        if (otelTracingMiddleware != null) {
+            builder.middleware(otelTracingMiddleware);
+        }
     }
 
     private void applyTrace(HarnessAgent.Builder builder, AgentDefinition def) {
         builder.middleware(runTraceMiddleware);
+        if (otelTracingMiddleware != null) {
+            builder.middleware(otelTracingMiddleware);
+        }
         builder.middleware(new WorkspaceConfigSyncMiddleware(workspaceConfigService, def.getName()));
     }
 
@@ -1200,6 +1214,11 @@ public class ConfigurableAgentBuilder {
         if (middleware == runTraceMiddleware
                 || middleware instanceof AgentRunTraceMiddleware) {
             log.warn("[Agent] 忽略重复配置的系统 Trace 中间件: {}", beanName);
+            return null;
+        }
+        if (middleware == otelTracingMiddleware
+                || middleware instanceof OtelTracingMiddleware) {
+            log.warn("[Agent] 忽略重复配置的 OpenTelemetry 中间件: {}", beanName);
             return null;
         }
         return middleware;

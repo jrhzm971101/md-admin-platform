@@ -20,7 +20,11 @@ public final class RequestIdentity {
     public static final String CONTEXT_KEY = RequestIdentity.class.getName() + ".requestId";
     public static final String MDC_KEY = "requestId";
     public static final String TRACE_CONTEXT_KEY = RequestIdentity.class.getName() + ".traceId";
-    public static final String TRACE_MDC_KEY = "traceId";
+    /**
+     * 业务可读链路 ID 使用独立 MDC 键，避免覆盖 Micrometer Tracing 写入的标准 OTel
+     * {@code traceId/spanId}。
+     */
+    public static final String TRACE_MDC_KEY = "correlationTraceId";
     public static final String RUN_MDC_KEY = "runId";
     public static final String AGENT_MDC_KEY = "agentName";
 

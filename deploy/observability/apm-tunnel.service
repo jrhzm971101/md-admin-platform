@@ -1,0 +1,23 @@
+[Unit]
+Description=SSH tunnel to Elastic APM Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+ExecStart=/usr/bin/ssh -NT \
+  -i /home/ubuntu/.ssh/md-apm-tunnel \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o StrictHostKeyChecking=yes \
+  -L 0.0.0.0:18200:127.0.0.1:8200 \
+  ubuntu@175.178.166.164
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

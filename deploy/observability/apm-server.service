@@ -1,0 +1,24 @@
+[Unit]
+Description=Elastic APM Server
+After=network-online.target md-elasticsearch.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=apm-server
+Group=apm-server
+WorkingDirectory=/apps/apm-server/current
+ExecStart=/apps/apm-server/current/usr/share/apm-server/bin/apm-server -e \
+  --path.home /apps/apm-server/current \
+  --path.config /apps/apm-server \
+  --path.data /apps/apm-server/data \
+  --path.logs /apps/apm-server/logs \
+  -c /apps/apm-server/apm-server.yml
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+MemoryHigh=256M
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target
