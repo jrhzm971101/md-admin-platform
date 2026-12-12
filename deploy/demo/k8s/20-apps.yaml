@@ -36,7 +36,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-iam
-          image: md-iam:v20261209
+          image: md-iam:v20261212-otel-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
