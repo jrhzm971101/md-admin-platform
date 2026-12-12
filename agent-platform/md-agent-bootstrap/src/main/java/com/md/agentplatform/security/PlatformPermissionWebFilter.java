@@ -42,7 +42,8 @@ public class PlatformPermissionWebFilter implements WebFilter {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        if (!authorization.isSecurityEnabled() || !exchange.getRequest().getPath().value().startsWith("/api/")) {
+        String path = exchange.getRequest().getPath().pathWithinApplication().value();
+        if (!authorization.isSecurityEnabled() || !path.startsWith("/api/")) {
             return chain.filter(exchange);
         }
         return ReactiveSecurityContextHolder.getContext()
@@ -51,7 +52,7 @@ public class PlatformPermissionWebFilter implements WebFilter {
                 .filter(Jwt.class::isInstance)
                 .cast(Jwt.class)
                 .flatMap(jwt -> {
-                    String required = requiredPermission(exchange);
+                    String required = requiredPermission(path, exchange.getRequest().getMethod());
                     if (required == null || authorization.hasPermission(jwt, required)) {
                         return chain.filter(exchange);
                     }
@@ -60,9 +61,7 @@ public class PlatformPermissionWebFilter implements WebFilter {
                 .switchIfEmpty(forbidden(exchange, "authentication"));
     }
 
-    private static String requiredPermission(ServerWebExchange exchange) {
-        String path = exchange.getRequest().getPath().value();
-        HttpMethod method = exchange.getRequest().getMethod();
+    private static String requiredPermission(String path, HttpMethod method) {
         if (path.startsWith("/api/tool-approvals")) {
             return "approval:review";
         }

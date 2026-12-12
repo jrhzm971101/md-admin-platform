@@ -10,6 +10,7 @@
 - [Production readiness](agent-production-readiness.md)
 - [Interview learning plan](2026-12-11_agent-interview-learning-plan.md)
 - [Quick code review route](2026-12-11_agent-code-review-route.md)
+- [Post-12.3 capability review and interview handbook](2026-12-12_agent-capability-review-and-interview-guide.md)
 - [Timeline](TIMELINE.md)
 
 ## Control Plane

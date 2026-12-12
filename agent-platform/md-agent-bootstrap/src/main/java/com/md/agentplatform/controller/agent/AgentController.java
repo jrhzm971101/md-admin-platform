@@ -78,6 +78,7 @@ public class AgentController {
     }
 
     @PostMapping
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<AgentDefinitionBundle> create(
             @RequestBody AgentDefinitionBundle body,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
@@ -124,6 +125,7 @@ public class AgentController {
     }
 
     @PostMapping("/reload-all")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<Map<String, Integer>> reloadAll() {
         return service.reloadAll().map(agentCount -> Map.of("agentCount", agentCount));
     }
