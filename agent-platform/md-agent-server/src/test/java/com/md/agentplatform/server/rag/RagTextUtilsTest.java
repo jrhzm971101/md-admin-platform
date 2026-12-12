@@ -87,4 +87,13 @@ class RagTextUtilsTest {
         assertFalse(RagTextUtils.isTocLikeChunk(
                 "项目规范仍在完善……后续会补充更多示例。"));
     }
+
+    @Test
+    void legacyChunkSuffixIsRemovedFromDocumentTitle() {
+        assertEquals("platform.pdf", RagTextUtils.documentTitle(
+                "platform.pdf - 片段12", "fallback"));
+        assertEquals("项目规范", RagTextUtils.documentTitle(
+                "", "项目规范 - 片段1"));
+        assertEquals("未命名文档", RagTextUtils.documentTitle(null, null));
+    }
 }

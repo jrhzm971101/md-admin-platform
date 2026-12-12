@@ -9,6 +9,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class ResourceAccessAuthorizerTest {
 
@@ -43,5 +44,22 @@ class ResourceAccessAuthorizerTest {
                 new JwtAuthenticationToken(jwt), "k8s_agent"));
 
         verify(authorization).requireAgentInvocation(jwt, "k8s_agent");
+    }
+
+    @Test
+    void platformPermissionExpressionKeepsAdminBypassInTheServiceLayer() {
+        DataRoleAccessService authorization = mock(DataRoleAccessService.class);
+        ResourceAccessAuthorizer authorizer = new ResourceAccessAuthorizer(authorization);
+        Jwt jwt = Jwt.withTokenValue("token")
+                .header("alg", "none")
+                .subject("9")
+                .claim("role", "ADMIN")
+                .build();
+        when(authorization.hasPermission(jwt, "agent:manage")).thenReturn(true);
+
+        assertTrue(authorizer.hasPlatformPermission(
+                new JwtAuthenticationToken(jwt), "agent:manage"));
+
+        verify(authorization).hasPermission(jwt, "agent:manage");
     }
 }

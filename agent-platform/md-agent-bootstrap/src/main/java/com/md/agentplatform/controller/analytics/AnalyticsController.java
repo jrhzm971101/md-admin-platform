@@ -34,7 +34,7 @@ public class AnalyticsController {
     }
 
     @GetMapping("/dashboard")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<AnalyticsViews.Dashboard> dashboard(
             @RequestParam(required = false) Long from,
             @RequestParam(required = false) Long to,
@@ -49,7 +49,7 @@ public class AnalyticsController {
     }
 
     @GetMapping("/audit")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<AnalyticsViews.AuditPage> audit(
             @RequestParam(required = false) Long from,
             @RequestParam(required = false) Long to,
@@ -67,7 +67,7 @@ public class AnalyticsController {
     }
 
     @PutMapping("/quotas/{modelKey}")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<AnalyticsViews.QuotaView> updateQuota(
             @PathVariable String modelKey,
             @RequestBody AnalyticsViews.QuotaUpdate body,

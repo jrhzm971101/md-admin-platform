@@ -8,12 +8,12 @@ import com.md.agentplatform.model.workflow.request.ValidateRequest;
 import com.md.agentplatform.model.workflow.response.WorkflowRow;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.model.workflow.entity.WorkflowEntity;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.workflow.WorkflowEngine;
 import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.controlplane.store.mapper.WorkflowMapper;
@@ -22,8 +22,6 @@ import com.md.agentplatform.model.workflow.model.WorkflowSpec;
 import com.md.agentplatform.model.workflow.entity.WorkflowRunEntity;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -81,6 +79,9 @@ public class WorkflowController {
     private ControlPlaneStore store;
 
     @Autowired
+    private ControlPlaneReadModel readModel;
+
+    @Autowired
     private ControlPlanePublishService publishService;
 
     @Autowired
@@ -105,14 +106,12 @@ public class WorkflowController {
      */
     @GetMapping
     public Mono<PageResult<WorkflowRow>> list(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String stage,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
         return blocking(() -> {
             PageQuery pageQuery = PageQuery.of(page, size);
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             var query = Wrappers.<WorkflowEntity>lambdaQuery()
                     .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
                             .like(WorkflowEntity::getWorkflowKey, keyword.trim())
@@ -126,7 +125,6 @@ public class WorkflowController {
             } else if ("NEVER".equalsIgnoreCase(stage)) {
                 query.isNull(WorkflowEntity::getPublishedVersion);
             }
-            applyAccess(query, access);
             long total = workflowMapper.selectCount(query);
             List<WorkflowRow> rows = workflowMapper.selectList(query
                             .orderByDesc(WorkflowEntity::getUpdatedAtMs)
@@ -139,7 +137,6 @@ public class WorkflowController {
 
     /** 详情：整行（含 spec），页面把它当成编辑器的初始内容。 */
     @GetMapping("/{key}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'WORKFLOW', #key)")
     public Mono<ResponseEntity<?>> detail(@PathVariable String key) {
         return blocking(() -> {
             WorkflowEntity entity = store.findWorkflow(key);
@@ -157,9 +154,13 @@ public class WorkflowController {
     @PostMapping
     public Mono<ResponseEntity<?>> create(@RequestBody WorkflowEntity body,
                                           @RequestHeader(value = "X-Operator", required = false) String operator) {
-        return blocking(() -> store.createWorkflow(body, operator(operator))
-                ? ResponseEntity.ok(body)
-                : conflict("workflow-key 已存在: " + body.getWorkflowKey()));
+        return blocking(() -> {
+            if (!store.createWorkflow(body, operator(operator))) {
+                return conflict("workflow-key 已存在: " + body.getWorkflowKey());
+            }
+            readModel.invalidate();
+            return ResponseEntity.ok(body);
+        });
     }
 
     /**
@@ -174,7 +175,11 @@ public class WorkflowController {
                                         @RequestHeader(value = "X-Operator", required = false) String operator) {
         return blocking(() -> {
             body.setWorkflowKey(key);
-            return store.saveWorkflow(body, operator(operator)) ? ResponseEntity.ok(body) : notFound(key);
+            if (!store.saveWorkflow(body, operator(operator))) {
+                return notFound(key);
+            }
+            readModel.invalidate();
+            return ResponseEntity.ok(body);
         });
     }
 
@@ -197,6 +202,7 @@ public class WorkflowController {
                 return notFound(key);
             }
             store.deleteWorkflow(key);
+            readModel.invalidate();
             return ResponseEntity.ok(Map.of("deleted", key));
         });
     }
@@ -264,7 +270,6 @@ public class WorkflowController {
 
     /** 版本快照列表（只有头信息，不含 spec）。 */
     @GetMapping("/{key}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'WORKFLOW', #key)")
     public Mono<List<ResourceVersionInfo>> versions(@PathVariable String key) {
         return blocking(() -> store.listVersions(ResourceType.WORKFLOW, key));
     }
@@ -310,7 +315,6 @@ public class WorkflowController {
 
     /** 某个工作流最近的执行（不含节点明细）。 */
     @GetMapping("/{key}/runs")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'WORKFLOW', #key)")
     public Mono<PageResult<WorkflowRunEntity>> runs(
             @PathVariable String key,
             @RequestParam(defaultValue = "1") int page,
@@ -343,33 +347,6 @@ public class WorkflowController {
     private static <T> Mono<T> blocking(Supplier<T> work) {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
-
-    private void applyAccess(
-            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<WorkflowEntity> query,
-            DataRoleAccessService.AccessSnapshot access) {
-        if (access.superAdmin()) {
-            return;
-        }
-        java.util.Set<String> granted = authorization.grantedKeys(
-                access, DataRoleResourceType.WORKFLOW);
-        String username = authorization.username(access);
-        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(wrapper -> {
-            if (username != null && !username.isBlank()) {
-                wrapper.eq(WorkflowEntity::getCreatedBy, username);
-            }
-            if (granted != null && !granted.isEmpty()) {
-                if (username != null && !username.isBlank()) {
-                    wrapper.or();
-                }
-                wrapper.in(WorkflowEntity::getWorkflowKey, granted);
-            }
-        });
-    }
-
 
     private static ResponseEntity<?> conflict(String message) {
         return ResponseEntity.status(409).body(Map.of("error", message));

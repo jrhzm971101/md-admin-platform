@@ -4,11 +4,7 @@ import com.md.agentplatform.model.toolgroup.request.ToolGroupUpsertRequest;
 import com.md.agentplatform.server.toolgroup.ToolGroupAdminService;
 import com.md.agentplatform.model.toolgroup.response.ToolGroupViews;
 import com.md.agentplatform.model.common.response.PageResult;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,34 +34,21 @@ import java.util.function.Supplier;
 public class ToolGroupController {
 
     private final ToolGroupAdminService service;
-    private final DataRoleAccessService authorization;
 
-    public ToolGroupController(ToolGroupAdminService service, DataRoleAccessService authorization) {
+    public ToolGroupController(ToolGroupAdminService service) {
         this.service = service;
-        this.authorization = authorization;
     }
 
     @GetMapping
     public Mono<PageResult<ToolGroupViews.ToolGroupView>> list(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Boolean enabled,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return service.listPage(
-                    keyword,
-                    enabled,
-                    page,
-                    size,
-                    authorization.grantedKeys(access, DataRoleResourceType.TOOL_GROUP),
-                    access.superAdmin() ? null : authorization.username(access));
-        });
+        return blocking(() -> service.listPage(keyword, enabled, page, size));
     }
 
     @GetMapping("/{groupKey}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'TOOL_GROUP', #groupKey)")
     public Mono<ResponseEntity<?>> detail(@PathVariable String groupKey) {
         return blocking(() -> {
             ToolGroupViews.ToolGroupView view = service.find(groupKey);

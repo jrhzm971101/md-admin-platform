@@ -21,6 +21,7 @@
       "pageNumber": { "type": "integer" },
       "docType": { "type": "keyword" },
       "ownerUserId": { "type": "keyword" },
+      "ownerName": { "type": "keyword" },
       "visibility": { "type": "keyword" },
       "syncRunId": { "type": "keyword" },
       "ingestedAt": { "type": "long" },

@@ -48,7 +48,6 @@ public class PromptController {
     }
 
     @GetMapping("/{key}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'PROMPT', #key)")
     public Mono<PromptEntity> get(@PathVariable String key) {
         return service.get(key);
     }
@@ -85,7 +84,6 @@ public class PromptController {
     }
 
     @GetMapping("/{key}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'PROMPT', #key)")
     public Mono<List<ResourceVersionInfo>> versions(@PathVariable String key) {
         return service.versions(key);
     }

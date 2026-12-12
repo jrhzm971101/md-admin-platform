@@ -1,8 +1,6 @@
 package com.md.agentplatform.server.resource.impl;
 
 import com.md.agentplatform.server.controlplane.MiddlewareCatalog;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.resource.response.MiddlewareChainView;
 import com.md.agentplatform.server.resource.MiddlewareQueryService;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -16,27 +14,14 @@ import java.util.List;
 public class MiddlewareQueryServiceImpl implements MiddlewareQueryService {
 
     private final MiddlewareCatalog middlewareCatalog;
-    private final DataRoleAccessService authorization;
 
-    public MiddlewareQueryServiceImpl(
-            MiddlewareCatalog middlewareCatalog,
-            DataRoleAccessService authorization) {
+    public MiddlewareQueryServiceImpl(MiddlewareCatalog middlewareCatalog) {
         this.middlewareCatalog = middlewareCatalog;
-        this.authorization = authorization;
     }
 
     @Override
     public Mono<List<MiddlewareCatalog.MiddlewareMeta>> catalog(Jwt jwt) {
-        return ResourceExecution.blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return middlewareCatalog.list().stream()
-                    .filter(item -> authorization.canAccess(
-                            access,
-                            DataRoleResourceType.MIDDLEWARE,
-                            item.beanName(),
-                            null))
-                    .toList();
-        });
+        return ResourceExecution.blocking(middlewareCatalog::list);
     }
 
     @Override

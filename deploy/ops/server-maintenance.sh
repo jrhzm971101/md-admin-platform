@@ -68,25 +68,17 @@ check_nodeport_http() {
 
 check_tcp() {
   local name="$1"
-  local port="$2"
-  if timeout 5 bash -c "</dev/tcp/127.0.0.1/${port}" 2>/dev/null; then
-    ok "${name}: TCP ${port}"
+  local host="$2"
+  local port="$3"
+  if timeout 5 bash -c "</dev/tcp/${host}/${port}" 2>/dev/null; then
+    ok "${name}: TCP ${host}:${port}"
   else
-    fail "${name}: TCP ${port}"
+    fail "${name}: TCP ${host}:${port}"
   fi
 }
 
 check_optional_redis() {
-  local redis_replicas
-  redis_replicas="$(
-    kubectl -n default get deployment redis \
-      -o jsonpath='{.spec.replicas}' 2>/dev/null || true
-  )"
-  if [[ "${redis_replicas:-0}" == "0" ]]; then
-    ok "redis: intentionally disabled (replicas=0)"
-  else
-    check_tcp "redis" 30379
-  fi
+  check_tcp "redis" "175.178.166.164" 6379
 }
 
 memory_available_kb() {
@@ -214,8 +206,9 @@ kubectl get pods -A -o wide
 section "SERVICE AVAILABILITY"
 check_nodeport_http "frontend" "http://127.0.0.1:30981/healthz"
 check_nodeport_http "sandbox-router" "http://127.0.0.1:31080/healthz"
-check_tcp "mysql" 30306
+check_tcp "mysql" "175.178.166.164" 3306
 check_optional_redis
+check_tcp "elasticsearch" "175.178.166.164" 9200
 
 check_incluster_http "md-admin-platform" "md-gateway" "gateway" \
   "http://md-gateway:18080/actuator/health"

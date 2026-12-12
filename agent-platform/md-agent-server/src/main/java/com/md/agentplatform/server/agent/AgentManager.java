@@ -5,6 +5,7 @@ import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.server.permission.RuleContextCompiler;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import com.md.agentplatform.server.schedule.ScheduleToolContext;
 import io.agentscope.core.ReActAgent;
@@ -79,6 +80,9 @@ public class AgentManager {
     /** 唯一的定义加载源：控制面表。 */
     @Autowired
     private AgentDefinitionResolver definitionResolver;
+
+    @Autowired
+    private ControlPlaneReadModel readModel;
 
     /** 最近一次 Agent 装配生成的权限策略；用于同步已有会话里持久化的旧 PermissionContext。 */
     @Autowired
@@ -156,6 +160,7 @@ public class AgentManager {
      * @throws IllegalStateException agent 在库里不存在、已停用，或装配过程本身失败
      */
     public Agent reload(String name) {
+        readModel.invalidate();
         Agent agent = reloadIfPresent(name);
         if (agent == null) {
             throw new IllegalStateException("agent 不存在或已停用，无法重建: " + name);
@@ -186,6 +191,7 @@ public class AgentManager {
      * @return 重建后的 agent 数量
      */
     public int reloadAll() {
+        readModel.invalidate();
         List<AgentDefinition> defs = definitionResolver.resolveAll();
         registerAll(defs);
         java.util.Set<String> live = new java.util.HashSet<>();

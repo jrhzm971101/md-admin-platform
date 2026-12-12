@@ -36,7 +36,6 @@ public class AgentPermissionController {
     }
 
     @GetMapping("/{agentName}/permissions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<ResponseEntity<?>> preview(@PathVariable String agentName) {
         return Mono.fromCallable(() -> {
                     AgentDefinition definition = definitionResolver.resolve(agentName);

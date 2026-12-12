@@ -19,6 +19,8 @@ public final class RagTextUtils {
     private static final String[] CHUNK_SEPARATORS = {
             "\n\n", "\n", "。", ". ", "；", "; ", "，", ", ", " ", ""
     };
+    private static final Pattern LEGACY_CHUNK_TITLE_SUFFIX =
+            Pattern.compile("\\s+-\\s*片段\\s*\\d+\\s*$");
 
     private RagTextUtils() {
     }
@@ -61,12 +63,18 @@ public final class RagTextUtils {
         return name == null || name.isBlank() ? "document.txt" : name;
     }
 
-    public static String stripExtension(String fileName) {
-        if (fileName == null || fileName.isBlank()) {
-            return "document";
+    /** 兼容旧索引：文档名曾被写成 {@code 文档名 - 片段N}。 */
+    public static String documentTitle(String title, String fallback) {
+        String candidate = title == null ? "" : LEGACY_CHUNK_TITLE_SUFFIX
+                .matcher(title.strip())
+                .replaceFirst("");
+        if (!candidate.isBlank()) {
+            return candidate;
         }
-        int dot = fileName.lastIndexOf('.');
-        return dot > 0 ? fileName.substring(0, dot) : fileName;
+        String alternate = fallback == null ? "" : LEGACY_CHUNK_TITLE_SUFFIX
+                .matcher(fallback.strip())
+                .replaceFirst("");
+        return alternate.isBlank() ? "未命名文档" : alternate;
     }
 
     public static String extension(String fileName) {

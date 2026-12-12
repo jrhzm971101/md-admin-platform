@@ -92,7 +92,7 @@ public class AgentChatController {
     }
 
     @PostMapping(value = "/{agentId}/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
     public Mono<ResponseEntity<?>> chat(
             @PathVariable("agentId") String agentId,
@@ -116,7 +116,7 @@ public class AgentChatController {
 
     /** 提交当前用户确认，并恢复同一会话。 */
     @PostMapping(value = "/{agentId}/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
     public Mono<ResponseEntity<?>> confirm(
             @PathVariable("agentId") String agentId,

@@ -1,6 +1,5 @@
 package com.md.agentplatform.controller.schedule;
 
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.schedule.request.AgentScheduleUpsertRequest;
 import com.md.agentplatform.model.schedule.request.ScheduleRunNowRequest;
 import com.md.agentplatform.model.schedule.response.AgentScheduleRunPage;
@@ -53,28 +52,16 @@ public class ScheduleController {
 
     @GetMapping
     public Mono<PageResult<AgentScheduleView>> list(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String state,
             @RequestParam(required = false) String agentName,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return blocking(() -> {
-            authorization.requirePermission(jwt, "agent:use");
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return schedules.listPage(
-                    keyword,
-                    state,
-                    agentName,
-                    page,
-                    size,
-                    authorization.grantedKeys(access, DataRoleResourceType.SCHEDULE),
-                    access.superAdmin() ? null : authorization.username(access));
-        });
+        return blocking(() -> schedules.listPage(
+                keyword, state, agentName, page, size));
     }
 
     @GetMapping("/{scheduleKey}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'SCHEDULE', #scheduleKey)")
     public Mono<ResponseEntity<?>> detail(
             @PathVariable String scheduleKey,
             @AuthenticationPrincipal Jwt jwt) {
@@ -198,6 +185,11 @@ public class ScheduleController {
         return blocking(() -> {
             try {
                 authorization.requirePermission(jwt, "agent:use");
+                var schedule = schedules.find(scheduleKey);
+                if (schedule == null) {
+                    throw new IllegalArgumentException("定时任务不存在: " + scheduleKey);
+                }
+                authorization.requireAgentInvocation(jwt, schedule.getAgentName());
                 return ResponseEntity.accepted().body(
                         schedules.runNow(scheduleKey, authorization.actor(jwt, operator)));
             } catch (Exception e) {
@@ -207,7 +199,6 @@ public class ScheduleController {
     }
 
     @GetMapping("/{scheduleKey}/next-fire-times")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'SCHEDULE', #scheduleKey)")
     public Mono<List<Long>> nextFireTimes(
             @PathVariable String scheduleKey,
             @RequestParam(defaultValue = "5") int count,
@@ -219,7 +210,6 @@ public class ScheduleController {
     }
 
     @GetMapping("/{scheduleKey}/runs")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'SCHEDULE', #scheduleKey)")
     public Mono<AgentScheduleRunPage> runs(
             @PathVariable String scheduleKey,
             @RequestParam(required = false) String status,

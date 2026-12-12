@@ -1,13 +1,12 @@
 package com.md.agentplatform.server.resource.impl;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.model.resource.entity.McpServerEntity;
 import com.md.agentplatform.model.common.response.PageResult;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.resource.McpAdminService;
 import com.md.agentplatform.server.resource.ResourceAdminException;
 import com.md.agentplatform.server.resource.ResourceLifecycleService;
@@ -19,40 +18,30 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.Set;
 
 /** MCP 服务连接配置管理用例实现。 */
 @Service
 public class McpAdminServiceImpl implements McpAdminService {
 
     private final ControlPlaneStore store;
-    private final DataRoleAccessService authorization;
+    private final ControlPlaneReadModel readModel;
     private final ResourceLifecycleService lifecycle;
     private final McpServerMapper mcpServerMapper;
 
     public McpAdminServiceImpl(
             ControlPlaneStore store,
-            DataRoleAccessService authorization,
+            ControlPlaneReadModel readModel,
             ResourceLifecycleService lifecycle,
             McpServerMapper mcpServerMapper) {
         this.store = store;
-        this.authorization = authorization;
+        this.readModel = readModel;
         this.lifecycle = lifecycle;
         this.mcpServerMapper = mcpServerMapper;
     }
 
     @Override
     public Mono<List<McpServerEntity>> list(Jwt jwt) {
-        return ResourceExecution.blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return store.listMcpServers().stream()
-                    .filter(server -> authorization.canAccess(
-                            access,
-                            DataRoleResourceType.MCP,
-                            server.getServerName(),
-                            server.getCreatedBy()))
-                    .toList();
-        });
+        return ResourceExecution.blocking(readModel::mcpServers);
     }
 
     @Override
@@ -61,7 +50,6 @@ public class McpAdminServiceImpl implements McpAdminService {
             String mountedAgent, int page, int size) {
         return ResourceExecution.blocking(() -> {
             PageQuery pageQuery = PageQuery.of(page, size);
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             var query = Wrappers.<McpServerEntity>lambdaQuery()
                     .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
                             .like(McpServerEntity::getServerName, keyword.trim())
@@ -76,7 +64,6 @@ public class McpAdminServiceImpl implements McpAdminService {
                                     + "WHERE JSON_CONTAINS(ar.mcp_names, "
                                     + "JSON_QUOTE(md_mcp_server.server_name)) AND ar.agent_name = {0})",
                             mountedAgent == null ? null : mountedAgent.trim());
-            applyAccess(query, access);
             long total = mcpServerMapper.selectCount(query);
             List<McpServerEntity> rows = mcpServerMapper.selectList(query
                     .orderByDesc(McpServerEntity::getUpdatedAtMs)
@@ -89,7 +76,7 @@ public class McpAdminServiceImpl implements McpAdminService {
     @Override
     public Mono<McpServerEntity> get(String name) {
         return ResourceExecution.blocking(() -> {
-            McpServerEntity server = store.findMcpServer(name);
+            McpServerEntity server = readModel.mcpServer(name);
             if (server == null) {
                 throw ResourceAdminException.notFound("mcp", name);
             }
@@ -103,6 +90,7 @@ public class McpAdminServiceImpl implements McpAdminService {
             if (!store.createMcpServer(body, operator(operator))) {
                 throw ResourceAdminException.conflict("MCP 已存在: " + body.getServerName());
             }
+            readModel.invalidate();
             return body;
         });
     }
@@ -114,6 +102,7 @@ public class McpAdminServiceImpl implements McpAdminService {
             if (!store.saveMcpServer(body, operator(operator))) {
                 throw ResourceAdminException.notFound("mcp", name);
             }
+            readModel.invalidate();
             return body;
         });
     }
@@ -122,6 +111,7 @@ public class McpAdminServiceImpl implements McpAdminService {
     public Mono<Void> delete(String name) {
         return ResourceExecution.blocking(() -> {
             lifecycle.delete(ResourceType.MCP, name, () -> store.deleteMcpServer(name));
+            readModel.invalidate();
             return null;
         });
     }
@@ -147,28 +137,4 @@ public class McpAdminServiceImpl implements McpAdminService {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
     }
 
-    private void applyAccess(
-            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<McpServerEntity> query,
-            DataRoleAccessService.AccessSnapshot access) {
-        if (access.superAdmin()) {
-            return;
-        }
-        Set<String> granted = authorization.grantedKeys(access, DataRoleResourceType.MCP);
-        String username = authorization.username(access);
-        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(wrapper -> {
-            if (username != null && !username.isBlank()) {
-                wrapper.eq(McpServerEntity::getCreatedBy, username);
-            }
-            if (granted != null && !granted.isEmpty()) {
-                if (username != null && !username.isBlank()) {
-                    wrapper.or();
-                }
-                wrapper.in(McpServerEntity::getServerName, granted);
-            }
-        });
-    }
 }

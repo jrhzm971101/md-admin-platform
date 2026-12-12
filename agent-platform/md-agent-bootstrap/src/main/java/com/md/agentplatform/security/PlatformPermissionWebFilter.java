@@ -23,8 +23,8 @@ import java.util.Map;
 /**
  * Agent API 的平台操作权限闸门。
  *
- * <p>该方法只判断“能不能做这类操作”；“能操作哪些具体资源”由各控制器通过
- * {@link DataRoleAccessService} 过滤/校验。两层必须同时满足。
+ * <p>该方法只判断“能不能做这类操作”；资源列表和详情对平台用户共享，具体资源能否使用或
+ * 修改由 {@link DataRoleAccessService} 在运行期校验。两层必须同时满足。
  */
 @Component
 @Order(Ordered.LOWEST_PRECEDENCE - 1)

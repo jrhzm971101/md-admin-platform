@@ -36,13 +36,16 @@ class RagIngestionServiceImplTest {
         Files.writeString(source, "# 共享知识\n\n所有平台用户可以检索这段内容。");
 
         RagIngestionResult result =
-                service.ingestPath(source, "shared.md", "owner-1");
+                service.ingestPath(source, "shared.md", "owner-1", "张三");
 
         ArgumentCaptor<RagIndexRequest> request =
                 ArgumentCaptor.forClass(RagIndexRequest.class);
         verify(indexer).index(request.capture());
         assertTrue(result.success());
         assertEquals("owner-1", request.getValue().ownerUserId());
+        assertEquals("张三", request.getValue().ownerName());
+        assertEquals("shared.md", request.getValue().titleBase());
+        assertEquals("shared.md", request.getValue().sourceName());
         assertEquals(RagDocument.VISIBILITY_PUBLIC, request.getValue().visibility());
         assertEquals(List.of(), request.getValue().allowedUserKeys());
     }

@@ -12,11 +12,7 @@ import com.md.agentplatform.model.environment.response.EnvironmentViews.Instance
 import com.md.agentplatform.model.environment.request.EnvironmentInstanceSaveRequest;
 import com.md.agentplatform.model.environment.request.EnvironmentSaveRequest;
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -83,13 +79,10 @@ public class EnvironmentController {
 
     private final EnvironmentAdminService admin;
     private final EnvironmentStore store;
-    private final DataRoleAccessService authorization;
 
-    public EnvironmentController(EnvironmentAdminService admin, EnvironmentStore store,
-                                 DataRoleAccessService authorization) {
+    public EnvironmentController(EnvironmentAdminService admin, EnvironmentStore store) {
         this.admin = admin;
         this.store = store;
-        this.authorization = authorization;
     }
 
     // ==================================================================================
@@ -98,25 +91,14 @@ public class EnvironmentController {
 
     @GetMapping("/environments")
     public Mono<PageResult<EnvironmentRow>> list(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String completeness,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return admin.listPage(
-                    keyword,
-                    completeness,
-                    page,
-                    size,
-                    authorization.grantedKeys(access, DataRoleResourceType.ENVIRONMENT),
-                    access.superAdmin());
-        });
+        return blocking(() -> admin.listPage(keyword, completeness, page, size));
     }
 
     @GetMapping("/environments/{envCode}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'ENVIRONMENT', #envCode)")
     public Mono<ResponseEntity<?>> detail(@PathVariable String envCode) {
         return blocking(() -> {
             if (store.findEnvironment(envCode) == null) {

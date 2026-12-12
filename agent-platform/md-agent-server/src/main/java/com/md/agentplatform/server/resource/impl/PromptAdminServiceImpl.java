@@ -1,13 +1,12 @@
 package com.md.agentplatform.server.resource.impl;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService.PublishResult;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.model.resource.entity.PromptEntity;
 import com.md.agentplatform.model.common.response.PageResult;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.resource.PromptAdminService;
 import com.md.agentplatform.server.resource.ResourceAdminException;
 import com.md.agentplatform.server.resource.ResourceLifecycleService;
@@ -19,40 +18,30 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
-import java.util.Set;
 
 /** Prompt 管理用例实现。 */
 @Service
 public class PromptAdminServiceImpl implements PromptAdminService {
 
     private final ControlPlaneStore store;
-    private final DataRoleAccessService authorization;
+    private final ControlPlaneReadModel readModel;
     private final ResourceLifecycleService lifecycle;
     private final PromptMapper promptMapper;
 
     public PromptAdminServiceImpl(
             ControlPlaneStore store,
-            DataRoleAccessService authorization,
+            ControlPlaneReadModel readModel,
             ResourceLifecycleService lifecycle,
             PromptMapper promptMapper) {
         this.store = store;
-        this.authorization = authorization;
+        this.readModel = readModel;
         this.lifecycle = lifecycle;
         this.promptMapper = promptMapper;
     }
 
     @Override
     public Mono<List<PromptEntity>> list(Jwt jwt) {
-        return ResourceExecution.blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return store.listPrompts().stream()
-                    .filter(prompt -> authorization.canAccess(
-                            access,
-                            DataRoleResourceType.PROMPT,
-                            prompt.getPromptKey(),
-                            prompt.getCreatedBy()))
-                    .toList();
-        });
+        return ResourceExecution.blocking(readModel::prompts);
     }
 
     @Override
@@ -60,7 +49,6 @@ public class PromptAdminServiceImpl implements PromptAdminService {
             Jwt jwt, String keyword, String status, String ownerAgent, int page, int size) {
         return ResourceExecution.blocking(() -> {
             PageQuery pageQuery = PageQuery.of(page, size);
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
             var query = Wrappers.<PromptEntity>lambdaQuery()
                     .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
                             .like(PromptEntity::getPromptKey, keyword.trim())
@@ -72,7 +60,6 @@ public class PromptAdminServiceImpl implements PromptAdminService {
                             "EXISTS (SELECT 1 FROM md_agent_ref ar "
                                     + "WHERE ar.prompt_key = md_prompt.prompt_key AND ar.agent_name = {0})",
                             ownerAgent == null ? null : ownerAgent.trim());
-            applyAccess(query, access);
             long total = promptMapper.selectCount(query);
             List<PromptEntity> rows = promptMapper.selectList(query
                     .orderByDesc(PromptEntity::getUpdatedAtMs)
@@ -85,7 +72,7 @@ public class PromptAdminServiceImpl implements PromptAdminService {
     @Override
     public Mono<PromptEntity> get(String key) {
         return ResourceExecution.blocking(() -> {
-            PromptEntity prompt = store.findPrompt(key);
+            PromptEntity prompt = readModel.prompt(key);
             if (prompt == null) {
                 throw ResourceAdminException.notFound("prompt", key);
             }
@@ -99,6 +86,7 @@ public class PromptAdminServiceImpl implements PromptAdminService {
             if (!store.createPrompt(body, operator(operator))) {
                 throw ResourceAdminException.conflict("prompt-key 已存在: " + body.getPromptKey());
             }
+            readModel.invalidate();
             return body;
         });
     }
@@ -110,6 +98,7 @@ public class PromptAdminServiceImpl implements PromptAdminService {
             if (!store.savePrompt(body, operator(operator))) {
                 throw ResourceAdminException.notFound("prompt", key);
             }
+            readModel.invalidate();
             return body;
         });
     }
@@ -118,6 +107,7 @@ public class PromptAdminServiceImpl implements PromptAdminService {
     public Mono<Void> delete(String key) {
         return ResourceExecution.blocking(() -> {
             lifecycle.delete(ResourceType.PROMPT, key, () -> store.deletePrompt(key));
+            readModel.invalidate();
             return null;
         });
     }
@@ -143,28 +133,4 @@ public class PromptAdminServiceImpl implements PromptAdminService {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
     }
 
-    private void applyAccess(
-            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PromptEntity> query,
-            DataRoleAccessService.AccessSnapshot access) {
-        if (access.superAdmin()) {
-            return;
-        }
-        Set<String> granted = authorization.grantedKeys(access, DataRoleResourceType.PROMPT);
-        String username = authorization.username(access);
-        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(wrapper -> {
-            if (username != null && !username.isBlank()) {
-                wrapper.eq(PromptEntity::getCreatedBy, username);
-            }
-            if (granted != null && !granted.isEmpty()) {
-                if (username != null && !username.isBlank()) {
-                    wrapper.or();
-                }
-                wrapper.in(PromptEntity::getPromptKey, granted);
-            }
-        });
-    }
 }

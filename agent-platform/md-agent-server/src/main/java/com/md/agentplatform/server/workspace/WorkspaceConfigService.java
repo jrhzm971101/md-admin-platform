@@ -83,31 +83,11 @@ public class WorkspaceConfigService {
     }
 
     public PageResult<WorkspaceConfigViews.AgentRow> listAgentsPage(
-            String keyword, int page, int size,
-            String username, Set<String> grantedAgentNames, boolean superAdmin) {
+            String keyword, int page, int size) {
         PageQuery pageQuery = PageQuery.of(page, size);
         var query = Wrappers.<AgentWorkspaceEntity>lambdaQuery()
                 .like(keyword != null && !keyword.isBlank(),
                         AgentWorkspaceEntity::getAgentName, keyword == null ? null : keyword.trim());
-        if (!superAdmin) {
-            query.and(wrapper -> {
-                boolean hasOwner = username != null && !username.isBlank();
-                if (hasOwner) {
-                    wrapper.apply(
-                            "agent_name IN (SELECT agent_name FROM md_agent WHERE created_by = {0})",
-                            username);
-                }
-                if (grantedAgentNames != null && !grantedAgentNames.isEmpty()) {
-                    if (hasOwner) {
-                        wrapper.or();
-                    }
-                    wrapper.in(AgentWorkspaceEntity::getAgentName, grantedAgentNames);
-                }
-                if (!hasOwner && (grantedAgentNames == null || grantedAgentNames.isEmpty())) {
-                    wrapper.apply("1 = 0");
-                }
-            });
-        }
         long total = agentWorkspaceMapper.selectCount(query);
         List<AgentWorkspaceEntity> entities = agentWorkspaceMapper.selectList(query
                 .orderByAsc(AgentWorkspaceEntity::getAgentName)

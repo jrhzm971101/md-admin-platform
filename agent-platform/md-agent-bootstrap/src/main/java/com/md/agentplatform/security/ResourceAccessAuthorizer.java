@@ -39,6 +39,18 @@ public class ResourceAccessAuthorizer {
         return true;
     }
 
+    /**
+     * 平台操作权限的统一 SpEL 入口。
+     *
+     * <p>全局 ADMIN、SUPER_ADMIN 和 Agent 平台 admin 不要求 JWT 中重复携带
+     * {@code agent:use}/{@code agent:manage}，由服务层统一放行。
+     */
+    public boolean hasPlatformPermission(
+            Authentication authentication,
+            String permission) {
+        return authorization.hasPermission(jwt(authentication), permission);
+    }
+
     private static Jwt jwt(Authentication authentication) {
         if (authentication != null && authentication.getPrincipal() instanceof Jwt jwt) {
             return jwt;

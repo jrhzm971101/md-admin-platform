@@ -5,6 +5,7 @@ import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.agent.ToolCatalog;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.schedule.store.ScheduleMapper;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
@@ -24,24 +25,28 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 平台操作权限 + 数据角色资源范围的统一判定。
  *
  * <p>平台角色解决“能不能执行某类操作”，来自 IAM JWT 的
- * {@code platform_permissions.agent}；数据角色解决“能操作哪些资源”，来自 Agent 本地
- * {@code md_role_user + md_role_permission}。资源创建人默认拥有自己创建的资源；
- * Tool / Middleware 没有创建人，只能由数据角色显式授权。
+ * {@code platform_permissions.agent}；数据角色解决“能不能使用或修改具体资源”，来自 Agent
+ * 本地 {@code md_role_user + md_role_permission}。资源列表和详情对平台用户共享，不按创建人
+ * 过滤；资源创建人默认拥有自己资源的修改权，Tool / Middleware 没有创建人，只能由数据角色
+ * 显式授权。ADMIN、SUPER_ADMIN 和具备 {@code agent:manage} 的管理员不受资源授权限制。
  */
 @Service
 public class DataRoleAccessService {
 
     private static final String PLATFORM = "agent";
+    private static final Set<String> PRIVILEGED_GLOBAL_ROLES = Set.of("ADMIN", "SUPER_ADMIN");
 
     private final boolean securityEnabled;
     private final DataRoleResourceMapper resourceMapper;
@@ -50,6 +55,13 @@ public class DataRoleAccessService {
     private final ScheduleMapper scheduleMapper;
     private final ToolCatalog toolCatalog;
     private final AgentDefinitionResolver definitionResolver;
+    private final Map<String, CachedAccess> accessCache = new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ControlPlaneReadModel readModel;
+
+    @Value("${agent-platform.cache.access-ttl-seconds:60}")
+    private long accessTtlSeconds = 60;
 
     public DataRoleAccessService(
             @Value("${md.security.enabled:false}") boolean securityEnabled,
@@ -74,6 +86,23 @@ public class DataRoleAccessService {
 
     public boolean isSuperAdmin(Jwt jwt) {
         return !securityEnabled || jwt != null && "SUPER_ADMIN".equals(jwt.getClaimAsString("role"));
+    }
+
+    /**
+     * 管理特权：全局 ADMIN / SUPER_ADMIN，或具备 Agent 平台 agent:manage 权限。
+     *
+     * <p>读取接口不依赖该判断，所有 Agent 平台用户都可以查看共享资源；该判断只用于写操作，
+     * 以及保持管理员的默认全量管理能力。
+     */
+    public boolean isPrivileged(Jwt jwt) {
+        if (!securityEnabled) {
+            return true;
+        }
+        if (jwt == null) {
+            return false;
+        }
+        return PRIVILEGED_GLOBAL_ROLES.contains(jwt.getClaimAsString("role"))
+                || hasRawPermission(jwt, "agent:manage");
     }
 
     public String userId(Jwt jwt, String fallback) {
@@ -109,7 +138,7 @@ public class DataRoleAccessService {
     }
 
     public AccessSnapshot snapshot(Jwt jwt) {
-        if (isSuperAdmin(jwt)) {
+        if (isPrivileged(jwt)) {
             return AccessSnapshot.superAdminSnapshot();
         }
         String userId = userId(jwt, null);
@@ -117,17 +146,35 @@ public class DataRoleAccessService {
         if (userId == null || !userId.matches("\\d+")) {
             return new AccessSnapshot(false, null, username, Set.of());
         }
+        CachedAccess cached = accessCache.get(userId);
+        if (cached != null && cached.expiresAtNanos() > System.nanoTime()) {
+            return cached.snapshot();
+        }
         Set<String> granted = new LinkedHashSet<>();
         for (DataRoleResourceEntity row : resourceMapper.findGrantedToUser(Long.parseLong(userId))) {
             granted.add(key(row.getResourceType(), row.getResourceKey()));
         }
-        return new AccessSnapshot(false, userId, username, granted);
+        AccessSnapshot loaded = new AccessSnapshot(false, userId, username, granted);
+        if (accessTtlSeconds > 0) {
+            long expiresAt = System.nanoTime() + Duration.ofSeconds(accessTtlSeconds).toNanos();
+            accessCache.put(userId, new CachedAccess(loaded, expiresAt));
+        }
+        return loaded;
+    }
+
+    /** 数据角色或角色成员发生变化后清空所有用户快照。 */
+    public void invalidateAccessCache() {
+        accessCache.clear();
     }
 
     public boolean hasPermission(Jwt jwt, String permission) {
-        if (!securityEnabled || isSuperAdmin(jwt)) {
+        if (!securityEnabled || isPrivileged(jwt)) {
             return true;
         }
+        return hasRawPermission(jwt, permission);
+    }
+
+    private boolean hasRawPermission(Jwt jwt, String permission) {
         if (jwt == null) {
             return false;
         }
@@ -155,6 +202,7 @@ public class DataRoleAccessService {
         throw ResourceAuthorizationException.permission(String.join(" | ", permissions));
     }
 
+    /** 是否允许使用或修改具体资源；共享读取接口不调用本方法。 */
     public boolean canAccess(
             AccessSnapshot access,
             DataRoleResourceType type,
@@ -172,7 +220,7 @@ public class DataRoleAccessService {
         return access.granted().contains(key(type, key));
     }
 
-    /** 当前用户按资源类型显式授予的 key；superAdmin 返回 null 表示无需过滤。 */
+    /** 当前用户按资源类型显式授予的 key；superAdmin 返回 null 表示无需资源过滤。 */
     public Set<String> grantedKeys(AccessSnapshot access, DataRoleResourceType type) {
         if (access == null || access.superAdmin()) {
             return null;
@@ -219,13 +267,20 @@ public class DataRoleAccessService {
             return null;
         }
         return switch (type) {
-            case AGENT -> owner(controlPlaneStore.findAgent(key));
-            case PROMPT -> owner(controlPlaneStore.findPrompt(key));
-            case SKILL -> owner(controlPlaneStore.findSkillMeta(key));
-            case MCP -> owner(controlPlaneStore.findMcpServer(key));
-            case MODEL -> owner(controlPlaneStore.findModel(key));
-            case WORKFLOW -> owner(controlPlaneStore.findWorkflow(key));
-            case CHANNEL -> owner(controlPlaneStore.findChannel(key));
+            case AGENT -> owner(readModel == null
+                    ? controlPlaneStore.findAgent(key) : readModel.agent(key));
+            case PROMPT -> owner(readModel == null
+                    ? controlPlaneStore.findPrompt(key) : readModel.prompt(key));
+            case SKILL -> owner(readModel == null
+                    ? controlPlaneStore.findSkillMeta(key) : readModel.skillMeta(key));
+            case MCP -> owner(readModel == null
+                    ? controlPlaneStore.findMcpServer(key) : readModel.mcpServer(key));
+            case MODEL -> owner(readModel == null
+                    ? controlPlaneStore.findModel(key) : readModel.model(key));
+            case WORKFLOW -> owner(readModel == null
+                    ? controlPlaneStore.findWorkflow(key) : readModel.workflow(key));
+            case CHANNEL -> owner(readModel == null
+                    ? controlPlaneStore.findChannel(key) : readModel.channel(key));
             case TOOL_GROUP -> {
                 ToolGroupEntity group = toolGroupMapper.selectById(key);
                 yield group == null ? null : group.getCreatedBy();
@@ -239,8 +294,11 @@ public class DataRoleAccessService {
     }
 
     /**
-     * Agent 调用的完整资源校验：Agent 本身 + Prompt + 模型 + 工具 + ToolGroup +
-     * Skill + MCP + Middleware + 环境 + 子 Agent。
+     * Agent 使用校验：Agent 本身 + Prompt + 模型 + 工具 + ToolGroup + Skill + MCP +
+     * Middleware + 环境 + 子 Agent。
+     *
+     * <p>资源可被所有平台用户读取，但真正调用 Agent 时，数据角色必须覆盖这条调用链所需的
+     * 全部资源；管理员仍由 {@link #isPrivileged(Jwt)} 直接放行。
      */
     public void requireAgentInvocation(Jwt jwt, String agentName) {
         requirePermission(jwt, "agent:use");
@@ -377,6 +435,9 @@ public class DataRoleAccessService {
 
     private static String key(DataRoleResourceType type, String key) {
         return key(type.name(), key);
+    }
+
+    private record CachedAccess(AccessSnapshot snapshot, long expiresAtNanos) {
     }
 
     public record AccessSnapshot(

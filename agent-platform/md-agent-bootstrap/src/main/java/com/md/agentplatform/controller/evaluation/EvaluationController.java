@@ -52,7 +52,7 @@ public class EvaluationController {
     }
 
     @GetMapping("/cases")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<PageResult<EvaluationViews.CaseView>> listCases(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String dimension,
@@ -62,13 +62,13 @@ public class EvaluationController {
     }
 
     @GetMapping("/cases/{caseId}")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<EvaluationViews.CaseView> getCase(@PathVariable String caseId) {
         return blocking(() -> cases.get(caseId));
     }
 
     @PostMapping("/cases")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<ResponseEntity<EvaluationViews.CaseView>> createCase(
             @RequestBody EvaluationRequests.CaseUpsert request) {
         return blocking(() -> ResponseEntity.status(HttpStatus.CREATED)
@@ -76,7 +76,7 @@ public class EvaluationController {
     }
 
     @PutMapping("/cases/{caseId}")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<EvaluationViews.CaseView> updateCase(
             @PathVariable String caseId,
             @RequestBody EvaluationRequests.CaseUpsert request) {
@@ -84,7 +84,7 @@ public class EvaluationController {
     }
 
     @PostMapping("/cases/import")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<Map<String, Object>> importCases(
             @RequestBody List<EvaluationRequests.CaseUpsert> request) {
         return blocking(() -> {
@@ -94,7 +94,7 @@ public class EvaluationController {
     }
 
     @DeleteMapping("/cases/{caseId}")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<Map<String, String>> deleteCase(@PathVariable String caseId) {
         return blocking(() -> {
             cases.delete(caseId);
@@ -103,7 +103,7 @@ public class EvaluationController {
     }
 
     @GetMapping("/runs")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<PageResult<EvaluationViews.RunView>> listRuns(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
@@ -111,7 +111,7 @@ public class EvaluationController {
     }
 
     @PostMapping("/runs")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<ResponseEntity<EvaluationViews.RunView>> createRun(
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody EvaluationRequests.RunCreate request) {
@@ -134,19 +134,19 @@ public class EvaluationController {
     }
 
     @GetMapping("/runs/{evalRunId}")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<EvaluationViews.RunDetail> runDetail(@PathVariable String evalRunId) {
         return blocking(() -> runs.detail(evalRunId));
     }
 
     @PostMapping("/runs/{evalRunId}/cancel")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<EvaluationViews.RunView> cancel(@PathVariable String evalRunId) {
         return blocking(() -> runs.cancel(evalRunId));
     }
 
     @GetMapping("/runs/{evalRunId}/compare")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<EvaluationViews.Comparison> compare(
             @PathVariable String evalRunId,
             @RequestParam String baselineRunId) {

@@ -1,14 +1,10 @@
 package com.md.agentplatform.controller.workspace;
 
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.workspace.request.WorkspaceConfigRequests;
 import com.md.agentplatform.model.workspace.response.WorkspaceConfigViews;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.workspace.WorkspaceConfigService;
 import com.md.agentplatform.model.common.response.PageResult;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,35 +31,20 @@ import java.util.function.Supplier;
 public class WorkspaceConfigController {
 
     private final WorkspaceConfigService service;
-    private final DataRoleAccessService authorization;
 
-    public WorkspaceConfigController(
-            WorkspaceConfigService service,
-            DataRoleAccessService authorization) {
+    public WorkspaceConfigController(WorkspaceConfigService service) {
         this.service = service;
-        this.authorization = authorization;
     }
 
     @GetMapping("/agents")
     public Mono<PageResult<WorkspaceConfigViews.AgentRow>> agents(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return service.listAgentsPage(
-                    keyword,
-                    page,
-                    size,
-                    authorization.username(access),
-                    authorization.grantedKeys(access, DataRoleResourceType.AGENT),
-                    access.superAdmin());
-        });
+        return blocking(() -> service.listAgentsPage(keyword, page, size));
     }
 
     @GetMapping("/files")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceConfigViews.DirectoryView> files(
             @RequestParam("agentName") String agentName,
             @RequestParam(value = "scopeType", defaultValue = "AGENT") String scopeType,
@@ -73,7 +54,6 @@ public class WorkspaceConfigController {
     }
 
     @GetMapping("/file")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceConfigViews.FileView> file(
             @RequestParam("agentName") String agentName,
             @RequestParam(value = "scopeType", defaultValue = "AGENT") String scopeType,
@@ -106,7 +86,6 @@ public class WorkspaceConfigController {
     }
 
     @GetMapping("/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<List<WorkspaceConfigViews.VersionRow>> versions(
             @RequestParam("agentName") String agentName,
             @RequestParam(value = "scopeType", defaultValue = "AGENT") String scopeType,
@@ -117,7 +96,6 @@ public class WorkspaceConfigController {
     }
 
     @GetMapping("/diff")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceConfigViews.DiffView> diff(
             @RequestParam("agentName") String agentName,
             @RequestParam(value = "scopeType", defaultValue = "AGENT") String scopeType,

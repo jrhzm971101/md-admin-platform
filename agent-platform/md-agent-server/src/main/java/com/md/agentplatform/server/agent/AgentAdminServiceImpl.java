@@ -6,15 +6,14 @@ import com.md.agentplatform.model.agent.response.AgentRowView;
 import com.md.agentplatform.model.common.response.PageResult;
 
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.ControlPlaneValidator;
 import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.common.PageQuery;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -31,54 +30,42 @@ import java.util.function.Supplier;
 public class AgentAdminServiceImpl implements AgentAdminService {
 
     private final ControlPlaneStore store;
+    private final ControlPlaneReadModel readModel;
     private final ControlPlaneValidator validator;
     private final ControlPlanePublishService publishService;
     private final AgentManager agentManager;
-    private final DataRoleAccessService authorization;
 
     public AgentAdminServiceImpl(
             ControlPlaneStore store,
+            ControlPlaneReadModel readModel,
             ControlPlaneValidator validator,
             ControlPlanePublishService publishService,
-            AgentManager agentManager,
-            DataRoleAccessService authorization) {
+            AgentManager agentManager) {
         this.store = store;
+        this.readModel = readModel;
         this.validator = validator;
         this.publishService = publishService;
         this.agentManager = agentManager;
-        this.authorization = authorization;
     }
 
     @Override
     public Mono<List<AgentRowView>> list(Jwt jwt) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return store.loadAllAgentBundles().stream()
-                    .filter(bundle -> canAccess(access, bundle))
-                    .map(bundle -> AgentRowView.from(
-                            bundle, agentManager.exists(bundle.agentName())))
-                    .toList();
-        });
+        return blocking(() -> readModel.agentBundles().stream()
+                .map(bundle -> AgentRowView.from(
+                        bundle, agentManager.exists(bundle.agentName())))
+                .toList());
     }
 
     @Override
     public Mono<List<AgentOptionView>> listOptions(Jwt jwt) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return store.listAgents().stream()
-                    .filter(agent -> authorization.canAccess(
-                            access,
-                            DataRoleResourceType.AGENT,
-                            agent.getAgentName(),
-                            agent.getCreatedBy()))
-                    .map(agent -> new AgentOptionView(
-                            agent.getAgentName(),
-                            blankToName(agent.getDisplayName(), agent.getAgentName()),
-                            agent.getAgentType(),
-                            agent.getDescription(),
-                            agentManager.exists(agent.getAgentName())))
-                    .toList();
-        });
+        return blocking(() -> readModel.agents().stream()
+                .map(agent -> new AgentOptionView(
+                        agent.getAgentName(),
+                        blankToName(agent.getDisplayName(), agent.getAgentName()),
+                        agent.getAgentType(),
+                        agent.getDescription(),
+                        agentManager.exists(agent.getAgentName())))
+                .toList());
     }
 
     @Override
@@ -87,9 +74,7 @@ public class AgentAdminServiceImpl implements AgentAdminService {
             String category, int page, int size) {
         return blocking(() -> {
             PageQuery pageQuery = PageQuery.of(page, size);
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            List<AgentDefinitionBundle> matching = store.loadAllAgentBundles().stream()
-                    .filter(bundle -> canAccess(access, bundle))
+            List<AgentDefinitionBundle> matching = readModel.agentBundles().stream()
                     .filter(bundle -> matches(bundle.getAgent(), keyword, agentType, status, category))
                     .sorted(Comparator
                             .comparingLong((AgentDefinitionBundle bundle) -> {
@@ -113,19 +98,13 @@ public class AgentAdminServiceImpl implements AgentAdminService {
 
     @Override
     public Mono<List<ToolMeta>> availableTools(Jwt jwt) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return agentManager.listAvailableTools().stream()
-                    .filter(tool -> authorization.canAccess(
-                            access, DataRoleResourceType.TOOL, tool.name(), null))
-                    .toList();
-        });
+        return blocking(agentManager::listAvailableTools);
     }
 
     @Override
     public Mono<AgentDefinitionBundle> detail(String name) {
         return blocking(() -> {
-            AgentDefinitionBundle bundle = store.loadAgentBundle(name);
+            AgentDefinitionBundle bundle = readModel.agentBundle(name);
             if (bundle == null) {
                 throw AgentAdminException.notFound(name);
             }
@@ -147,6 +126,7 @@ public class AgentAdminServiceImpl implements AgentAdminService {
                         "agent 已存在: " + body.agentName(),
                         Map.of());
             }
+            readModel.invalidate();
             return body;
         });
     }
@@ -163,6 +143,7 @@ public class AgentAdminServiceImpl implements AgentAdminService {
             if (!store.saveAgent(body, operator(operator))) {
                 throw AgentAdminException.notFound(name);
             }
+            readModel.invalidate();
             return body;
         });
     }
@@ -185,6 +166,7 @@ public class AgentAdminServiceImpl implements AgentAdminService {
             }
             store.deleteAgent(name);
             agentManager.unregister(name);
+            readModel.invalidate();
             return null;
         });
     }
@@ -248,17 +230,6 @@ public class AgentAdminServiceImpl implements AgentAdminService {
 
     private static String operator(String raw) {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
-    }
-
-    private boolean canAccess(
-            DataRoleAccessService.AccessSnapshot access,
-            AgentDefinitionBundle bundle) {
-        AgentEntity agent = bundle == null ? null : bundle.getAgent();
-        return agent != null && authorization.canAccess(
-                access,
-                DataRoleResourceType.AGENT,
-                agent.getAgentName(),
-                agent.getCreatedBy());
     }
 
     private static boolean matches(

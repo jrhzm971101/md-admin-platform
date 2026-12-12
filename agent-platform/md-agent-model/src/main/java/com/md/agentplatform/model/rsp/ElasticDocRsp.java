@@ -23,6 +23,7 @@ public class ElasticDocRsp {
     private String mediaType;
 
     private String ownerUserId;
+    private String ownerName;
     private String visibility;
     private String syncRunId;
     private Long ingestedAt;

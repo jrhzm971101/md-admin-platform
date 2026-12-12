@@ -13,6 +13,7 @@ import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.RagKnowledgeAdminService;
 import com.md.agentplatform.server.service.WikiSyncService;
 import org.slf4j.Logger;
@@ -133,7 +134,9 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                 if (source != null) {
                     chunks.add(new RagChunkView(
                             hit.id(), source.getChunkIndex(),
-                            source.getTitle(), source.getContent()));
+                            RagTextUtils.documentTitle(
+                                    source.getTitle(), source.getSourceFileName()),
+                            source.getContent()));
                 }
             }
             return chunks;
@@ -227,18 +230,31 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     private static RagDocumentView toView(ElasticDocRsp source) {
         return new RagDocumentView(
                 source.getParentDocId(),
-                source.getTitle(),
+                RagTextUtils.documentTitle(
+                        source.getTitle(), source.getSourceFileName()),
                 source.getSummary(),
                 source.getSourceFileName(),
                 source.getSourceUrl(),
                 source.getChannel(),
                 source.getDocType(),
                 source.getOwnerUserId(),
+                readableOwnerName(source),
                 source.getVisibility(),
                 source.getSpaceKey(),
                 source.getSpaceName(),
                 source.getLastModified(),
                 source.getIngestedAt());
+    }
+
+    private static String readableOwnerName(ElasticDocRsp source) {
+        if (source.getOwnerName() != null && !source.getOwnerName().isBlank()) {
+            return source.getOwnerName().trim();
+        }
+        String ownerId = source.getOwnerUserId();
+        if (ownerId != null && !ownerId.isBlank() && !ownerId.matches("\\d+")) {
+            return ownerId;
+        }
+        return null;
     }
 
     private static ResponseStatusException knowledgeBaseUnavailable(Exception e) {

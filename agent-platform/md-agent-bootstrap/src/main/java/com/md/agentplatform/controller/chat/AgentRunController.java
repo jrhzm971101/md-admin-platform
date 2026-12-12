@@ -46,7 +46,7 @@ public class AgentRunController {
     }
 
     @GetMapping(value = "/{agentId}/runs/{runId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
     public Mono<ResponseEntity<?>> status(
             @PathVariable("agentId") String agentId,
@@ -62,7 +62,7 @@ public class AgentRunController {
     }
 
     @PostMapping(value = "/{agentId}/runs/{runId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN') and " +
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use') and " +
             "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
     public Mono<ResponseEntity<?>> cancel(
             @PathVariable("agentId") String agentId,

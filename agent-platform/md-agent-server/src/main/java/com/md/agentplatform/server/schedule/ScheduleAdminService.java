@@ -87,9 +87,7 @@ public class ScheduleAdminService {
             String state,
             String agentName,
             int page,
-            int size,
-            Set<String> grantedKeys,
-            String username) {
+            int size) {
         PageQuery pageQuery = PageQuery.of(page, size);
         var query = Wrappers.<AgentScheduleEntity>lambdaQuery()
                 .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
@@ -102,23 +100,6 @@ public class ScheduleAdminService {
                 .eq(agentName != null && !agentName.isBlank(),
                         AgentScheduleEntity::getAgentName,
                         agentName == null ? null : agentName.trim());
-        if (grantedKeys != null || (username != null && !username.isBlank())) {
-            query.and(wrapper -> {
-                boolean hasOwner = username != null && !username.isBlank();
-                if (hasOwner) {
-                    wrapper.eq(AgentScheduleEntity::getCreatedBy, username);
-                }
-                if (grantedKeys != null && !grantedKeys.isEmpty()) {
-                    if (hasOwner) {
-                        wrapper.or();
-                    }
-                    wrapper.in(AgentScheduleEntity::getScheduleKey, grantedKeys);
-                }
-                if (!hasOwner && (grantedKeys == null || grantedKeys.isEmpty())) {
-                    wrapper.apply("1 = 0");
-                }
-            });
-        }
         long total = scheduleMapper.selectCount(query);
         List<AgentScheduleView> rows = scheduleMapper.selectList(query
                         .orderByDesc(AgentScheduleEntity::getUpdatedAtMs)

@@ -516,7 +516,10 @@ public class ConfigurableAgentBuilder {
         }
         // 多中间件按声明顺序逐个注册：框架按注册顺序包洋葱，顺序即执行先后
         for (String middlewareBean : def.getMiddleware()) {
-            builder.middleware(getBean(middlewareBean, MiddlewareBase.class));
+            MiddlewareBase configured = configuredMiddleware(middlewareBean);
+            if (configured != null) {
+                builder.middleware(configured);
+            }
         }
         if (def.getCheckRunning() != null) {
             builder.checkRunning(def.getCheckRunning());
@@ -567,7 +570,10 @@ public class ConfigurableAgentBuilder {
         }
         // 多中间件按声明顺序逐个注册：框架按注册顺序包洋葱，顺序即执行先后
         for (String middlewareBean : def.getMiddleware()) {
-            builder.middleware(getBean(middlewareBean, MiddlewareBase.class));
+            MiddlewareBase configured = configuredMiddleware(middlewareBean);
+            if (configured != null) {
+                builder.middleware(configured);
+            }
         }
         if (def.getCheckRunning() != null) {
             builder.checkRunning(def.getCheckRunning());
@@ -1182,6 +1188,21 @@ public class ConfigurableAgentBuilder {
         } catch (Exception e) {
             throw new IllegalStateException("Bean 不存在: " + name, e);
         }
+    }
+
+    /**
+     * Trace 中间件由 build 流程无条件挂载，不能再从 Agent 的 middleware 列表重复挂载。
+     * 历史配置可能仍保留这个 bean 名，因此这里静默跳过并告警，而不是让同一个
+     * ModelCallEndEvent 经过两条 Trace 链。
+     */
+    private MiddlewareBase configuredMiddleware(String beanName) {
+        MiddlewareBase middleware = getBean(beanName, MiddlewareBase.class);
+        if (middleware == runTraceMiddleware
+                || middleware instanceof AgentRunTraceMiddleware) {
+            log.warn("[Agent] 忽略重复配置的系统 Trace 中间件: {}", beanName);
+            return null;
+        }
+        return middleware;
     }
 
     private static boolean notBlank(String s) {

@@ -84,9 +84,7 @@ public class ToolGroupAdminService {
             String keyword,
             Boolean enabled,
             int page,
-            int size,
-            Set<String> grantedKeys,
-            String username) {
+            int size) {
         PageQuery pageQuery = PageQuery.of(page, size);
         var query = Wrappers.<ToolGroupEntity>lambdaQuery()
                 .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
@@ -94,23 +92,6 @@ public class ToolGroupAdminService {
                         .or().like(ToolGroupEntity::getDisplayName, keyword.trim())
                         .or().like(ToolGroupEntity::getDescription, keyword.trim()))
                 .eq(enabled != null, ToolGroupEntity::getEnabled, enabled);
-        if (grantedKeys != null || (username != null && !username.isBlank())) {
-            query.and(wrapper -> {
-                boolean hasOwner = username != null && !username.isBlank();
-                if (hasOwner) {
-                    wrapper.eq(ToolGroupEntity::getCreatedBy, username);
-                }
-                if (grantedKeys != null && !grantedKeys.isEmpty()) {
-                    if (hasOwner) {
-                        wrapper.or();
-                    }
-                    wrapper.in(ToolGroupEntity::getGroupKey, grantedKeys);
-                }
-                if (!hasOwner && (grantedKeys == null || grantedKeys.isEmpty())) {
-                    wrapper.apply("1 = 0");
-                }
-            });
-        }
         long total = groupMapper.selectCount(query);
         List<ToolGroupEntity> groups = groupMapper.selectList(query
                 .orderByDesc(ToolGroupEntity::getUpdatedAtMs)

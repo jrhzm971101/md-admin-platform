@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.md.agentplatform.server.analytics.AnalyticsRows;
 import com.md.agentplatform.server.analytics.entity.ModelCallFactEntity;
 import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -13,6 +14,28 @@ import java.util.List;
 /** 模型调用事实的写入与运营聚合查询。 */
 @Mapper
 public interface AnalyticsMapper extends BaseMapper<ModelCallFactEntity> {
+
+    /**
+     * 模型事件可能因框架重放或历史重复中间件被重复消费；call_id 是事件对象 id，
+     * 相同 call_id 必须只保留一行，重复写入不能制造告警或重复计数。
+     */
+    @Insert("""
+            INSERT INTO md_model_call_fact (
+                call_id, request_id, trace_id, run_id, parent_run_id, occurred_at_ms,
+                provider, model_key, model_name, operation_type, agent_name, user_id, source,
+                input_tokens, cached_tokens, cache_creation_tokens, output_tokens,
+                reasoning_tokens, tool_prompt_tokens, total_tokens,
+                latency_ms, upstream_duration_ms, status, error_code
+            ) VALUES (
+                #{callId}, #{requestId}, #{traceId}, #{runId}, #{parentRunId}, #{occurredAtMs},
+                #{provider}, #{modelKey}, #{modelName}, #{operationType}, #{agentName}, #{userId}, #{source},
+                #{inputTokens}, #{cachedTokens}, #{cacheCreationTokens}, #{outputTokens},
+                #{reasoningTokens}, #{toolPromptTokens}, #{totalTokens},
+                #{latencyMs}, #{upstreamDurationMs}, #{status}, #{errorCode}
+            )
+            ON DUPLICATE KEY UPDATE call_id = VALUES(call_id)
+            """)
+    int insertIgnoreDuplicate(ModelCallFactEntity fact);
 
     String FILTERS = " WHERE occurred_at_ms &gt;= #{fromMs} AND occurred_at_ms &lt; #{toMs}"
             + " <if test='provider != null and provider != \"\"'> AND provider = #{provider}</if>"

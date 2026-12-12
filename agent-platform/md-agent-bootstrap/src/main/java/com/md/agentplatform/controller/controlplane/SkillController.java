@@ -52,7 +52,6 @@ public class SkillController {
     }
 
     @GetMapping("/{name}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'SKILL', #name)")
     public Mono<SkillDetail> get(@PathVariable String name) {
         return service.get(name);
     }
@@ -89,7 +88,6 @@ public class SkillController {
     }
 
     @GetMapping("/{name}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'SKILL', #name)")
     public Mono<List<ResourceVersionInfo>> versions(@PathVariable String name) {
         return service.versions(name);
     }

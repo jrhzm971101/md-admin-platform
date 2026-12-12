@@ -3,6 +3,7 @@ package com.md.agentplatform.controller.model;
 import com.md.agentplatform.model.common.request.PublishRequest;
 import com.md.agentplatform.model.common.request.RollbackRequest;
 import com.md.agentplatform.server.controlplane.ControlPlanePublishService;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.resource.response.ResourceVersionInfo;
@@ -75,17 +76,20 @@ public class ModelController {
 
     private final ModelAdminService modelAdmin;
     private final ControlPlaneStore store;
+    private final ControlPlaneReadModel readModel;
     private final ControlPlanePublishService publishService;
     private final DbModelFactory modelFactory;
     private final DataRoleAccessService authorization;
     private final ModelQuotaMapper quotaMapper;
 
     public ModelController(ModelAdminService modelAdmin, ControlPlaneStore store,
+                           ControlPlaneReadModel readModel,
                            ControlPlanePublishService publishService, DbModelFactory modelFactory,
                            DataRoleAccessService authorization,
                            ModelQuotaMapper quotaMapper) {
         this.modelAdmin = modelAdmin;
         this.store = store;
+        this.readModel = readModel;
         this.publishService = publishService;
         this.modelFactory = modelFactory;
         this.authorization = authorization;
@@ -116,7 +120,6 @@ public class ModelController {
     }
 
     @GetMapping("/{modelKey}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'MODEL', #modelKey)")
     public Mono<ResponseEntity<?>> detail(@PathVariable String modelKey) {
         return blocking(() -> {
             ModelViews.ModelDetail detail = modelAdmin.detail(modelKey);
@@ -126,7 +129,6 @@ public class ModelController {
     }
 
     @GetMapping("/{modelKey}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'MODEL', #modelKey)")
     public Mono<List<ResourceVersionInfo>> versions(@PathVariable String modelKey) {
         return blocking(() -> store.listVersions(ResourceType.MODEL, modelKey));
     }
@@ -167,6 +169,7 @@ public class ModelController {
                         "referencingAgents", referencing));
             }
             store.deleteModel(modelKey);
+            readModel.invalidate();
             quotaMapper.deleteById(modelKey);
             // 行都没了，缓存里的实例也不该留着（改内容的失效靠 updated_at 内容戳，见 DbModelFactory）
             modelFactory.invalidate(modelKey);

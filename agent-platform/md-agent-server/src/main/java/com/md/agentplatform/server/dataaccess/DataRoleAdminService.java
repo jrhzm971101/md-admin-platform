@@ -9,7 +9,7 @@ import com.md.agentplatform.server.common.PageQuery;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.md.agentplatform.server.agent.ToolCatalog;
 import com.md.agentplatform.model.agent.model.ToolMeta;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.model.channel.entity.ChannelEntity;
@@ -33,6 +33,8 @@ import com.md.agentplatform.server.controlplane.store.mapper.DataRoleUserMapper;
 import com.md.agentplatform.server.controlplane.store.mapper.ToolGroupMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -54,7 +56,8 @@ public class DataRoleAdminService {
     private final DataRoleMapper roleMapper;
     private final DataRoleResourceMapper resourceMapper;
     private final DataRoleUserMapper userMapper;
-    private final ControlPlaneStore controlPlaneStore;
+    private final DataRoleAccessService accessService;
+    private final ControlPlaneReadModel readModel;
     private final ToolCatalog toolCatalog;
     private final MiddlewareCatalog middlewareCatalog;
     private final ToolGroupMapper toolGroupMapper;
@@ -65,7 +68,8 @@ public class DataRoleAdminService {
             DataRoleMapper roleMapper,
             DataRoleResourceMapper resourceMapper,
             DataRoleUserMapper userMapper,
-            ControlPlaneStore controlPlaneStore,
+            DataRoleAccessService accessService,
+            ControlPlaneReadModel readModel,
             ToolCatalog toolCatalog,
             MiddlewareCatalog middlewareCatalog,
             ToolGroupMapper toolGroupMapper,
@@ -74,7 +78,8 @@ public class DataRoleAdminService {
         this.roleMapper = roleMapper;
         this.resourceMapper = resourceMapper;
         this.userMapper = userMapper;
-        this.controlPlaneStore = controlPlaneStore;
+        this.accessService = accessService;
+        this.readModel = readModel;
         this.toolCatalog = toolCatalog;
         this.middlewareCatalog = middlewareCatalog;
         this.toolGroupMapper = toolGroupMapper;
@@ -139,23 +144,23 @@ public class DataRoleAdminService {
     public List<DataRoleViews.ResourceOption> resourceOptions(String operator) {
         String actor = actor(operator);
         List<DataRoleViews.ResourceOption> result = new ArrayList<>();
-        for (AgentEntity agent : controlPlaneStore.listAgents()) {
+        for (AgentEntity agent : readModel.agents()) {
             result.add(databaseOption(DataRoleResourceType.AGENT, agent.getAgentName(),
                     agent.getDisplayName(), agent.getDescription(),
                     Boolean.FALSE.equals(agent.getEnabled()) ? "DISABLED" : agent.getStatus(),
                     agent.getCreatedBy(), actor));
         }
-        for (PromptEntity prompt : controlPlaneStore.listPrompts()) {
+        for (PromptEntity prompt : readModel.prompts()) {
             result.add(databaseOption(DataRoleResourceType.PROMPT, prompt.getPromptKey(),
                     prompt.getDisplayName(), prompt.getDescription(), prompt.getStatus(),
                     prompt.getCreatedBy(), actor));
         }
-        for (SkillMetaEntity skill : controlPlaneStore.listSkillMetas()) {
+        for (SkillMetaEntity skill : readModel.skillMetas()) {
             result.add(databaseOption(DataRoleResourceType.SKILL, skill.getSkillName(),
                     skill.getDisplayName(), skill.getDescription(), skill.getStatus(),
                     skill.getCreatedBy(), actor));
         }
-        for (McpServerEntity mcp : controlPlaneStore.listMcpServers()) {
+        for (McpServerEntity mcp : readModel.mcpServers()) {
             result.add(databaseOption(DataRoleResourceType.MCP, mcp.getServerName(),
                     mcp.getDisplayName(), mcp.getDescription(), mcp.getStatus(),
                     mcp.getCreatedBy(), actor));
@@ -168,17 +173,17 @@ public class DataRoleAdminService {
             result.add(codeOption(DataRoleResourceType.MIDDLEWARE, middleware.beanName(),
                     middleware.simpleName(), middleware.className(), "AVAILABLE"));
         }
-        for (ModelEntity model : controlPlaneStore.listModels()) {
+        for (ModelEntity model : readModel.models()) {
             result.add(databaseOption(DataRoleResourceType.MODEL, model.getModelKey(),
                     model.getDisplayName(), model.getPurpose(), model.getStatus(),
                     model.getCreatedBy(), actor));
         }
-        for (WorkflowEntity workflow : controlPlaneStore.listWorkflows()) {
+        for (WorkflowEntity workflow : readModel.workflows()) {
             result.add(databaseOption(DataRoleResourceType.WORKFLOW, workflow.getWorkflowKey(),
                     workflow.getDisplayName(), workflow.getDescription(), workflow.getStatus(),
                     workflow.getCreatedBy(), actor));
         }
-        for (ChannelEntity channel : controlPlaneStore.listChannels()) {
+        for (ChannelEntity channel : readModel.channels()) {
             result.add(databaseOption(DataRoleResourceType.CHANNEL, channel.getChannelId(),
                     channel.getDisplayName(), channel.getDescription(), channel.getStatus(),
                     channel.getCreatedBy(), actor));
@@ -224,6 +229,7 @@ public class DataRoleAdminService {
         roleMapper.insert(entity);
         replaceResources(entity.getRoleKey(), normalized.resources());
         replaceUsers(entity.getRoleKey(), normalized.userIds(), actor);
+        invalidateAccessAfterCommit();
         return true;
     }
 
@@ -243,6 +249,7 @@ public class DataRoleAdminService {
         roleMapper.updateById(entity);
         replaceResources(key, normalized.resources());
         replaceUsers(key, normalized.userIds(), actor(operator));
+        invalidateAccessAfterCommit();
         return true;
     }
 
@@ -255,6 +262,7 @@ public class DataRoleAdminService {
         resourceMapper.deleteByRoleKey(key);
         userMapper.deleteByRoleKey(key);
         roleMapper.deleteById(key);
+        invalidateAccessAfterCommit();
     }
 
     private Normalized normalize(DataRoleUpsertRequest input, String authoritativeKey) {
@@ -284,6 +292,19 @@ public class DataRoleAdminService {
                 input.enabled() == null || input.enabled(),
                 resources,
                 normalizeUserIds(input.userIds()));
+    }
+
+    private void invalidateAccessAfterCommit() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    accessService.invalidateAccessCache();
+                }
+            });
+            return;
+        }
+        accessService.invalidateAccessCache();
     }
 
     private List<DataRoleViews.ResourceRef> normalizeResources(

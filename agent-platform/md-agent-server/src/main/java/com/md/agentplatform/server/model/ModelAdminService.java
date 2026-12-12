@@ -10,13 +10,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.ModelConfigProperties;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.model.resource.entity.ModelEntity;
 import com.md.agentplatform.server.controlplane.store.mapper.ModelMapper;
 import com.md.agentplatform.server.common.PageQuery;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -31,7 +30,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 模型管理面 —— 列表 / 详情 / 默认值 / 连通性探测。
@@ -60,22 +58,22 @@ public class ModelAdminService {
 
     private final ModelMapper modelMapper;
     private final ControlPlaneStore store;
+    private final ControlPlaneReadModel readModel;
     private final DbModelFactory modelFactory;
     private final ModelConfigProperties fallbackConfig;
-    private final DataRoleAccessService authorization;
     private final PlatformRuntimeProperties runtimeProperties;
     private final ObjectMapper json = new ObjectMapper();
     private final HttpClient httpClient;
 
     public ModelAdminService(ModelMapper modelMapper, ControlPlaneStore store,
+                             ControlPlaneReadModel readModel,
                              DbModelFactory modelFactory, ModelConfigProperties fallbackConfig,
-                             DataRoleAccessService authorization,
                              PlatformRuntimeProperties runtimeProperties) {
         this.modelMapper = modelMapper;
         this.store = store;
+        this.readModel = readModel;
         this.modelFactory = modelFactory;
         this.fallbackConfig = fallbackConfig;
-        this.authorization = authorization;
         this.runtimeProperties = runtimeProperties;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(runtimeProperties.getModel().getConnectTimeout())
@@ -88,9 +86,7 @@ public class ModelAdminService {
 
     /** 列表：密钥打码 + 引用数 + 近 7 日用量；按展示名排序（页面上是给人读的顺序）。 */
     public List<ModelViews.ModelRow> list() {
-        List<ModelEntity> rows = modelMapper.selectList(Wrappers.<ModelEntity>lambdaQuery()
-                .orderByAsc(ModelEntity::getDisplayName));
-        return toRows(rows);
+        return toRows(readModel.models());
     }
 
     public PageResult<ModelViews.ModelRow> listPage(
@@ -103,7 +99,6 @@ public class ModelAdminService {
             int page,
             int size) {
         PageQuery pageQuery = PageQuery.of(page, size);
-        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
         var query = Wrappers.<ModelEntity>lambdaQuery()
                 .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
                         .like(ModelEntity::getModelKey, keyword.trim())
@@ -118,7 +113,6 @@ public class ModelAdminService {
                         ModelEntity::getPurpose, purpose == null ? null : purpose.trim())
                 .eq(status != null && !status.isBlank(),
                         ModelEntity::getStatus, status == null ? null : status.trim());
-        applyAccess(query, access);
         long total = modelMapper.selectCount(query);
         List<ModelEntity> rows = modelMapper.selectList(query
                 .orderByDesc(ModelEntity::getUpdatedAtMs)
@@ -241,14 +235,22 @@ public class ModelAdminService {
     /** 新建草稿。{@code false} = 同名 model_key 已存在（控制器回 409）。 */
     public boolean create(ModelEntity model, String operator) {
         validate(model);
-        return store.createModel(model, operator);
+        boolean created = store.createModel(model, operator);
+        if (created) {
+            readModel.invalidate();
+        }
+        return created;
     }
 
     /** 保存草稿（version +1，状态回 DRAFT）。{@code false} = 不存在（控制器回 404）。 */
     public boolean save(String modelKey, ModelEntity model, String operator) {
         validate(model);
         model.setModelKey(modelKey);
-        return store.saveModel(model, operator);
+        boolean saved = store.saveModel(model, operator);
+        if (saved) {
+            readModel.invalidate();
+        }
+        return saved;
     }
 
     /** 删除前的引用清单；控制器据此决定 409 的 body。 */
@@ -440,28 +442,4 @@ public class ModelAdminService {
         return blank(value) ? "未设置" : value;
     }
 
-    private void applyAccess(
-            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ModelEntity> query,
-            DataRoleAccessService.AccessSnapshot access) {
-        if (access.superAdmin()) {
-            return;
-        }
-        Set<String> granted = authorization.grantedKeys(access, DataRoleResourceType.MODEL);
-        String username = authorization.username(access);
-        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(wrapper -> {
-            if (username != null && !username.isBlank()) {
-                wrapper.eq(ModelEntity::getCreatedBy, username);
-            }
-            if (granted != null && !granted.isEmpty()) {
-                if (username != null && !username.isBlank()) {
-                    wrapper.or();
-                }
-                wrapper.in(ModelEntity::getModelKey, granted);
-            }
-        });
-    }
 }

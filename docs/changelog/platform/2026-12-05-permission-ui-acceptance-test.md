@@ -84,21 +84,22 @@
 | ROLE-02 | 新建数据角色 | 切换“数据角色”，新建 `QA_AGENT_A_ONLY` | 保存成功，列表显示角色 |
 | ROLE-03 | 绑定资源 | 编辑数据角色，勾选 Agent A | 保存后“资源范围”显示 Agent A |
 | ROLE-04 | 绑定用户 | 在“绑定用户”选择对应 Agent 平台用户 | 用户获得该数据角色 |
-| ROLE-05 | 删除数据角色 | 删除 `QA_AGENT_A_ONLY` | 角色删除成功；已授权用户重新登录后失去对应资源 |
+| ROLE-05 | 删除数据角色 | 删除 `QA_AGENT_A_ONLY` | 角色删除成功；已授权用户重新登录后仍可查看资源，但失去对应资源的使用/修改授权 |
 
-## 8. 数据资源隔离
+## 8. 资源共享读取与数据使用授权
 
 | ID | 场景 | 操作步骤 | 预期结果 |
 |---|---|---|---|
-| DATA-01 | Agent 列表隔离 | 用户仅拥有 `QA_AGENT_A_ONLY`，打开 Agents 列表 | 只显示 Agent A，不显示 Agent B |
-| DATA-02 | 直接访问未授权 Agent | 手动打开 Agent B 详情 | 详情接口返回 403，不显示内容 |
-| DATA-03 | 资源 owner 自动可见 | 用户创建自己的 Agent | 不需要数据角色授权也能看到自己创建的 Agent |
-| DATA-04 | Tool 默认隐藏 | 普通用户打开工具目录 | 未授权的代码扫描 Tool 不出现 |
-| DATA-05 | Tool 显式授权 | 数据角色显式绑定 Tool A | 用户能看到 Tool A |
+| DATA-01 | 资源列表共享 | 用户仅拥有 `QA_AGENT_A_ONLY`，打开 Agents 列表 | Agent A、Agent B 均可见，不再按创建人过滤 |
+| DATA-02 | 资源详情共享 | 手动打开未授权的 Agent B 详情 | 详情可读，不使用数据角色阻断读取 |
+| DATA-03 | 创建人权限 | 用户创建自己的 Agent | 不需要额外数据角色授权即可修改自己的 Agent |
+| DATA-04 | Tool 目录共享 | 普通用户打开工具目录 | 未授权的代码扫描 Tool 也可查看 |
+| DATA-05 | Tool 使用授权 | 数据角色显式绑定 Tool A | Tool A 可被包含它的 Agent 调用；未绑定 Tool 不可使用 |
 | DATA-06 | Agent 依赖不完整 | 只授予 Agent A，不授予 Prompt/模型/Tool 等依赖 | 调用 Agent A 返回 403 和缺失资源提示 |
 | DATA-07 | Agent 依赖完整 | 使用 `QA_AGENT_A_FULL` 授权全部依赖 | Agent A 可以进入对话 |
 | DATA-08 | SubAgent 递归检查 | 只授予父 Agent，不授予 SubAgent | 调用父 Agent 被拒绝 |
 | DATA-09 | SubAgent 完整授权 | 同时授予父 Agent、SubAgent 及其依赖 | 调用成功 |
+| DATA-10 | 管理员全量权限 | 使用全局 ADMIN、SUPER_ADMIN 或具备 `agent:manage` 的账号 | 不依赖数据角色即可读写和使用全部资源 |
 
 ## 9. 权限规则
 

@@ -16,6 +16,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.util.UUID;
+import java.util.LinkedHashSet;
 
 /**
  * 运营事实写入器。
@@ -35,6 +36,10 @@ public class AnalyticsTelemetryService {
     private final Counter modelCalls;
     private final Counter modelTokens;
     private final Counter toolCalls;
+    private final Object modelCallDedupeLock = new Object();
+    private final LinkedHashSet<String> recentModelCallIds = new LinkedHashSet<>();
+
+    private static final int MODEL_CALL_DEDUPE_LIMIT = 10_000;
 
     public AnalyticsTelemetryService(
             @Qualifier("analyticsTelemetryExecutor") ThreadPoolTaskExecutor executor,
@@ -61,11 +66,31 @@ public class AnalyticsTelemetryService {
         if (fact == null) {
             return;
         }
+        if (fact.getCallId() == null || fact.getCallId().isBlank()
+                || !firstSeenModelCall(fact.getCallId())) {
+            return;
+        }
         modelCalls.increment();
         if (fact.getTotalTokens() > 0) {
             modelTokens.increment(fact.getTotalTokens());
         }
-        submit("model-call", () -> modelCallMapper.insert(fact));
+        submit("model-call", () -> modelCallMapper.insertIgnoreDuplicate(fact));
+    }
+
+    private boolean firstSeenModelCall(String callId) {
+        synchronized (modelCallDedupeLock) {
+            if (!recentModelCallIds.add(callId)) {
+                return false;
+            }
+            if (recentModelCallIds.size() > MODEL_CALL_DEDUPE_LIMIT) {
+                var iterator = recentModelCallIds.iterator();
+                if (iterator.hasNext()) {
+                    iterator.next();
+                    iterator.remove();
+                }
+            }
+            return true;
+        }
     }
 
     public void recordToolCall(ToolCallFactEntity fact) {

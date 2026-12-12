@@ -9,7 +9,8 @@ import java.nio.file.Path;
  */
 public interface RagIngestionService {
 
-    RagIngestionResult ingestLocation(String location, String userId);
+    RagIngestionResult ingestLocation(String location, String userId, String ownerName);
 
-    RagIngestionResult ingestPath(Path path, String fileName, String userId);
+    RagIngestionResult ingestPath(
+            Path path, String fileName, String userId, String ownerName);
 }

@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.controlplane;
 
 import io.agentscope.core.middleware.MiddlewareBase;
+import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
@@ -29,8 +30,31 @@ public class MiddlewareCatalog {
     @Autowired
     private ApplicationContext applicationContext;
 
+    private final Object cacheLock = new Object();
+    private volatile List<MiddlewareMeta> cached;
+
     /** 全部中间件 bean，按 bean 名排序（页面上的顺序要稳定，否则每次刷新都在跳）。 */
     public List<MiddlewareMeta> list() {
+        List<MiddlewareMeta> local = cached;
+        if (local != null) {
+            return local;
+        }
+        synchronized (cacheLock) {
+            local = cached;
+            if (local == null) {
+                local = List.copyOf(scan());
+                cached = local;
+            }
+            return local;
+        }
+    }
+
+    /** 中间件定义来自代码，仅在开发期显式刷新。 */
+    public void invalidate() {
+        cached = null;
+    }
+
+    private List<MiddlewareMeta> scan() {
         List<MiddlewareMeta> result = new ArrayList<>();
         for (String beanName : applicationContext.getBeanDefinitionNames()) {
             Object bean;
@@ -39,7 +63,7 @@ public class MiddlewareCatalog {
             } catch (Exception ignored) {
                 continue; // 惰性/未就绪的 bean，跳过
             }
-            if (bean instanceof MiddlewareBase) {
+            if (bean instanceof MiddlewareBase && !(bean instanceof AgentRunTraceMiddleware)) {
                 Class<?> type = bean.getClass();
                 result.add(new MiddlewareMeta(beanName, type.getSimpleName(), type.getName()));
             }

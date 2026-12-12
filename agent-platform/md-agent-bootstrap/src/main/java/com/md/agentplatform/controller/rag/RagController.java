@@ -86,13 +86,13 @@ public class RagController {
     }
 
     @GetMapping("/stats")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<RagModuleStatsView> stats() {
         return blocking(documents::stats);
     }
 
     @GetMapping("/documents")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<PageResult<RagDocumentView>> documents(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String docType,
@@ -103,24 +103,25 @@ public class RagController {
     }
 
     @GetMapping("/documents/{documentId}")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<RagDocumentView> document(@PathVariable String documentId) {
         return blocking(() -> documents.document(documentId));
     }
 
     @GetMapping("/documents/{documentId}/chunks")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<List<RagChunkView>> chunks(@PathVariable String documentId) {
         return blocking(() -> documents.chunks(documentId));
     }
 
     @PostMapping(value = "/documents/upload",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<ResponseEntity<RagIngestionResult>> upload(
             @AuthenticationPrincipal Jwt jwt,
             @RequestPart("file") FilePart file) {
         String userId = userId(jwt);
+        String ownerName = ownerName(jwt);
         String fileName = file.filename();
         Path temp;
         try {
@@ -132,7 +133,8 @@ public class RagController {
             return Mono.error(e);
         }
         return DataBufferUtils.write(file.content(), temp)
-                .then(blocking(() -> ingestion.ingestPath(temp, fileName, userId)))
+                .then(blocking(() ->
+                        ingestion.ingestPath(temp, fileName, userId, ownerName)))
                 .map(result -> result.success()
                         ? ResponseEntity.ok(result)
                         : ResponseEntity.unprocessableEntity().body(result))
@@ -145,24 +147,25 @@ public class RagController {
     }
 
     @PostMapping("/documents/import")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<ResponseEntity<RagIngestionResult>> importDocument(
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody RagImportRequest request) {
-        return blocking(() -> ingestion.ingestLocation(request.location(), userId(jwt)))
+        return blocking(() -> ingestion.ingestLocation(
+                request.location(), userId(jwt), ownerName(jwt)))
                 .map(result -> result.success()
                         ? ResponseEntity.ok(result)
                         : ResponseEntity.unprocessableEntity().body(result));
     }
 
     @DeleteMapping("/documents/{documentId}")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<ResponseEntity<?>> deleteDocument(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable String documentId) {
         return blocking(() -> {
             documents.deleteDocument(
-                    documentId, userId(jwt), authorization.isSuperAdmin(jwt));
+                    documentId, userId(jwt), authorization.isPrivileged(jwt));
             return ResponseEntity.ok(java.util.Map.of(
                     "deleted", documentId,
                     "message", "文档索引已删除"));
@@ -170,7 +173,7 @@ public class RagController {
     }
 
     @PostMapping("/search")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<List<RagSearchHit>> search(
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody RagSearchRequest request) {
@@ -190,7 +193,7 @@ public class RagController {
      * 用户身份只从 JWT 获取，请求体无法覆盖，检索权限与页面文档管理完全一致。
      */
     @PostMapping("/answer")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<RagAnswerResponse> answer(
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody RagAnswerRequest request) {
@@ -198,7 +201,7 @@ public class RagController {
     }
 
     @GetMapping("/wiki/status")
-    @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<WikiSyncStatusView> wikiStatus() {
         /*
          * WebFlux 下 @PreAuthorize 的响应式方法拦截器要求返回 Publisher。
@@ -210,7 +213,7 @@ public class RagController {
     }
 
     @PostMapping("/wiki/sync")
-    @PreAuthorize("hasAnyAuthority('agent:manage', 'ROLE_SUPER_ADMIN')")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
     public Mono<WikiSyncStatusView> syncWiki(
             @RequestBody(required = false) RagWikiSyncRequest request) {
         return blocking(() -> wikiSync.trigger(
@@ -224,6 +227,15 @@ public class RagController {
                     HttpStatus.UNAUTHORIZED, "缺少可信用户身份");
         }
         return userId;
+    }
+
+    /** 展示名优先用 display_name，没有时退回 IAM 唯一的 preferred_username。 */
+    private String ownerName(Jwt jwt) {
+        String displayName = jwt == null ? null : jwt.getClaimAsString("display_name");
+        if (displayName != null && !displayName.isBlank()) {
+            return displayName.trim();
+        }
+        return authorization.actor(jwt, null);
     }
 
     private static <T> Mono<T> blocking(Supplier<T> work) {

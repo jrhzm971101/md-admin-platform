@@ -32,7 +32,34 @@ public class ToolCatalog {
     @Autowired
     private ApplicationContext applicationContext;
 
+    private final Object cacheLock = new Object();
+    private volatile List<ToolMeta> cachedTools;
+
     public List<ToolMeta> list() {
+        return cached();
+    }
+
+    /** 仅用于开发期显式刷新；工具定义来自代码，正常运行时不需要失效。 */
+    public void invalidate() {
+        cachedTools = null;
+    }
+
+    private List<ToolMeta> cached() {
+        List<ToolMeta> local = cachedTools;
+        if (local != null) {
+            return local;
+        }
+        synchronized (cacheLock) {
+            local = cachedTools;
+            if (local == null) {
+                local = List.copyOf(scan());
+                cachedTools = local;
+            }
+            return local;
+        }
+    }
+
+    private List<ToolMeta> scan() {
         List<ToolMeta> result = new ArrayList<>();
         for (String beanName : applicationContext.getBeanNamesForAnnotation(PlatformTool.class)) {
             Object bean = applicationContext.getBean(beanName);

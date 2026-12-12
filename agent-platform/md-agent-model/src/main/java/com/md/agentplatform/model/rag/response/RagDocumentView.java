@@ -12,6 +12,7 @@ public record RagDocumentView(
         String channel,
         String docType,
         String ownerUserId,
+        String ownerName,
         String visibility,
         String spaceKey,
         String spaceName,

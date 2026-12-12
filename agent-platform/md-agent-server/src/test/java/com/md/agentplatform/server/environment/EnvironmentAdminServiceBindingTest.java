@@ -95,7 +95,7 @@ class EnvironmentAdminServiceBindingTest {
         when(catalog.instancesOf(GROUP)).thenReturn(List.of(
                 instance("default", "默认", 0),
                 instance("backup", "备用", 10)));
-        when(catalog.listEnvironments()).thenReturn(List.of(environment()));
+        when(store.listEnvironments()).thenReturn(List.of(environment()));
         when(store.listInstanceBindings(ENV)).thenReturn(List.of(binding("default")));
         when(catalog.instanceValues(ENV, GROUP, "default")).thenReturn(Map.of("url", "https://example"));
         // 未绑定的实例即使有值，也不能计入该环境的完整度分母。
@@ -117,7 +117,7 @@ class EnvironmentAdminServiceBindingTest {
         when(catalog.listGroups()).thenReturn(List.of(group()));
         when(catalog.keysOf(GROUP)).thenReturn(List.of(requiredKey()));
         when(catalog.instancesOf(GROUP)).thenReturn(List.of(instance("default", "默认", 0)));
-        when(catalog.listEnvironments()).thenReturn(List.of(environment()));
+        when(store.listEnvironments()).thenReturn(List.of(environment()));
         when(store.listInstanceBindings(ENV)).thenReturn(List.of());
         when(catalog.instanceValues(ENV, GROUP, "default")).thenReturn(Map.of());
 

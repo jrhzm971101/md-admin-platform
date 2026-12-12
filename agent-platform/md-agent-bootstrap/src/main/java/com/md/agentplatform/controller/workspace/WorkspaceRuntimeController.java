@@ -30,7 +30,6 @@ public class WorkspaceRuntimeController {
     }
 
     @GetMapping("/sessions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<List<WorkspaceRuntimeViews.SessionRow>> sessions(
             @RequestParam("agentName") String agentName,
             @RequestParam("userId") String userId) {
@@ -38,7 +37,6 @@ public class WorkspaceRuntimeController {
     }
 
     @GetMapping("/files")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceRuntimeViews.DirectoryView> files(
             @RequestParam("agentName") String agentName,
             @RequestParam("userId") String userId,
@@ -48,7 +46,6 @@ public class WorkspaceRuntimeController {
     }
 
     @GetMapping("/file")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceRuntimeViews.FileView> file(
             @RequestParam("agentName") String agentName,
             @RequestParam("userId") String userId,

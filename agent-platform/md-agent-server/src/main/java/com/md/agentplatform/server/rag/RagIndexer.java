@@ -96,7 +96,6 @@ public class RagIndexer {
         long ingestedAt = System.currentTimeMillis();
         for (int i = 0; i < chunks.size(); i++) {
             String chunk = chunks.get(i);
-            String title = request.titleBase() + " - 片段" + (i + 1);
             try {
                 Float[] dense = embeddingService.getVectorByText(
                         request.titleBase() + "\n" + chunk).getDenseEmbeddings();
@@ -107,7 +106,7 @@ public class RagIndexer {
                 RagDocument document = new RagDocument();
                 document.setId(request.parentDocId() + "_" + i);
                 document.setContentDense(dense);
-                document.setTitle(title);
+                document.setTitle(request.titleBase());
                 document.setContent(chunk);
                 document.setSummary(summary);
                 document.setSummarySparse(summarySparse);
@@ -120,6 +119,7 @@ public class RagIndexer {
                 document.setPageNumber(i);
                 document.setDocType(request.docType());
                 document.setOwnerUserId(request.ownerUserId());
+                document.setOwnerName(request.ownerName());
                 document.setVisibility(request.visibility());
                 document.setSyncRunId(request.syncRunId());
                 document.setIngestedAt(ingestedAt);

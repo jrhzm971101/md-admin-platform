@@ -6,8 +6,8 @@ spring:
           truststore:
             certificate: classpath:certs/http_ca.crt
   datasource:
-    url: jdbc:mysql://mysql.default.svc.cluster.local:3306/md-agent-platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
-    username: root
+    url: jdbc:mysql://175.178.166.164:3306/md-agent-platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: md_app
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
   quartz:
@@ -22,17 +22,13 @@ spring:
       org.quartz.threadPool.threadCount: 4
   data:
     redis:
-      host: redis.default.svc.cluster.local
+      host: 175.178.166.164
       port: 6379
+      password: ${REDIS_PASSWORD}
       database: 0
       timeout: 10000
   elasticsearch:
-    uris: ${ES_URIS:https://nlb-280ub5yt9wzy81g1jlj7n3p8a.nlb.ap-southeast-1.bytepluses.com:30981}
-    username: ${ES_USERNAME:elastic}
-    password: ${ES_PASSWORD}
-    restclient:
-      ssl:
-        bundle: es-ssl-bundle
+    uris: ${ES_URIS:http://175.178.166.164:9200}
   ai:
     model:
       api-key: ${MODEL_API_KEY}

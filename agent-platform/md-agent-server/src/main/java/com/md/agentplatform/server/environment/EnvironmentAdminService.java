@@ -103,14 +103,11 @@ public class EnvironmentAdminService {
     }
 
     public PageResult<EnvironmentRow> listPage(
-            String keyword, String completeness, int page, int size,
-            Set<String> grantedKeys, boolean superAdmin) {
+            String keyword, String completeness, int page, int size) {
         PageQuery pageQuery = PageQuery.of(page, size);
         if (completeness != null && !completeness.isBlank()
                 && !"all".equalsIgnoreCase(completeness)) {
             List<EnvironmentRow> filtered = toRows(store.listEnvironments()).stream()
-                    .filter(row -> superAdmin || grantedKeys != null
-                            && grantedKeys.contains(row.envCode()))
                     .filter(row -> keyword == null || keyword.isBlank()
                             || (row.envCode() + " " + row.displayName() + " "
                             + (row.description() == null ? "" : row.description()))
@@ -123,9 +120,9 @@ public class EnvironmentAdminService {
                     filtered.subList(from, to), filtered.size(),
                     pageQuery.page(), pageQuery.size());
         }
-        long total = store.countEnvironments(keyword, grantedKeys, superAdmin);
+        long total = store.countEnvironments(keyword, null, true);
         List<EnvironmentRow> rows = toRows(store.listEnvironments(
-                keyword, grantedKeys, superAdmin, pageQuery.size(), pageQuery.offset()));
+                keyword, null, true, pageQuery.size(), pageQuery.offset()));
         return PageResult.of(rows, total, pageQuery.page(), pageQuery.size());
     }
 

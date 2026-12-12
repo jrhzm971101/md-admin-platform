@@ -32,6 +32,7 @@ public class RagDocument {
 
     private String docType;
     private String ownerUserId;
+    private String ownerName;
     private String visibility;
     private String syncRunId;
     private Long ingestedAt;

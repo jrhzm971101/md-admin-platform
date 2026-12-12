@@ -68,13 +68,11 @@ public class AgentController {
     }
 
     @GetMapping("/{name}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
     public Mono<AgentDefinitionBundle> detail(@PathVariable String name) {
         return service.detail(name);
     }
 
     @GetMapping("/{name}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #name)")
     public Mono<List<ResourceVersionInfo>> versions(@PathVariable String name) {
         return service.versions(name);
     }

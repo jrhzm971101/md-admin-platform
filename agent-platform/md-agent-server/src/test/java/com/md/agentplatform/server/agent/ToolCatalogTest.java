@@ -18,6 +18,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ToolCatalogTest {
@@ -44,6 +46,9 @@ class ToolCatalogTest {
         assertEquals(ToolDefinitionKind.AGENT_TOOL, custom.kind());
         assertEquals("custom description", custom.description());
         assertEquals("environment", custom.parameters().get(0).name());
+
+        catalog.list();
+        verify(context, times(1)).getBeanNamesForAnnotation(PlatformTool.class);
     }
 
     @Test

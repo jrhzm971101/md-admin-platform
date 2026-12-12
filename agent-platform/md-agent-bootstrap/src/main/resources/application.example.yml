@@ -11,18 +11,10 @@ spring:
   webflux:
     multipart:
       max-in-memory-size: ${WEBFLUX_MULTIPART_IN_MEMORY:2MB}
-  # Elasticsearch 自签名证书信任（使用 HTTPS 时保留；HTTP 环境可删除本段）
-  ssl:
-    bundle:
-      pem:
-        es-ssl-bundle:
-          truststore:
-            certificate: classpath:certs/http_ca.crt
-
   # ── MySQL（控制面元数据 + SQL 工具）──
   datasource:
-    url: ${MYSQL_URL:jdbc:mysql://127.0.0.1:3306/md-agent-platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
-    username: ${MYSQL_USERNAME:root}
+    url: ${MYSQL_URL:jdbc:mysql://175.178.166.164:3306/md-agent-platform?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
+    username: ${MYSQL_USERNAME:md_app}
     password: ${MYSQL_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
@@ -41,19 +33,15 @@ spring:
   # ── Redis（检索权限 / 缓存）──
   data:
     redis:
-      host: ${REDIS_HOST:127.0.0.1}
+      host: ${REDIS_HOST:175.178.166.164}
       port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
       database: 0
       timeout: 10000
 
   # ── Elasticsearch（RAG 检索）──
   elasticsearch:
-    uris: ${ES_URIS:https://127.0.0.1:9200}
-    username: ${ES_USERNAME:elastic}
-    password: ${ES_PASSWORD:}
-    restclient:
-      ssl:
-        bundle: es-ssl-bundle
+    uris: ${ES_URIS:http://175.178.166.164:9200}
 
   # ── 模型（OpenAI 兼容厂商：Ark / DeepSeek 等）──
   ai:
@@ -71,6 +59,13 @@ agent-platform:
   verbose-trace-users: []              # 详细链路输出白名单（openId/userId）
   daily-report-enabled: ${DAILY_REPORT_ENABLED:false}
   daily-report-cron: ${DAILY_REPORT_CRON:0 0 9 * * ?}
+  cache:
+    read-model-ttl-seconds: ${AGENT_PLATFORM_READ_MODEL_TTL_SECONDS:30}
+    access-ttl-seconds: ${AGENT_PLATFORM_ACCESS_TTL_SECONDS:60}
+    overview-ttl-seconds: ${AGENT_PLATFORM_OVERVIEW_TTL_SECONDS:10}
+    # 单实例 false；多实例改为 true，用 Redis revision 广播控制面失效。
+    redis-revision-enabled: ${AGENT_PLATFORM_REDIS_REVISION_ENABLED:false}
+    revision-check-ms: ${AGENT_PLATFORM_REVISION_CHECK_MS:1000}
 
   context:
     react:

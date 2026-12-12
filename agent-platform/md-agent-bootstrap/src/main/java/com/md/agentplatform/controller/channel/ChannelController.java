@@ -13,18 +13,15 @@ import com.md.agentplatform.server.channel.ChannelTypeRegistry;
 import com.md.agentplatform.server.channel.ChannelValidator;
 import com.md.agentplatform.model.channel.response.ManagedGateway;
 import com.md.agentplatform.model.channel.model.ChannelDefinitionBundle;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.controlplane.store.ResourceType;
 import com.md.agentplatform.model.channel.entity.ChannelEntity;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.common.PageQuery;
 import com.md.agentplatform.server.controlplane.store.mapper.ChannelMapper;
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -91,6 +88,9 @@ public class ChannelController {
     private ControlPlaneStore store;
 
     @Autowired
+    private ControlPlaneReadModel readModel;
+
+    @Autowired
     private ChannelRuntime channelRuntime;
 
     @Autowired
@@ -98,9 +98,6 @@ public class ChannelController {
 
     @Autowired
     private ChannelValidator validator;
-
-    @Autowired
-    private DataRoleAccessService authorization;
 
     @Autowired
     private ChannelMapper channelMapper;
@@ -117,7 +114,6 @@ public class ChannelController {
      */
     @GetMapping
     public PageResult<ChannelView> list(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String channelType,
             @RequestParam(required = false) String kind,
@@ -125,7 +121,6 @@ public class ChannelController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
         PageQuery pageQuery = PageQuery.of(page, size);
-        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
         List<ChannelRuntimeStatus> statuses = channelRuntime.statuses();
         var query = Wrappers.<ChannelEntity>lambdaQuery()
                 .and(keyword != null && !keyword.isBlank(), wrapper -> wrapper
@@ -162,7 +157,6 @@ public class ChannelController {
                 query.in(ChannelEntity::getChannelId, matchingIds);
             }
         }
-        applyAccess(query, access);
         long total = channelMapper.selectCount(query);
         List<ChannelEntity> entities = channelMapper.selectList(query
                 .orderByDesc(ChannelEntity::getUpdatedAtMs)
@@ -185,13 +179,12 @@ public class ChannelController {
      * 所以「加一个平台」在前端是零改动：新平台只是多返回一条描述。
      */
     @GetMapping("/types")
-    public List<ChannelTypeDescriptor> types(@AuthenticationPrincipal Jwt jwt) {
+    public List<ChannelTypeDescriptor> types() {
         return typeRegistry.descriptors();
     }
 
     /** 详情：含绑定规则，敏感凭据<b>明文</b>（编辑表单要回填，理由见类注释第四节）。 */
     @GetMapping("/{channelId}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
     public ResponseEntity<?> get(@PathVariable String channelId) {
         ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
         return bundle == null ? notFound(channelId) : ResponseEntity.ok(view(bundle, false));
@@ -199,7 +192,6 @@ public class ChannelController {
 
     /** 版本历史（不含快照正文）。 */
     @GetMapping("/{channelId}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
     public ResponseEntity<?> versions(@PathVariable String channelId) {
         if (store.findChannel(channelId) == null) {
             return notFound(channelId);
@@ -231,6 +223,7 @@ public class ChannelController {
         if (!store.createChannel(bundle, operator(operator))) {
             return conflict("渠道已存在: " + bundle.channel().getChannelId());
         }
+        readModel.invalidate();
         return ResponseEntity.ok(view(store.loadChannelBundle(bundle.channel().getChannelId()), false));
     }
 
@@ -255,6 +248,7 @@ public class ChannelController {
         if (!store.saveChannel(bundle, operator(operator))) {
             return notFound(channelId);
         }
+        readModel.invalidate();
         return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
     }
 
@@ -275,6 +269,7 @@ public class ChannelController {
             return notFound(channelId);
         }
         store.deleteChannel(channelId);
+        readModel.invalidate();
         channelRuntime.forget(channelId);
         return ResponseEntity.ok(Map.of("deleted", channelId));
     }
@@ -305,6 +300,7 @@ public class ChannelController {
         }
         store.publish(ResourceType.CHANNEL, channelId, operator(operator),
                 body == null ? null : body.changeNote());
+        readModel.invalidate();
         channelRuntime.apply(channelId);
         return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
     }
@@ -324,6 +320,7 @@ public class ChannelController {
             return notFound(channelId);
         }
         store.rollback(ResourceType.CHANNEL, channelId, body.version(), operator(operator));
+        readModel.invalidate();
         return ResponseEntity.ok(Map.of(
                 "note", "已回滚到 v" + body.version() + " 并置为草稿；线上仍是原版本，需再点一次「发布」才生效",
                 "channel", view(store.loadChannelBundle(channelId), false)));
@@ -352,11 +349,9 @@ public class ChannelController {
      * 而那是渠道行为的组成部分，分成两个接口返回会让页面出现"重载完了但不知道兜底变成了谁"。
      */
     @PostMapping("/reload-all")
-    public ResponseEntity<?> reloadAll(@AuthenticationPrincipal Jwt jwt) {
+    public ResponseEntity<?> reloadAll() {
         ManagedGateway gateway = channelRuntime.applyAll();
-        DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
         var query = Wrappers.<ChannelEntity>lambdaQuery();
-        applyAccess(query, access);
         List<ChannelEntity> entities = channelMapper.selectList(query
                 .orderByDesc(ChannelEntity::getUpdatedAtMs)
                 .orderByAsc(ChannelEntity::getChannelId));
@@ -467,31 +462,6 @@ public class ChannelController {
     /** 审计字段的操作者；缺省 console（与 {@code ResourceController} 同一约定）。 */
     private static String operator(String raw) {
         return raw == null || raw.isBlank() ? "console" : raw.trim();
-    }
-
-    private void applyAccess(
-            com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ChannelEntity> query,
-            DataRoleAccessService.AccessSnapshot access) {
-        if (access.superAdmin()) {
-            return;
-        }
-        Set<String> granted = authorization.grantedKeys(access, DataRoleResourceType.CHANNEL);
-        String username = authorization.username(access);
-        if ((username == null || username.isBlank()) && (granted == null || granted.isEmpty())) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(wrapper -> {
-            if (username != null && !username.isBlank()) {
-                wrapper.eq(ChannelEntity::getCreatedBy, username);
-            }
-            if (granted != null && !granted.isEmpty()) {
-                if (username != null && !username.isBlank()) {
-                    wrapper.or();
-                }
-                wrapper.in(ChannelEntity::getChannelId, granted);
-            }
-        });
     }
 
     // ==================================================================================

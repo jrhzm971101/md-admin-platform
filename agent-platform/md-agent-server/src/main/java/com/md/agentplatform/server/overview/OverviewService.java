@@ -6,6 +6,7 @@ import com.md.agentplatform.model.overview.response.OverviewViews;
 
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
@@ -20,8 +21,10 @@ import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.response.TraceRunSummary;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -61,6 +64,7 @@ public class OverviewService {
     private static final long DAY_MS = 86_400_000L;
 
     private final ControlPlaneStore store;
+    private final ControlPlaneReadModel readModel;
     private final OverviewMapper mapper;
     private final ResourceVersionMapper versionMapper;
     private final AgentManager agentManager;
@@ -68,11 +72,19 @@ public class OverviewService {
     private final DbModelFactory modelFactory;
     private final PlatformRuntimeProperties runtimeProperties;
 
-    public OverviewService(ControlPlaneStore store, OverviewMapper mapper,
+    @Value("${agent-platform.cache.overview-ttl-seconds:10}")
+    private long cacheTtlSeconds = 10;
+
+    private final Object refreshLock = new Object();
+    private volatile CachedOverview cached;
+
+    public OverviewService(ControlPlaneStore store, ControlPlaneReadModel readModel,
+                           OverviewMapper mapper,
                            ResourceVersionMapper versionMapper, AgentManager agentManager,
                            AgentTraceRegistry traceRegistry, DbModelFactory modelFactory,
                            PlatformRuntimeProperties runtimeProperties) {
         this.store = store;
+        this.readModel = readModel;
         this.mapper = mapper;
         this.versionMapper = versionMapper;
         this.agentManager = agentManager;
@@ -83,15 +95,42 @@ public class OverviewService {
 
     /** 生成一份概览快照。所有查询都是只读的。 */
     public OverviewViews.Overview snapshot() {
+        CachedOverview local = cached;
+        if (local != null && fresh(local)) {
+            return local.overview();
+        }
+        synchronized (refreshLock) {
+            local = cached;
+            if (local != null && fresh(local)) {
+                return local.overview();
+            }
+            OverviewViews.Overview loaded = loadSnapshot();
+            cached = new CachedOverview(loaded, System.nanoTime());
+            return loaded;
+        }
+    }
+
+    /** 清空概览短缓存；测试或显式刷新时可调用。 */
+    public void invalidateCache() {
+        cached = null;
+    }
+
+    private boolean fresh(CachedOverview local) {
+        return cacheTtlSeconds > 0
+                && System.nanoTime() - local.loadedAtNanos()
+                < Duration.ofSeconds(cacheTtlSeconds).toNanos();
+    }
+
+    private OverviewViews.Overview loadSnapshot() {
         long now = System.currentTimeMillis();
         long todayStart = startOfToday();
         long yesterdayStart = todayStart - DAY_MS;
 
-        List<AgentDefinitionBundle> bundles = store.loadAllAgentBundles();
-        List<PromptEntity> prompts = store.listPrompts();
-        List<SkillMetaEntity> skills = store.listSkillMetas();
-        List<McpServerEntity> mcpServers = store.listMcpServers();
-        List<ModelEntity> models = store.listModels();
+        List<AgentDefinitionBundle> bundles = readModel.agentBundles();
+        List<PromptEntity> prompts = readModel.prompts();
+        List<SkillMetaEntity> skills = readModel.skillMetas();
+        List<McpServerEntity> mcpServers = readModel.mcpServers();
+        List<ModelEntity> models = readModel.models();
         int localTools = agentManager.listAvailableTools().size();
 
         OverviewRows.RunStatsRow today = mapper.statsBetween(todayStart, todayStart + DAY_MS);
@@ -105,6 +144,9 @@ public class OverviewService {
                 changes(),
                 recentRuns(),
                 now);
+    }
+
+    private record CachedOverview(OverviewViews.Overview overview, long loadedAtNanos) {
     }
 
     // ==================================================================================

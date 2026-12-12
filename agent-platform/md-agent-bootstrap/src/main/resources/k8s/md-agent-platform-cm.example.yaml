@@ -66,6 +66,12 @@ data:
     agent-platform:
       workspace-root: /opt/md-agent-platform/workspace
       verbose-trace-users: []
+      cache:
+        read-model-ttl-seconds: 30
+        access-ttl-seconds: 60
+        overview-ttl-seconds: 10
+        redis-revision-enabled: ${AGENT_PLATFORM_REDIS_REVISION_ENABLED:false}
+        revision-check-ms: 1000
       sandbox:
         enabled: true
         namespace: md-agent-sandbox

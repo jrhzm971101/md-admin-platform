@@ -13,7 +13,9 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 
 - Agent 工具从 `RuntimeContext.getUserId()` 直接获取用户，不再手工向上下文写入 `UserContext`。
 - 页面接口从认证后的 JWT 获取用户。
-- 上传文档写入 `ownerUserId`，用于标记维护责任；新文档默认 `visibility=PUBLIC`。
+- 上传文档写入 `ownerUserId` 和可展示的 `ownerName`：前者用于维护权限，
+  后者使用 JWT 的 `display_name`，缺失时退回 `preferred_username`。
+- 新文档默认 `visibility=PUBLIC`，页面不再直接展示用户 ID。
 - Wiki 页面默认 `visibility=PUBLIC`，可通过 `confluence.visibility` 调整。
 - 列表、详情、切片、统计、页面检索、知识问答和 Agent 检索均读取全量知识库，
   不再按上传用户隔离。
@@ -63,6 +65,8 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 - AgentScope 模型传输固定使用 HTTP/1.1，避免 Spring Boot 管理的 Reactor Netty
   版本缺少 `Http2ConnectionLiveness` 时卡死模型流。
 - 父文档 ID：`parentDocId`，页面列表按该字段折叠，避免把 chunk 当成文档。
+- chunk 的 `title` 保存文档全名，不再拼接“片段N”；片段序号只使用 `chunkIndex`。
+  旧索引中的“文档名 - 片段N”会在读取时兼容还原。
 - 上传文档 ID：`upload_<user+source hash>`。
 - Wiki 页面 ID：`wiki_<confluenceId>`。
 - 权限字段：`visibility`、`allowedUserKeys`、`allowedGroupNames` 保留为来源元数据；

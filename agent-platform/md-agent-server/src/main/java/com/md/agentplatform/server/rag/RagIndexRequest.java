@@ -17,6 +17,7 @@ public record RagIndexRequest(
         String docType,
         String mediaType,
         String ownerUserId,
+        String ownerName,
         String visibility,
         List<String> allowedUserKeys,
         List<String> allowedGroupNames,

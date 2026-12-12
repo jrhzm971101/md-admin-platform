@@ -1,12 +1,8 @@
 package com.md.agentplatform.controller.workspace;
 
-import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.server.workspace.WorkspaceAdminService;
 import com.md.agentplatform.model.workspace.response.WorkspaceViews;
-import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -52,28 +48,15 @@ import java.util.function.Supplier;
 public class WorkspaceController {
 
     private final WorkspaceAdminService service;
-    private final DataRoleAccessService authorization;
 
-    public WorkspaceController(
-            WorkspaceAdminService service,
-            DataRoleAccessService authorization) {
+    public WorkspaceController(WorkspaceAdminService service) {
         this.service = service;
-        this.authorization = authorization;
     }
 
     /** 有工作区的 agent。页面左侧的 agent 选择器读它。 */
     @GetMapping("/agents")
-    public Mono<List<WorkspaceViews.AgentRow>> agents(@AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> {
-            DataRoleAccessService.AccessSnapshot access = authorization.snapshot(jwt);
-            return service.listAgents().stream()
-                    .filter(row -> authorization.canAccess(
-                            access,
-                            DataRoleResourceType.AGENT,
-                            row.agentName(),
-                            authorization.ownerOf(DataRoleResourceType.AGENT, row.agentName())))
-                    .toList();
-        });
+    public Mono<List<WorkspaceViews.AgentRow>> agents() {
+        return blocking(service::listAgents);
     }
 
     /**
@@ -87,14 +70,12 @@ public class WorkspaceController {
      * （页面入口 + 若干渠道用户），真有几百个的时候下拉框本身也已经不可用了。
      */
     @GetMapping("/users")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<List<WorkspaceViews.UserRow>> users(@RequestParam("agentName") String agentName) {
         return blocking(() -> service.listUsers(agentName));
     }
 
     /** 列目录。{@code path} 留空表示工作区根。 */
     @GetMapping("/files")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceViews.DirView> files(
             @RequestParam("agentName") String agentName,
             @RequestParam(value = "userId", required = false) String userId,
@@ -107,7 +88,6 @@ public class WorkspaceController {
      * {@code truncated} 两个判定 —— 内容本身无法携带这两个信息。
      */
     @GetMapping("/file")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'AGENT', #agentName)")
     public Mono<WorkspaceViews.FileView> file(
             @RequestParam("agentName") String agentName,
             @RequestParam(value = "userId", required = false) String userId,

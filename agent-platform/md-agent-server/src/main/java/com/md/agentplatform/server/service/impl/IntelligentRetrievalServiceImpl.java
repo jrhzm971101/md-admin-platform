@@ -9,6 +9,7 @@ import com.md.agentplatform.model.rsp.DoubaoEmbeddingRsp;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.EmbeddingService;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
 import org.slf4j.Logger;
@@ -247,7 +248,8 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
             result.add(new RagSearchHit(
                     item.hit().id(),
                     source.getParentDocId(),
-                    source.getTitle(),
+                    RagTextUtils.documentTitle(
+                            source.getTitle(), source.getSourceFileName()),
                     source.getContent(),
                     source.getSummary(),
                     source.getSourceUrl(),

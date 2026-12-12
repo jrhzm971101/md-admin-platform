@@ -5,7 +5,7 @@ import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.model.agent.model.ContextPolicyMode;
 import com.md.agentplatform.model.agent.model.MemoryFlushMode;
-import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
+import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.model.agent.entity.AgentMemoryEntity;
 import com.md.agentplatform.model.agent.entity.AgentRefEntity;
@@ -62,7 +62,7 @@ public class AgentDefinitionResolver {
     private static final Logger log = LoggerFactory.getLogger(AgentDefinitionResolver.class);
 
     @Autowired
-    private ControlPlaneStore store;
+    private ControlPlaneReadModel readModel;
 
     @Autowired
     private ToolGroupAdminService toolGroupService;
@@ -75,7 +75,7 @@ public class AgentDefinitionResolver {
      */
     public List<AgentDefinition> resolveAll() {
         List<AgentDefinition> defs = new ArrayList<>();
-        for (AgentDefinitionBundle bundle : store.loadAllAgentBundles()) {
+        for (AgentDefinitionBundle bundle : readModel.agentBundles()) {
             AgentDefinition def = resolve(bundle);
             if (def != null) {
                 defs.add(def);
@@ -86,7 +86,7 @@ public class AgentDefinitionResolver {
 
     /** 单个 agent 的定义；不存在或已停用时返回 null。 */
     public AgentDefinition resolve(String agentName) {
-        return resolve(store.loadAgentBundle(agentName));
+        return resolve(readModel.agentBundle(agentName));
     }
 
     /** 行束 → 定义。行束为 null（agent 不存在）或主表行缺失时返回 null。 */
@@ -172,7 +172,7 @@ public class AgentDefinitionResolver {
         if (key == null || key.isBlank()) {
             return;
         }
-        PromptEntity prompt = store.findPrompt(key);
+        PromptEntity prompt = readModel.prompt(key);
         if (prompt == null || prompt.getBody() == null || prompt.getBody().isBlank()) {
             log.warn("[Agent] {} 引用的 prompt-key={} 在 md_prompt 里不存在或正文为空，本次装配不带系统提示词",
                     def.getName(), key);

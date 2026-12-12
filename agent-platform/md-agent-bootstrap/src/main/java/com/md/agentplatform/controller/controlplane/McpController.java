@@ -49,7 +49,6 @@ public class McpController {
     }
 
     @GetMapping("/{name}")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'MCP', #name)")
     public Mono<McpServerEntity> get(@PathVariable String name) {
         return service.get(name);
     }
@@ -86,7 +85,6 @@ public class McpController {
     }
 
     @GetMapping("/{name}/versions")
-    @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'MCP', #name)")
     public Mono<List<ResourceVersionInfo>> versions(@PathVariable String name) {
         return service.versions(name);
     }

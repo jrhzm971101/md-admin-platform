@@ -57,6 +57,9 @@ public class ControlPlanePublishService {
     private ControlPlaneStore store;
 
     @Autowired
+    private ControlPlaneReadModel readModel;
+
+    @Autowired
     private AgentManager agentManager;
 
     @Autowired
@@ -69,12 +72,14 @@ public class ControlPlanePublishService {
     /** 发布：落库 + 快照 + 热装配引用方。 */
     public PublishResult publish(ResourceType type, String name, String operator, String note) {
         store.publish(type, name, operator, note);
+        readModel.invalidate();
         return hotReload(type, name);
     }
 
     /** 回滚：只把快照写回草稿，不触发热装配（理由见类注释第四节）。 */
     public PublishResult rollback(ResourceType type, String name, int version, String operator) {
         store.rollback(type, name, version, operator);
+        readModel.invalidate();
         return new PublishResult(List.of(),
                 "已回滚到 v" + version + " 并置为草稿；线上仍是原版本，需再点一次「发布」才生效");
     }

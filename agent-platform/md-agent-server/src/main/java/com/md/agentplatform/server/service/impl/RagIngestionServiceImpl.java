@@ -46,7 +46,8 @@ public class RagIngestionServiceImpl implements RagIngestionService {
     }
 
     @Override
-    public RagIngestionResult ingestLocation(String location, String userId) {
+    public RagIngestionResult ingestLocation(
+            String location, String userId, String ownerName) {
         if (isBlank(userId)) {
             return failure("缺少当前用户身份，不能写入知识库");
         }
@@ -71,7 +72,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             if (size <= 0 || size > properties.getMaxFileBytes()) {
                 return failure("文件大小不合法，允许范围 1B-" + properties.getMaxFileBytes() + "B");
             }
-            return ingestFile(sourcePath, fileName, location, userId);
+            return ingestFile(sourcePath, fileName, location, userId, ownerName);
         } catch (Exception e) {
             log.warn("[RAG] 文档入库失败 location={} user={}: {}", location, userId, e.getMessage(), e);
             return failure("文档入库失败: " + e.getMessage());
@@ -81,26 +82,34 @@ public class RagIngestionServiceImpl implements RagIngestionService {
     }
 
     @Override
-    public RagIngestionResult ingestPath(Path path, String fileName, String userId) {
+    public RagIngestionResult ingestPath(
+            Path path, String fileName, String userId, String ownerName) {
         if (isBlank(userId)) {
             return failure("缺少当前用户身份，不能写入知识库");
         }
         if (path == null || !Files.isRegularFile(path)) {
             return failure("上传文件不存在");
         }
-        String safeName = isBlank(fileName) ? "upload.txt" : fileName;
-        return ingestFile(path, safeName, "upload://" + safeName, userId);
+        String safeName = isBlank(fileName)
+                ? "upload.txt"
+                : RagTextUtils.fileName(fileName);
+        return ingestFile(
+                path, safeName, "upload://" + safeName, userId, ownerName);
     }
 
     private RagIngestionResult ingestFile(
-            Path path, String fileName, String sourceLocation, String userId) {
+            Path path,
+            String fileName,
+            String sourceLocation,
+            String userId,
+            String ownerName) {
         try {
             List<String> chunks = readChunks(path, fileName);
             if (chunks.isEmpty()) {
                 return failure("文档解析后没有可入库文本");
             }
 
-            String sourceName = RagTextUtils.stripExtension(fileName);
+            String sourceName = fileName;
             String parentId = RagTextUtils.stableDocumentId(
                     "upload", userId, RagTextUtils.sourceKey(sourceLocation));
             String runId = "upload-" + UUID.randomUUID();
@@ -113,6 +122,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
                     .docType("upload")
                     .mediaType(mediaType(fileName))
                     .ownerUserId(userId)
+                    .ownerName(isBlank(ownerName) ? userId : ownerName)
                     .visibility(RagDocument.VISIBILITY_PUBLIC)
                     .allowedUserKeys(List.of())
                     .allowedGroupNames(List.of())

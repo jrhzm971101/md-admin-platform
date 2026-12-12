@@ -27,9 +27,9 @@ class ConfigurableAgentBuilderToolGroupTest {
     @Test
     void registersInactiveSkillToolGroupAndKeepsDirectToolsOutsideIt() {
         ToolCatalog catalog = mock(ToolCatalog.class);
-        when(catalog.byBeanName()).thenReturn(Map.of(
-                "demoTool", new ToolMeta("demo_tool", "demoTool", "demo", List.of()),
-                "directTool", new ToolMeta("direct_tool", "directTool", "direct", List.of())));
+        when(catalog.groupedByBeanName()).thenReturn(Map.of(
+                "demoTool", List.of(new ToolMeta("demo_tool", "demoTool", "demo", List.of())),
+                "directTool", List.of(new ToolMeta("direct_tool", "directTool", "direct", List.of()))));
 
         ConfigurableAgentBuilder builder = new ConfigurableAgentBuilder();
         ReflectionTestUtils.setField(builder, "toolCatalog", catalog);
