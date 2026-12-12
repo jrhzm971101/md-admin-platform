@@ -5,4 +5,5 @@ resources:
   - 10-nacos.yaml
   - 20-apps.yaml
   - 30-frontend.yaml
+  - 31-frontend-ingress.yaml
   - 50-redis.yaml

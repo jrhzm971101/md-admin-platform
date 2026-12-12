@@ -34,7 +34,7 @@ md:
       - /error
   iam:
     jwt:
-      issuer: http://106.53.145.158:30981
+      issuer: http://www.mianranmimi.cloud
       key-id: ""
       private-key: ${MD_IAM_JWT_PRIVATE_KEY:}
       key-store-file: /work/md-iam-jwt.pem
@@ -42,7 +42,7 @@ md:
       refresh-ttl-seconds: 604800
       refresh-reuse-grace-seconds: 60
     cors:
-      allowed-origins: http://106.53.145.158:30981
+      allowed-origins: http://www.mianranmimi.cloud
     login:
       max-failures: 5
       lock-seconds: 600

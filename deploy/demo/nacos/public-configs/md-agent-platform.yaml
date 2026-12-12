@@ -85,7 +85,7 @@ md:
   security:
     enabled: true
     jwks-uri: http://md-iam:9090/auth/jwks
-    issuer: http://106.53.145.158:30981
+    issuer: http://www.mianranmimi.cloud
     role-claim: role
     role-prefix: ROLE_
     platform-code: agent

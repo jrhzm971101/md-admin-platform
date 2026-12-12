@@ -166,6 +166,16 @@ spec:
               value: ""
             - name: SERVER_PORT
               value: "18080"
+            - name: MD_GATEWAY_IAM_URI
+              value: http://md-iam:9090
+            - name: MD_GATEWAY_AGENT_URI
+              value: http://md-agent-platform:9091
+            - name: MD_GATEWAY_DATA_URI
+              value: http://md-data-platform:9092
+            - name: MD_GATEWAY_PERSONNEL_URI
+              value: http://md-personnel-platform:9130
+            - name: MD_IAM_BASE_URL
+              value: http://md-iam:9090
           ports:
             - name: http
               containerPort: 18080
@@ -363,7 +373,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-agent-platform
-          image: md-agent-platform:v20261212-r1
+          image: md-agent-platform:v20261212-domain-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
