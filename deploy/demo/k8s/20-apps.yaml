@@ -176,6 +176,8 @@ spec:
               value: http://md-personnel-platform:9130
             - name: MD_IAM_BASE_URL
               value: http://md-iam:9090
+            - name: MD_IAM_PUBLIC_JWKS
+              value: http://md-iam:9090/auth/jwks
           ports:
             - name: http
               containerPort: 18080
@@ -275,6 +277,8 @@ spec:
               value: "true"
             - name: NACOS_SERVER_ADDR
               value: nacos:8848
+            - name: MD_SECURITY_JWKS_URI
+              value: http://md-iam:9090/auth/jwks
             - name: NACOS_NAMESPACE
               value: ""
           ports:
@@ -399,6 +403,8 @@ spec:
               value: ""
             - name: NACOS_SERVER_ADDR
               value: nacos:8848
+            - name: MD_SECURITY_JWKS_URI
+              value: http://md-iam:9090/auth/jwks
           ports:
             - name: http
               containerPort: 9091
