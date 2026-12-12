@@ -1,0 +1,31 @@
+apm-server:
+  host: "127.0.0.1:8200"
+  rum:
+    enabled: false
+  agent_config:
+    enabled: false
+  auth:
+    anonymous:
+      enabled: true
+      allow_agent: ["*"]
+      allow_service: ["*"]
+
+output.elasticsearch:
+  hosts: ["http://127.0.0.1:9200"]
+  protocol: http
+
+setup:
+  template:
+    enabled: true
+    settings:
+      index.number_of_replicas: 0
+  kibana:
+    enabled: false
+
+monitoring:
+  enabled: false
+
+logging:
+  level: info
+  to_stderr: true
+

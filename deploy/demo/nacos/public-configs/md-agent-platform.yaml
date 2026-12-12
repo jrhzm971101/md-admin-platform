@@ -160,6 +160,9 @@ ninedata:
   retry-backoff-ms: 500
 
 management:
+  tracing:
+    sampling:
+      probability: ${OTEL_TRACE_SAMPLE_RATE:0.1}
   endpoints:
     web:
       exposure:
@@ -182,6 +185,9 @@ management:
 
 logging:
   pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] [traceId=%X{traceId:-}] [runId=%X{runId:-}] [agent=%X{agentName:-}] %logger{40} - %msg%n"
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [requestId=%X{requestId:-}] [mdTraceId=%X{correlationTraceId:-}] [traceId=%X{traceId:-}] [spanId=%X{spanId:-}] [runId=%X{runId:-}] [agent=%X{agentName:-}] %logger{40} - %msg%n"
   level:
     com.md.agentplatform: INFO
+
+jdbc:
+  includes: [QUERY]

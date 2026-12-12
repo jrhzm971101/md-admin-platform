@@ -4,7 +4,8 @@
 > 定位：快速理解本轮可观测与运营优化的改动、实现和排查路径。  
 > 参考：[上下文管理机制](../architecture/context-management.md)、
 > [OBS-03～06 设计](../changelog/platform/2026-12-06-observability-obs03-06.md)、
-> [联合验收方案](../changelog/platform/2026-12-07-context-observability-acceptance.md)。
+> [联合验收方案](../changelog/platform/2026-12-07-context-observability-acceptance.md)、
+> [OpenTelemetry 接入说明](opentelemetry.md)。
 
 ## 1. 一句话理解
 

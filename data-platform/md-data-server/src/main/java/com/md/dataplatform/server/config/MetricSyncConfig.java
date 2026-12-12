@@ -22,7 +22,9 @@ import java.net.http.HttpClient;
 public class MetricSyncConfig {
 
     @Bean
-    public RestClient metricSyncRestClient(MetricSyncProperties properties) {
+    public RestClient metricSyncRestClient(
+            MetricSyncProperties properties,
+            RestClient.Builder builder) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(properties.getHttp().getConnectTimeout())
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -31,7 +33,7 @@ public class MetricSyncConfig {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(properties.getHttp().getReadTimeout());
 
-        return RestClient.builder()
+        return builder
                 .requestFactory(requestFactory)
                 .build();
     }
