@@ -159,7 +159,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: nginx
-          image: md-frontend:v20261211
+          image: md-frontend:v20261212
           imagePullPolicy: Never
           ports:
             - name: http
