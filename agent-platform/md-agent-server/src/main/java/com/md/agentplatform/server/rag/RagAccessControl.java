@@ -1,42 +1,32 @@
 package com.md.agentplatform.server.rag;
 
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
-import com.md.agentplatform.model.rag.RagDocument;
-import com.md.agentplatform.server.config.RrfProperties;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
- * RAG 文档权限条件。页面 API 与 Agent 工具共用同一口径。
+ * RAG 知识库的读写边界。
+ *
+ * <p>知识内容对所有已认证用户共享；维护权限仍绑定文档所有者。
  */
 @Component
 public class RagAccessControl {
 
-    private final RrfProperties rrfProperties;
-
-    public RagAccessControl(RrfProperties rrfProperties) {
-        this.rrfProperties = rrfProperties;
+    /** 页面、检索和 Agent 工具统一使用全量读取条件。 */
+    public Query readFilter() {
+        return Query.of(q -> q.matchAll(m -> m));
     }
 
-    public Query visibilityFilter(String userId, boolean includeAll) {
-        if (includeAll) {
-            return Query.of(q -> q.matchAll(m -> m));
-        }
+    /** 删除等变更仍按所有者隔离；管理员可以维护全部文档。 */
+    public void assertCanModify(String ownerUserId, String userId, boolean includeAll) {
         if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("缺少可信用户身份，不能访问知识库");
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "缺少可信用户身份，不能维护知识库");
         }
-        return Query.of(q -> q.bool(bool -> {
-            bool.should(s -> s.term(t -> t
-                    .field("visibility")
-                    .value(RagDocument.VISIBILITY_PUBLIC)));
-            bool.should(s -> s.term(t -> t
-                    .field("allowedUserKeys")
-                    .value(userId)));
-            if (rrfProperties.isLegacyDocumentsPublic()) {
-                bool.should(s -> s.bool(legacy -> legacy
-                        .mustNot(m -> m.exists(e -> e.field("visibility")))
-                        .mustNot(m -> m.exists(e -> e.field("allowedUserKeys")))));
-            }
-            return bool.minimumShouldMatch("1");
-        }));
+        if (!includeAll && !userId.equals(ownerUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "只能修改自己上传的知识库文档");
+        }
     }
 }

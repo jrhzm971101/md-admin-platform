@@ -324,7 +324,6 @@ retrieval:
   knn-candidates: 500
   knn-k: 20
   max-chunks-per-document: 2
-  legacy-documents-public: ${RETRIEVAL_LEGACY_PUBLIC:true}
 
 rag:
   chunk-size: ${RAG_CHUNK_SIZE:1200}

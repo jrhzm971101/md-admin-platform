@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * RAG 页面管理实现：文档列表、详情、删除和概览全部直接查询 doc_vector。
@@ -54,11 +53,10 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
 
     @Override
     public PageResult<RagDocumentView> listDocuments(
-            String keyword, String docType, String userId,
-            boolean includeAll, int page, int size) {
+            String keyword, String docType, int page, int size) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(size, 100));
-        Query query = listQuery(keyword, docType, userId, includeAll);
+        Query query = listQuery(keyword, docType);
         try {
             SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
                     .index(rrfProperties.getIndexName())
@@ -87,12 +85,12 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     }
 
     @Override
-    public RagDocumentView document(String parentDocId, String userId, boolean includeAll) {
+    public RagDocumentView document(String parentDocId) {
         if (parentDocId == null || parentDocId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "documentId 不能为空");
         }
         Query query = Query.of(q -> q.bool(b -> b
-                .filter(accessControl.visibilityFilter(userId, includeAll))
+                .filter(accessControl.readFilter())
                 .must(m -> m.term(t -> t.field("parentDocId").value(parentDocId)))));
         try {
             SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
@@ -102,7 +100,7 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                     .size(1),
                     ElasticDocRsp.class);
             if (response.hits().hits().isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "文档不存在或无权访问");
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "文档不存在");
             }
             return toView(response.hits().hits().getFirst().source());
         } catch (ResponseStatusException e) {
@@ -113,13 +111,12 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     }
 
     @Override
-    public List<RagChunkView> chunks(
-            String parentDocId, String userId, boolean includeAll) {
+    public List<RagChunkView> chunks(String parentDocId) {
         if (parentDocId == null || parentDocId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "documentId 不能为空");
         }
         Query query = Query.of(q -> q.bool(b -> b
-                .filter(accessControl.visibilityFilter(userId, includeAll))
+                .filter(accessControl.readFilter())
                 .must(m -> m.term(t -> t.field("parentDocId").value(parentDocId)))));
         try {
             SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
@@ -147,10 +144,8 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
 
     @Override
     public void deleteDocument(String parentDocId, String userId, boolean includeAll) {
-        RagDocumentView view = document(parentDocId, userId, includeAll);
-        if (!includeAll && !Objects.equals(view.ownerUserId(), userId)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能删除自己上传的知识库文档");
-        }
+        RagDocumentView view = document(parentDocId);
+        accessControl.assertCanModify(view.ownerUserId(), userId, includeAll);
         try {
             esClient.deleteByQuery(d -> d
                     .index(rrfProperties.getIndexName())
@@ -163,12 +158,12 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     }
 
     @Override
-    public RagModuleStatsView stats(String userId, boolean includeAll) {
-        long chunks = count(wildcardQuery(userId, includeAll, null), -1);
-        long documents = count(wildcardQuery(userId, includeAll, null), 0);
+    public RagModuleStatsView stats() {
+        long chunks = count(wildcardQuery(null), -1);
+        long documents = count(wildcardQuery(null), 0);
         Map<String, Long> documentsByType = new LinkedHashMap<>();
-        documentsByType.put("wiki", count(wildcardQuery(userId, includeAll, "wiki"), 0));
-        documentsByType.put("upload", count(wildcardQuery(userId, includeAll, "upload"), 0));
+        documentsByType.put("wiki", count(wildcardQuery("wiki"), 0));
+        documentsByType.put("upload", count(wildcardQuery("upload"), 0));
         WikiSyncStatusView sync = wikiSyncService.status();
         return new RagModuleStatsView(
                 rrfProperties.getIndexName(),
@@ -203,9 +198,8 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
         }
     }
 
-    private Query listQuery(
-            String keyword, String docType, String userId, boolean includeAll) {
-        Query access = accessControl.visibilityFilter(userId, includeAll);
+    private Query listQuery(String keyword, String docType) {
+        Query access = accessControl.readFilter();
         return Query.of(q -> q.bool(b -> {
             b.filter(access);
             if (docType != null && !docType.isBlank()) {
@@ -220,8 +214,8 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
         }));
     }
 
-    private Query wildcardQuery(String userId, boolean includeAll, String docType) {
-        Query access = accessControl.visibilityFilter(userId, includeAll);
+    private Query wildcardQuery(String docType) {
+        Query access = accessControl.readFilter();
         if (docType == null || docType.isBlank()) {
             return access;
         }

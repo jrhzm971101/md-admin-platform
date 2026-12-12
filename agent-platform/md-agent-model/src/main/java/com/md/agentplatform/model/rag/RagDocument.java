@@ -36,7 +36,7 @@ public class RagDocument {
     private String syncRunId;
     private Long ingestedAt;
 
-    /** 用户权限过滤字段；为空表示由 visibility 决定。 */
+    /** 来源侧可见性元数据；当前平台读取链路对所有已认证用户共享知识。 */
     private List<String> allowedUserKeys;
     private List<String> allowedGroupNames;
 

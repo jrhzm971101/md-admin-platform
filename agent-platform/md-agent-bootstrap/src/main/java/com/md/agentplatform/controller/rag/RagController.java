@@ -87,40 +87,31 @@ public class RagController {
 
     @GetMapping("/stats")
     @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
-    public Mono<RagModuleStatsView> stats(@AuthenticationPrincipal Jwt jwt) {
-        return blocking(() -> documents.stats(
-                userId(jwt), authorization.isSuperAdmin(jwt)));
+    public Mono<RagModuleStatsView> stats() {
+        return blocking(documents::stats);
     }
 
     @GetMapping("/documents")
     @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
     public Mono<PageResult<RagDocumentView>> documents(
-            @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String docType,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         return blocking(() -> documents.listDocuments(
-                keyword, docType, userId(jwt), authorization.isSuperAdmin(jwt),
-                page, size));
+                keyword, docType, page, size));
     }
 
     @GetMapping("/documents/{documentId}")
     @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
-    public Mono<RagDocumentView> document(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String documentId) {
-        return blocking(() -> documents.document(
-                documentId, userId(jwt), authorization.isSuperAdmin(jwt)));
+    public Mono<RagDocumentView> document(@PathVariable String documentId) {
+        return blocking(() -> documents.document(documentId));
     }
 
     @GetMapping("/documents/{documentId}/chunks")
     @PreAuthorize("hasAnyAuthority('agent:use', 'ROLE_SUPER_ADMIN')")
-    public Mono<List<RagChunkView>> chunks(
-            @AuthenticationPrincipal Jwt jwt,
-            @PathVariable String documentId) {
-        return blocking(() -> documents.chunks(
-                documentId, userId(jwt), authorization.isSuperAdmin(jwt)));
+    public Mono<List<RagChunkView>> chunks(@PathVariable String documentId) {
+        return blocking(() -> documents.chunks(documentId));
     }
 
     @PostMapping(value = "/documents/upload",

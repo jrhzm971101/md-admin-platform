@@ -7,14 +7,17 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 - 页面入口：`/api/rag/**`，负责文档管理、上传、检索、模块概览和 Wiki 同步。
 - Agent 工具：`intelligent-retrieval`、`rag-document-processing`、`wiki-sync`。
 
-两类入口共享权限过滤、ES 写入和 RRF 检索实现。
+两类入口共享全量知识读取条件、ES 写入和 RRF 检索实现。
 
 ## 用户身份
 
 - Agent 工具从 `RuntimeContext.getUserId()` 直接获取用户，不再手工向上下文写入 `UserContext`。
 - 页面接口从认证后的 JWT 获取用户。
-- 上传文档写入 `ownerUserId`、`visibility=PRIVATE`、`allowedUserKeys=[当前用户]`。
+- 上传文档写入 `ownerUserId`，用于标记维护责任；新文档默认 `visibility=PUBLIC`。
 - Wiki 页面默认 `visibility=PUBLIC`，可通过 `confluence.visibility` 调整。
+- 列表、详情、切片、统计、页面检索、知识问答和 Agent 检索均读取全量知识库，
+  不再按上传用户隔离。
+- 删除仍按 `ownerUserId` 校验，普通用户只能维护自己上传的文档；超级管理员可以维护全部。
 
 ## 页面 API
 
@@ -62,7 +65,8 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 - 父文档 ID：`parentDocId`，页面列表按该字段折叠，避免把 chunk 当成文档。
 - 上传文档 ID：`upload_<user+source hash>`。
 - Wiki 页面 ID：`wiki_<confluenceId>`。
-- 权限字段：`visibility`、`allowedUserKeys`、`allowedGroupNames`。
+- 权限字段：`visibility`、`allowedUserKeys`、`allowedGroupNames` 保留为来源元数据；
+  当前读取链路不据此裁剪知识。
 - 每次写批次带 `syncRunId`，新 chunk 写入成功后才清理同一父文档的旧 chunk。
 
 ## 文本清洗
@@ -88,6 +92,3 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 agent-platform/md-agent-bootstrap/src/main/resources/db/rag-schema.sql
 agent-platform/md-agent-server/src/main/resources/es/doc-vector-mapping.json
 ```
-
-全量重建索引并确认所有文档都有权限字段后，将
-`retrieval.legacy-documents-public` 设为 `false`，避免无权限字段的历史数据继续被公开访问。

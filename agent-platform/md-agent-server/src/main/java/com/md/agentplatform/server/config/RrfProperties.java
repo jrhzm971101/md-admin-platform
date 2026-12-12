@@ -18,11 +18,6 @@ public class RrfProperties {
     private int knnK = 20;
     /** 同一父文档最多返回的 chunk 数，避免摘要稀疏向量造成单文档霸榜。 */
     private int maxChunksPerDocument = 2;
-    /**
-     * 兼容早期没有 allowedUserKeys 字段的数据。
-     * 全量重建索引并确认所有文档写入权限字段后，应关闭此项。
-     */
-    private boolean legacyDocumentsPublic = true;
 
     public String getIndexName() { return indexName; }
     public void setIndexName(String indexName) { this.indexName = indexName; }
@@ -47,8 +42,4 @@ public class RrfProperties {
         this.maxChunksPerDocument = Math.max(1, maxChunksPerDocument);
     }
 
-    public boolean isLegacyDocumentsPublic() { return legacyDocumentsPublic; }
-    public void setLegacyDocumentsPublic(boolean legacyDocumentsPublic) {
-        this.legacyDocumentsPublic = legacyDocumentsPublic;
-    }
 }

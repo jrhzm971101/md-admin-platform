@@ -26,7 +26,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * BM25 + 稀疏向量 + 稠密 kNN 的三路召回，并手写 RRF 融合。
  *
- * <p>用户身份由 Agent 的 RuntimeContext 或页面 JWT 提供，三路查询都带同一权限过滤器。
+ * <p>用户身份由 Agent 的 RuntimeContext 或页面 JWT 提供；三路召回共享全量知识库。
  */
 @Service
 public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalService {
@@ -107,7 +107,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                     .index(rrf.getIndexName())
                     .size(rrf.getRrfWindow())
                     .query(q -> q.bool(b -> b
-                            .filter(accessControl.visibilityFilter(userId, false))
+                            .filter(accessControl.readFilter())
                             .must(m -> m.multiMatch(mm -> mm
                                     .fields("title^2", "content", "summary")
                                     .query(query))))),
@@ -129,7 +129,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                     .index(rrf.getIndexName())
                     .size(rrf.getRrfWindow())
                     .query(q -> q.bool(b -> b
-                            .filter(accessControl.visibilityFilter(userId, false))
+                            .filter(accessControl.readFilter())
                             .must(m -> m.sparseVector(sv -> sv
                                     .field("summarySparse")
                                     .queryVector(sparseEmbeddings))))),
@@ -152,7 +152,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                             .field("contentDense")
                             .k(rrf.getKnnK())
                             .numCandidates(rrf.getKnnCandidates())
-                            .filter(accessControl.visibilityFilter(userId, false))
+                            .filter(accessControl.readFilter())
                             .queryVector(Arrays.asList(denseEmbeddings))),
                     ElasticDocRsp.class);
             return response.hits().hits();

@@ -15,16 +15,14 @@ public interface RagKnowledgeAdminService {
     PageResult<RagDocumentView> listDocuments(
             String keyword,
             String docType,
-            String userId,
-            boolean includeAll,
             int page,
             int size);
 
-    RagDocumentView document(String parentDocId, String userId, boolean includeAll);
+    RagDocumentView document(String parentDocId);
 
-    List<RagChunkView> chunks(String parentDocId, String userId, boolean includeAll);
+    List<RagChunkView> chunks(String parentDocId);
 
     void deleteDocument(String parentDocId, String userId, boolean includeAll);
 
-    RagModuleStatsView stats(String userId, boolean includeAll);
+    RagModuleStatsView stats();
 }
