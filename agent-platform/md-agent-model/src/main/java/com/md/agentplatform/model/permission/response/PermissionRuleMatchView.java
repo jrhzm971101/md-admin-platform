@@ -5,6 +5,7 @@ public record PermissionRuleMatchView(
         String ruleKey,
         String displayName,
         String behavior,
+        String approvalMode,
         String ruleContent,
         String matchSource) {
 }

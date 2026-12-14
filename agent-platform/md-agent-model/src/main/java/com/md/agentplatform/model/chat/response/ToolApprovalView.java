@@ -1,5 +1,7 @@
 package com.md.agentplatform.model.chat.response;
 
+import com.md.agentplatform.model.chat.model.ApprovalMode;
+
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +16,7 @@ public record ToolApprovalView(
         String agentId,
         String sessionId,
         String userId,
+        ApprovalMode approvalMode,
         String runId,
         String replyId,
         List<Map<String, Object>> tools,

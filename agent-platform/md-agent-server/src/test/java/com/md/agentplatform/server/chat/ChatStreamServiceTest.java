@@ -4,6 +4,7 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 
@@ -283,6 +284,7 @@ class ChatStreamServiceTest {
                 .collectList()
                 .block();
         String confirmationId = String.valueOf(first.get(1).data().get("confirmationId"));
+        assertTrue(service.pendingApprovals().isEmpty(), "SELF 工单不应进入管理员审批列表");
 
         List<ChatStreamEvent> resumed = service.confirm(
                 AGENT,
@@ -329,7 +331,11 @@ class ChatStreamServiceTest {
                 return Flux.just(new TextBlockDeltaEvent("r-admin", "b-admin", "审批后继续执行"));
             }
         };
-        ChatStreamService service = new ChatStreamService(manager);
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ApprovalPolicyResolver policyResolver = mock(ApprovalPolicyResolver.class);
+        when(policyResolver.resolve(org.mockito.ArgumentMatchers.eq(AGENT),
+                org.mockito.ArgumentMatchers.anyList())).thenReturn(ApprovalMode.ADMIN);
+        ChatStreamService service = new ChatStreamService(manager, store, null, policyResolver);
         List<ChatStreamEvent> first = service.chat(
                 AGENT, "危险操作", "session-admin", "applicant")
                 .collectList()
@@ -352,6 +358,41 @@ class ChatStreamServiceTest {
         assertEquals(0, service.pendingApprovals().size());
         assertTrue(resumeInput.get().get(0).getMetadata()
                 .containsKey(Msg.METADATA_CONFIRM_RESULTS));
+    }
+
+    @Test
+    void adminRequiredTicketRejectsSelfConfirmationWithoutConsumingIt() {
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "call-delete", "delete_data", Map.of("environment", "prod"));
+        PendingConfirmation pending = store.create(
+                AGENT,
+                "session-admin-required",
+                "liuwei",
+                ApprovalMode.ADMIN,
+                "run-1",
+                "reply-1",
+                List.of(toolCall));
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager, store);
+
+        ApprovalAuthorizationException error = assertThrows(
+                ApprovalAuthorizationException.class,
+                () -> service.confirm(
+                        AGENT,
+                        pending.confirmationId(),
+                        "session-admin-required",
+                        "liuwei",
+                        List.of(new ToolConfirmationDecision("call-delete", true, false))));
+
+        assertEquals("ADMIN_APPROVAL_REQUIRED", error.code());
+        assertEquals(1, service.pendingApprovals().size());
+        assertEquals(ApprovalMode.ADMIN, service.pendingApprovals().get(0).approvalMode());
     }
 
     /** 思考增量与答案走不同的帧：页面上两者的展示位不同，混在一起就没法分开渲染。 */

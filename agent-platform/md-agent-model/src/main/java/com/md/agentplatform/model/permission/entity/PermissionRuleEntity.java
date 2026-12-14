@@ -27,6 +27,9 @@ public class PermissionRuleEntity {
     /** ALLOW | ASK | DENY。 */
     private String behavior;
 
+    /** ASK 规则的处理人：SELF | ADMIN。 */
+    private String approvalMode;
+
     /** 参数匹配表达式；ToolGroup 级规则必须为 null。 */
     private String ruleContent;
 

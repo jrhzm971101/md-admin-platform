@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
     `user_id`         VARCHAR(255) NOT NULL COMMENT '原申请人',
     `session_id`      VARCHAR(255) NOT NULL COMMENT '原会话',
     `reply_id`        VARCHAR(128) NOT NULL COMMENT '框架 reply id',
+    `approval_mode`   VARCHAR(32)  NOT NULL DEFAULT 'SELF' COMMENT '工单固化审批人范围',
     `tool_calls_json` JSON         NOT NULL COMMENT 'ToolUseBlock 原始参数快照',
     `status`          VARCHAR(16)  NOT NULL COMMENT 'PENDING | CONSUMED | EXPIRED',
     `created_at_ms`   BIGINT       NOT NULL,

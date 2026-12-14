@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.chat;
 
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import io.agentscope.core.message.ToolUseBlock;
 
 import java.time.Duration;
@@ -20,11 +21,14 @@ public interface PendingConfirmationStore {
             String agentId,
             String sessionId,
             String userId,
+            ApprovalMode approvalMode,
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls);
 
     List<PendingConfirmation> list();
+
+    PendingConfirmation get(String confirmationId);
 
     PendingConfirmation take(
             String confirmationId,
@@ -49,6 +53,7 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             String agentId,
             String sessionId,
             String userId,
+            ApprovalMode approvalMode,
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls) {
@@ -58,7 +63,7 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
         Duration ttl = new com.md.agentplatform.server.config.PlatformRuntimeProperties()
                 .getChat().getPendingConfirmationTtl();
         PendingConfirmation confirmation = new PendingConfirmation(
-                id, agentId, sessionId, userId, runId, replyId,
+                id, agentId, sessionId, userId, approvalMode, runId, replyId,
                 List.copyOf(toolCalls), now, now + ttl.toMillis());
         pending.put(id, confirmation);
         return confirmation;
@@ -70,6 +75,12 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
         return pending.values().stream()
                 .sorted(Comparator.comparingLong(PendingConfirmation::createdAtMs))
                 .toList();
+    }
+
+    @Override
+    public PendingConfirmation get(String confirmationId) {
+        purgeExpired();
+        return require(confirmationId, "确认请求不存在、已处理或已过期");
     }
 
     @Override

@@ -10,6 +10,7 @@ public record PermissionRuleUpsert(
         String displayName,
         String description,
         String behavior,
+        String approvalMode,
         String ruleContent,
         Boolean enabled,
         List<PermissionRuleTargetRef> targets) {

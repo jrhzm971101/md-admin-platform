@@ -9,6 +9,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
+import com.md.agentplatform.server.chat.ApprovalAuthorizationException;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -141,6 +142,8 @@ public class AgentChatController {
                     request.sessionId(),
                     effectiveUser,
                     request.decisions())));
+        } catch (ApprovalAuthorizationException e) {
+            return Mono.just(error(HttpStatus.FORBIDDEN, e.getMessage()));
         } catch (IllegalArgumentException e) {
             return Mono.just(error(HttpStatus.BAD_REQUEST, e.getMessage()));
         }

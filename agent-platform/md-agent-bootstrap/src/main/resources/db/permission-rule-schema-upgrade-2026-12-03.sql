@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS `md_permission_rule`
     `display_name`  VARCHAR(255) NOT NULL,
     `description`   VARCHAR(1024)         DEFAULT NULL,
     `behavior`      VARCHAR(16)  NOT NULL,
+    `approval_mode` VARCHAR(32)  NOT NULL DEFAULT 'SELF',
     `rule_content`  TEXT                  DEFAULT NULL,
     `enabled`       TINYINT(1)   NOT NULL DEFAULT 1,
     `version`       INT          NOT NULL DEFAULT 1,

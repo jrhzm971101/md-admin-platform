@@ -2,6 +2,7 @@ package com.md.agentplatform.server.chat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.chat.entity.AgentConfirmationEntity;
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import io.agentscope.core.message.ToolCallState;
 import io.agentscope.core.message.ToolUseBlock;
 import org.junit.jupiter.api.Test;
@@ -34,10 +35,12 @@ class MyBatisPendingConfirmationStoreTest {
         ToolUseBlock call = new ToolUseBlock("call-1", "delete_pod", Map.of("name", "pod-a"));
 
         PendingConfirmation created = store.create(
-                "agent", "session", "user", "run-1", "reply-1", List.of(call));
+                "agent", "session", "user", ApprovalMode.ADMIN,
+                "run-1", "reply-1", List.of(call));
 
         assertEquals("run-1", created.runId());
         assertEquals("reply-1", created.replyId());
+        assertEquals(ApprovalMode.ADMIN, created.approvalMode());
         assertEquals("delete_pod", created.toolCalls().get(0).getName());
 
         ArgumentCaptor<AgentConfirmationEntity> row = ArgumentCaptor.forClass(AgentConfirmationEntity.class);
@@ -45,6 +48,7 @@ class MyBatisPendingConfirmationStoreTest {
         assertEquals("PENDING", row.getValue().getStatus());
         assertEquals("run-1", row.getValue().getRunId());
         assertEquals("agent", row.getValue().getAgentName());
+        assertEquals("ADMIN", row.getValue().getApprovalMode());
         assertEquals("call-1", codec.decode(row.getValue().getToolCallsJson()).get(0).getId());
     }
 
@@ -117,6 +121,7 @@ class MyBatisPendingConfirmationStoreTest {
         row.setUserId("user");
         row.setSessionId("session");
         row.setReplyId("reply-1");
+        row.setApprovalMode("SELF");
         row.setToolCallsJson(codec.encode(List.of(new ToolUseBlock(
                 "call-1", "delete_pod", Map.of("name", "pod-a"), null, Map.of(),
                 ToolCallState.ASKING))));

@@ -21,6 +21,7 @@ public class AgentConfirmationEntity {
     private String userId;
     private String sessionId;
     private String replyId;
+    private String approvalMode;
     private String toolCallsJson;
     private String status;
     private Long createdAtMs;

@@ -1,5 +1,7 @@
 package com.md.agentplatform.model.chat.response;
 
+import com.md.agentplatform.model.chat.model.ApprovalMode;
+
 import com.md.agentplatform.model.alert.request.Text;
 
 
@@ -122,12 +124,15 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
             String confirmationId,
             String replyId,
             List<Map<String, Object>> tools,
-            long expiresAtMs) {
+            long expiresAtMs,
+            ApprovalMode approvalMode) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("confirmationId", confirmationId);
         data.put("replyId", replyId);
         data.put("tools", tools);
         data.put("expiresAtMs", expiresAtMs);
+        data.put("approvalMode", approvalMode == null
+                ? ApprovalMode.SELF.name() : approvalMode.name());
         return new ChatStreamEvent(TYPE_CONFIRM, data);
     }
 

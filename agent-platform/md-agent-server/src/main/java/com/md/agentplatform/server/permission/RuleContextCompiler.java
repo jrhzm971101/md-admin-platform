@@ -254,6 +254,7 @@ public class RuleContextCompiler {
                     rule.ruleKey(),
                     rule.displayName(),
                     rule.behavior(),
+                    rule.approvalMode(),
                     rule.ruleContent(),
                     source);
         }

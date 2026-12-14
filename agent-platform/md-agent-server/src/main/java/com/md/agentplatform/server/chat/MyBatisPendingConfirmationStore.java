@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.chat;
 
 import com.md.agentplatform.model.chat.entity.AgentConfirmationEntity;
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import io.agentscope.core.message.ToolUseBlock;
 import org.springframework.stereotype.Component;
@@ -46,6 +47,7 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
             String agentId,
             String sessionId,
             String userId,
+            ApprovalMode approvalMode,
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls) {
@@ -55,6 +57,7 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         entity.setConfirmationId(id);
         entity.setAgentName(agentId);
         entity.setUserId(userId);
+        entity.setApprovalMode(approvalMode.name());
         entity.setSessionId(sessionId);
         entity.setRunId(runId);
         entity.setReplyId(replyId);
@@ -73,6 +76,11 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         long now = System.currentTimeMillis();
         mapper.expireAll(now);
         return mapper.findPending(now).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public PendingConfirmation get(String confirmationId) {
+        return toDomain(require(confirmationId, "确认请求不存在、已处理或已过期"));
     }
 
     @Override
@@ -138,6 +146,7 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
                 entity.getAgentName(),
                 entity.getSessionId(),
                 entity.getUserId(),
+                ApprovalMode.from(entity.getApprovalMode()),
                 entity.getRunId(),
                 entity.getReplyId(),
                 codec.decode(entity.getToolCallsJson()),

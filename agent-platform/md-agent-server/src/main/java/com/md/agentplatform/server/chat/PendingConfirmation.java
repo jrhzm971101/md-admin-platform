@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.chat;
 
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import io.agentscope.core.message.ToolUseBlock;
 
 import java.util.List;
@@ -10,6 +11,7 @@ public record PendingConfirmation(
         String agentId,
         String sessionId,
         String userId,
+        ApprovalMode approvalMode,
         String runId,
         String replyId,
         List<ToolUseBlock> toolCalls,

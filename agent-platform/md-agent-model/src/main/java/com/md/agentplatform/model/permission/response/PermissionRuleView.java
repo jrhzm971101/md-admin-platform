@@ -10,6 +10,7 @@ public record PermissionRuleView(
         String displayName,
         String description,
         String behavior,
+        String approvalMode,
         String ruleContent,
         boolean enabled,
         int version,

@@ -4,6 +4,7 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
@@ -85,24 +86,34 @@ public class ChatStreamService {
     private final AgentManager agentManager;
     private final PendingConfirmationStore confirmationStore;
     private final AgentRunExecutionStore executionStore;
+    private final ApprovalPolicyResolver approvalPolicyResolver;
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
-        this(agentManager, PendingConfirmationStore.inMemory(), null);
+        this(agentManager, PendingConfirmationStore.inMemory(), null, null);
     }
 
     public ChatStreamService(AgentManager agentManager, PendingConfirmationStore confirmationStore) {
-        this(agentManager, confirmationStore, null);
+        this(agentManager, confirmationStore, null, null);
+    }
+
+    public ChatStreamService(
+            AgentManager agentManager,
+            PendingConfirmationStore confirmationStore,
+            AgentRunExecutionStore executionStore) {
+        this(agentManager, confirmationStore, executionStore, null);
     }
 
     @Autowired
     public ChatStreamService(
             AgentManager agentManager,
             PendingConfirmationStore confirmationStore,
-            AgentRunExecutionStore executionStore) {
+            AgentRunExecutionStore executionStore,
+            ApprovalPolicyResolver approvalPolicyResolver) {
         this.agentManager = agentManager;
         this.confirmationStore = confirmationStore;
         this.executionStore = executionStore;
+        this.approvalPolicyResolver = approvalPolicyResolver;
     }
 
     /** agent 是否已装配。控制器要在开始写响应体之前用它决定 404。 */
@@ -175,6 +186,11 @@ public class ChatStreamService {
         }
         String sessionId = resolveSessionId(requestedSessionId);
         String userId = resolveUserId(requestedUserId);
+        PendingConfirmation current = confirmationStore.get(confirmationId);
+        validatePending(current, agentId, sessionId, userId);
+        if (!current.approvalMode().allowsSelf()) {
+            throw ApprovalAuthorizationException.adminRequired();
+        }
         PendingConfirmation pending = confirmationStore.take(
                 confirmationId, agentId, sessionId, userId);
         return resume(pending, decisions, true, "current user");
@@ -183,11 +199,13 @@ public class ChatStreamService {
     /** 审批中心列表；只返回未过期、尚未消费的确认请求。 */
     public List<ToolApprovalView> pendingApprovals() {
         return confirmationStore.list().stream()
+                .filter(pending -> pending.approvalMode().allowsAdmin())
                 .map(pending -> new ToolApprovalView(
                         pending.confirmationId(),
                         pending.agentId(),
                         pending.sessionId(),
                         pending.userId(),
+                        pending.approvalMode(),
                         pending.runId(),
                         pending.replyId(),
                         confirmationTools(pending.toolCalls()),
@@ -206,6 +224,10 @@ public class ChatStreamService {
             String confirmationId,
             List<ToolConfirmationDecision> decisions,
             String approver) {
+        PendingConfirmation current = confirmationStore.get(confirmationId);
+        if (!current.approvalMode().allowsAdmin()) {
+            throw ApprovalAuthorizationException.selfApprovalOnly();
+        }
         PendingConfirmation pending = confirmationStore.takeForApproval(confirmationId);
         String actor = approver == null || approver.isBlank() ? "approver" : approver.trim();
         return resume(pending, decisions, false, actor);
@@ -272,6 +294,18 @@ public class ChatStreamService {
                 AgentTraceRun.SOURCE_CONSOLE);
     }
 
+    private static void validatePending(
+            PendingConfirmation pending,
+            String agentId,
+            String sessionId,
+            String userId) {
+        if (!pending.agentId().equals(agentId)
+                || !pending.sessionId().equals(sessionId)
+                || !pending.userId().equals(userId)) {
+            throw new IllegalArgumentException("确认请求与当前 Agent、会话或用户不匹配");
+        }
+    }
+
     private Flux<ChatStreamEvent> execute(
             String agentId,
             List<Msg> msgs,
@@ -320,10 +354,15 @@ public class ChatStreamService {
                             return;
                         }
                         if (event instanceof RequireUserConfirmEvent confirm) {
+                            ApprovalMode approvalMode = approvalPolicyResolver == null
+                                    ? ApprovalMode.SELF
+                                    : approvalPolicyResolver.resolve(
+                                            agentId, confirm.getToolCalls());
                             PendingConfirmation pending = confirmationStore.create(
                                     agentId,
                                     sessionId,
                                     userId,
+                                    approvalMode,
                                     runId,
                                     confirm.getReplyId(),
                                     confirm.getToolCalls());
@@ -332,7 +371,8 @@ public class ChatStreamService {
                                     pending.confirmationId(),
                                     pending.replyId(),
                                     confirmationTools(pending.toolCalls()),
-                                    pending.expiresAtMs()));
+                                    pending.expiresAtMs(),
+                                    pending.approvalMode()));
                             return;
                         }
                         if (event instanceof AgentResultEvent result) {

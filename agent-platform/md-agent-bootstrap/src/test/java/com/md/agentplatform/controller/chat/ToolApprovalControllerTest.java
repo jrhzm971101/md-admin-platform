@@ -4,7 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.chat.request.ApprovalDecisionRequest;
 import com.md.agentplatform.model.chat.request.ApprovalToolDecision;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.chat.ApprovalPolicyResolver;
+import com.md.agentplatform.server.chat.PendingConfirmationStore;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import io.agentscope.core.agent.RuntimeContext;
@@ -61,7 +64,10 @@ class ToolApprovalControllerTest {
             }
         };
 
-        ChatStreamService service = new ChatStreamService(manager);
+        ApprovalPolicyResolver policyResolver = mock(ApprovalPolicyResolver.class);
+        when(policyResolver.resolve(eq(AGENT), anyList())).thenReturn(ApprovalMode.ADMIN);
+        ChatStreamService service = new ChatStreamService(
+                manager, PendingConfirmationStore.inMemory(), null, policyResolver);
         List<ChatStreamEvent> waiting = service.chat(
                 AGENT, "执行危险操作", "session-e2e", "ordinary-user")
                 .collectList()

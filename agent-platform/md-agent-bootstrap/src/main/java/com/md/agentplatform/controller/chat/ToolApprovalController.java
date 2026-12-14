@@ -2,6 +2,7 @@ package com.md.agentplatform.controller.chat;
 
 import com.md.agentplatform.model.chat.request.ApprovalDecisionRequest;
 import com.md.agentplatform.server.chat.ChatStreamService;
+import com.md.agentplatform.server.chat.ApprovalAuthorizationException;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -63,6 +64,8 @@ public class ToolApprovalController {
         try {
             return ResponseEntity.ok(chatController.streamFrames(
                     chatService.decideApproval(confirmationId, decisions, actor)));
+        } catch (ApprovalAuthorizationException e) {
+            return error(HttpStatus.FORBIDDEN, e.getMessage());
         } catch (IllegalArgumentException e) {
             return error(HttpStatus.BAD_REQUEST, e.getMessage());
         }

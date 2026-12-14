@@ -97,6 +97,7 @@ class RuleContextCompilerTest {
                 key,
                 null,
                 behavior,
+                "ASK".equals(behavior) ? "SELF" : null,
                 content,
                 true,
                 1,

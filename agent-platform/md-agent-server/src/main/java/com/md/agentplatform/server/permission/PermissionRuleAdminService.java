@@ -43,6 +43,7 @@ public class PermissionRuleAdminService {
     private static final Logger log = LoggerFactory.getLogger(PermissionRuleAdminService.class);
     private static final Pattern RULE_KEY = Pattern.compile("[A-Za-z0-9_-]{1,128}");
     private static final Set<String> BEHAVIORS = Set.of("ALLOW", "ASK", "DENY");
+    private static final Set<String> APPROVAL_MODES = Set.of("SELF", "ADMIN");
     private static final String TARGET_TOOL = "TOOL";
     private static final String TARGET_TOOL_GROUP = "TOOL_GROUP";
     private static final Set<String> TARGET_TYPES = Set.of(TARGET_TOOL, TARGET_TOOL_GROUP);
@@ -133,6 +134,7 @@ public class PermissionRuleAdminService {
         rule.setDisplayName(normalized.displayName());
         rule.setDescription(normalized.description());
         rule.setBehavior(normalized.behavior());
+        rule.setApprovalMode(normalized.approvalMode());
         rule.setRuleContent(normalized.ruleContent());
         rule.setEnabled(normalized.enabled());
         rule.setVersion(1);
@@ -142,8 +144,9 @@ public class PermissionRuleAdminService {
         rule.setUpdatedBy(actor);
         ruleMapper.insert(rule);
         replaceTargets(normalized.ruleKey(), normalized.targets());
-        log.info("[PermissionRule] 新建 {} behavior={} targetCount={} operator={}",
-                normalized.ruleKey(), normalized.behavior(), normalized.targets().size(), actor);
+        log.info("[PermissionRule] 新建 {} behavior={} approvalMode={} targetCount={} operator={}",
+                normalized.ruleKey(), normalized.behavior(), normalized.approvalMode(),
+                normalized.targets().size(), actor);
         return true;
     }
 
@@ -159,6 +162,7 @@ public class PermissionRuleAdminService {
         current.setDisplayName(normalized.displayName());
         current.setDescription(normalized.description());
         current.setBehavior(normalized.behavior());
+        current.setApprovalMode(normalized.approvalMode());
         current.setRuleContent(normalized.ruleContent());
         current.setEnabled(normalized.enabled());
         current.setVersion(current.getVersion() == null ? 2 : current.getVersion() + 1);
@@ -166,8 +170,9 @@ public class PermissionRuleAdminService {
         current.setUpdatedBy(actor(operator));
         ruleMapper.updateById(current);
         replaceTargets(key, normalized.targets());
-        log.info("[PermissionRule] 保存 {} behavior={} targetCount={} operator={}",
-                key, normalized.behavior(), normalized.targets().size(), actor(operator));
+        log.info("[PermissionRule] 保存 {} behavior={} approvalMode={} targetCount={} operator={}",
+                key, normalized.behavior(), normalized.approvalMode(),
+                normalized.targets().size(), actor(operator));
         return true;
     }
 
@@ -199,6 +204,13 @@ public class PermissionRuleAdminService {
         if (behavior == null) {
             problems.add("behavior 只能是 ALLOW、ASK 或 DENY");
         }
+        String approvalMode = null;
+        if ("ASK".equals(behavior)) {
+            approvalMode = normalizeApprovalMode(input.approvalMode());
+            if (approvalMode == null) {
+                problems.add("ASK 规则的 approval-mode 只能是 SELF 或 ADMIN");
+            }
+        }
         List<PermissionRuleTargetEntity> targets = normalizeTargets(input.targets(), problems);
         String ruleContent = trim(input.ruleContent());
         boolean hasGroupTarget = targets.stream()
@@ -220,6 +232,7 @@ public class PermissionRuleAdminService {
                 displayName,
                 trim(input.description()),
                 behavior,
+                approvalMode,
                 ruleContent,
                 input.enabled() == null || input.enabled(),
                 targets);
@@ -302,6 +315,7 @@ public class PermissionRuleAdminService {
                 rule.getDisplayName(),
                 rule.getDescription(),
                 rule.getBehavior(),
+                rule.getApprovalMode(),
                 rule.getRuleContent(),
                 Boolean.TRUE.equals(rule.getEnabled()),
                 rule.getVersion() == null ? 1 : rule.getVersion(),
@@ -326,6 +340,15 @@ public class PermissionRuleAdminService {
         return BEHAVIORS.contains(normalized) ? normalized : null;
     }
 
+    private static String normalizeApprovalMode(String raw) {
+        String value = trim(raw);
+        if (value == null) {
+            return "SELF";
+        }
+        String normalized = value.toUpperCase(Locale.ROOT);
+        return APPROVAL_MODES.contains(normalized) ? normalized : null;
+    }
+
     private static String normalizeTargetType(String raw) {
         String value = trim(raw);
         if (value == null) {
@@ -348,6 +371,7 @@ public class PermissionRuleAdminService {
             String displayName,
             String description,
             String behavior,
+            String approvalMode,
             String ruleContent,
             boolean enabled,
             List<PermissionRuleTargetEntity> targets) {

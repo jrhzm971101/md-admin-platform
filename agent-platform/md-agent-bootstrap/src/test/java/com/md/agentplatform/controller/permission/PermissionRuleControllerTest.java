@@ -91,6 +91,7 @@ class PermissionRuleControllerTest {
                 key,
                 null,
                 "ASK",
+                "SELF",
                 null,
                 true,
                 List.of(new PermissionRuleTargetRef("TOOL", "git-clone")));
@@ -104,6 +105,7 @@ class PermissionRuleControllerTest {
                 key,
                 null,
                 "ASK",
+                "SELF",
                 null,
                 true,
                 1,

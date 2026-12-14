@@ -115,6 +115,10 @@ DENY > ASK > Tool.checkPermissions > ALLOW > PermissionMode
 | RULE-02 | ALLOW 执行 | 用户调用包含 Tool A 的 Agent | 工具直接执行，不弹确认 |
 | RULE-03 | 新建 ASK 规则 | 将 Tool A 改成 ASK | 规则列表显示“需要确认” |
 | RULE-04 | ASK 挂起 | 用户执行 Tool A | 对话页显示“工具调用需要确认”，本轮进入等待状态 |
+| RULE-05 | 本人确认 ASK | Tool A 的 approvalMode 设为 SELF | 申请人可在对话页允许或拒绝 |
+| RULE-06 | 管理员 ASK | 危险数据删除的 approvalMode 设为 ADMIN | 对话页不允许申请人自行确认，只提示等待管理员 |
+| RULE-07 | 管理员处理 | 具备 approval:review 的用户打开工具审批 | 能看到 ADMIN 工单并恢复原会话执行 |
+| RULE-08 | 自助工单隔离 | 普通 SELF 工单挂起 | 管理员审批列表不展示该工单 |
 | RULE-05 | 新建 DENY 规则 | 将 Tool A 改成 DENY | 用户调用时被拒绝，不出现确认请求 |
 | RULE-06 | 停用规则 | 关闭规则状态后重新调用 | 规则不再生效 |
 | RULE-07 | 参数匹配 | 为规则填写 `ruleContent`，分别使用命中/不命中的工具参数 | 只有命中参数时应用该规则 |

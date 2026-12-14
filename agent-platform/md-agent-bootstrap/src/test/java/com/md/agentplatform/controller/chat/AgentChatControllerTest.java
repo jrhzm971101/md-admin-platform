@@ -268,7 +268,8 @@ class AgentChatControllerTest {
                 List.<Map<String, Object>>of(Map.of(
                         "toolCallId", "call-1",
                         "name", "delete_pod")),
-                System.currentTimeMillis() + 60_000));
+                System.currentTimeMillis() + 60_000,
+                com.md.agentplatform.model.chat.model.ApprovalMode.SELF));
 
         assertThat(frame.event()).isEqualTo("confirm");
         assertThat(frame.data()).contains("\"confirmationId\":\"cfm-1\"");
