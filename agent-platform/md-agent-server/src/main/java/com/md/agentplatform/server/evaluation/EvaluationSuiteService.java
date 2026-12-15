@@ -87,7 +87,9 @@ public class EvaluationSuiteService {
         row.setSuiteId("es-" + compactUuid());
         row.setVersion(1);
         row.setCreatedAtMs(System.currentTimeMillis());
-        row.setCreatedBy(actor(actor));
+        String operator = actor(actor);
+        row.setCreatedBy(operator);
+        row.setUpdatedBy(operator);
         apply(row, request, true);
         suiteMapper.insert(row);
         replaceMembers(row.getSuiteId(), validatedCaseIds(request.caseIds()));

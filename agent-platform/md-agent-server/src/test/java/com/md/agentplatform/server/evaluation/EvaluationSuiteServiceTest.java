@@ -13,6 +13,7 @@ import com.md.agentplatform.server.evaluation.mapper.EvaluationSuiteMapper;
 import com.md.agentplatform.server.evaluation.mapper.EvaluationSuiteRunMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
@@ -86,6 +87,10 @@ class EvaluationSuiteServiceTest {
                 .containsExactly("c2", "c1");
         assertThat(savedMembers).extracting(EvaluationSuiteCaseEntity::getSortOrder)
                 .containsExactly(0, 1);
+        var inserted = ArgumentCaptor.forClass(EvaluationSuiteEntity.class);
+        verify(suiteMapper).insert(inserted.capture());
+        assertThat(inserted.getValue().getCreatedBy()).isEqualTo("tester");
+        assertThat(inserted.getValue().getUpdatedBy()).isEqualTo("tester");
     }
 
     @Test
