@@ -72,6 +72,26 @@ for tool in git java curl; do
   fi
 done
 
+JDK_CANDIDATES=(
+  "${MD_JAVA_HOME:-}"
+  "${JAVA_HOME:-}"
+  "/usr/lib/jvm/java-21-openjdk-amd64"
+)
+JAVA_HOME=""
+for candidate in "${JDK_CANDIDATES[@]}"; do
+  if [[ -n "${candidate}" && -x "${candidate}/bin/javac" && -x "${candidate}/bin/java" ]]; then
+    if "${candidate}/bin/javac" -version 2>&1 | grep -q '^javac 21\.'; then
+      JAVA_HOME="${candidate}"
+      break
+    fi
+  fi
+done
+if [[ -z "${JAVA_HOME}" ]]; then
+  echo "未找到 Java 21 JDK（需要 javac）。请安装 openjdk-21-jdk-headless 或设置 MD_JAVA_HOME。" >&2
+  exit 1
+fi
+export JAVA_HOME
+
 mkdir -p "$(dirname "${SOURCE_DIR}")" "${BUILD_HOME}/logs" "${MAVEN_USER_HOME}"
 
 retry() {

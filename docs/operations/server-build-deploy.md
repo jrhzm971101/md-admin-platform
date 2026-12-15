@@ -9,7 +9,7 @@ Deployment。
 服务器需要：
 
 - Git
-- JDK 21
+- JDK 21（必须安装 JDK，而不是只有 JRE；Ubuntu 包为 `openjdk-21-jdk-headless`）
 - `curl`、`unzip`
 - `/apps/md-admin-platform` 可写
 - Kubernetes 和 containerd 权限
