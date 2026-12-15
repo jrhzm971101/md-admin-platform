@@ -1,0 +1,14 @@
+[Unit]
+Description=SSH tunnel from app server to middleware Nacos
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -N -T -i /etc/md-nacos-tunnel/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/md-nacos-tunnel/known_hosts -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 10.1.0.10:8848:127.0.0.1:8848 -L 10.1.0.10:9848:127.0.0.1:9848 -L 10.1.0.10:8080:127.0.0.1:8080 ubuntu@175.178.166.164
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

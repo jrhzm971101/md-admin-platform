@@ -3,7 +3,6 @@ kind: Kustomization
 resources:
   - 00-namespace-rbac.yaml
   - 05-otel-collector.yaml
-  - 10-nacos.yaml
   - 20-apps.yaml
   - 30-frontend.yaml
   - 31-frontend-ingress.yaml

@@ -12,10 +12,11 @@ memory and ephemeral-storage requests and limits.
 | Agent | `md-agent-platform:v20261212-r1` |
 | Personnel | `md-personnel-platform:v20261207` |
 | Frontend | `md-frontend:v20261212` |
-| Nacos | `md-nacos-runtime:v20261206`, a no-build tag over the cached Java 21 runtime, directly running `/apps/nacos` |
+| Nacos | 独立部署在中间件服务器，通过 `md-nacos.service` 运行；应用通过 `md-nacos-tunnel.service` 使用 `10.1.0.10:8848/9848/8080` |
 
-Nacos is not rebuilt. Its existing installation and embedded data remain under
-`/apps/nacos/nacos`.
+Nacos 不随 K3s 部署。中间件服务器上的安装目录为 `/apps/nacos/nacos`，
+配置备份位于 `/apps/nacos/backup`。`10-nacos.yaml` 仅保留作回滚备用，不在
+`kustomization.yaml` 中，常规部署不要应用它。
 
 ## Apply
 
@@ -27,7 +28,6 @@ kubectl apply -f 00-namespace-rbac.yaml
 kubectl -n md-admin-platform create secret generic md-platform-runtime-secret \
   --from-env-file=/apps/md-admin-platform/config/runtime.env \
   --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f 10-nacos.yaml
 kubectl apply -f 20-apps.yaml
 kubectl apply -f 30-frontend.yaml
 ```
@@ -43,7 +43,9 @@ Build or refresh the five business/frontend images with:
 ```bash
 kubectl -n md-admin-platform get pod,svc,pvc
 kubectl -n md-admin-platform top pod
-kubectl -n md-admin-platform rollout status deploy/nacos
+kubectl -n md-admin-platform get deploy nacos
+systemctl status md-nacos-tunnel
+curl -fsS http://10.1.0.10:8848/nacos/actuator/health
 kubectl -n md-admin-platform rollout status deploy/md-iam
 kubectl -n md-admin-platform rollout status deploy/md-gateway
 kubectl -n md-admin-platform rollout status deploy/md-agent-platform

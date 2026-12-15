@@ -216,8 +216,9 @@ check_incluster_http "md-admin-platform" "md-iam" "iam" \
   "http://md-iam:9090/actuator/health"
 check_incluster_http "md-admin-platform" "md-agent-platform" "agent-platform" \
   "http://md-agent-platform:9091/agent-platform/actuator/health"
-check_incluster_http "md-admin-platform" "nacos" "nacos" \
-  "http://127.0.0.1:8848/nacos/"
+check_nodeport_http "nacos-health" "http://10.1.0.10:8848/nacos/actuator/health"
+check_nodeport_http "nacos-console" "http://127.0.0.1:30981/next/"
+check_tcp "nacos-grpc" "10.1.0.10" 9848
 
 section "RESULT"
 printf 'finished_at=%s\nwarnings=%s\nfailures=%s\n' \

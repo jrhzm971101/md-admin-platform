@@ -1,0 +1,24 @@
+[Unit]
+Description=MD Platform Nacos
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nacos
+Group=nacos
+WorkingDirectory=/apps/nacos/nacos
+Environment=JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+ExecStart=/usr/lib/jvm/java-21-openjdk-amd64/bin/java -Xms64m -Xmx256m -Xmn64m -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=96m -Dnacos.standalone=true -Dnacos.deployment.type=merged -Dnacos.inetutils.ip-address=10.1.0.13 -Dloader.path=/apps/nacos/nacos/plugins -Dnacos.home=/apps/nacos/nacos --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED -jar /apps/nacos/nacos/target/nacos-server.jar --nacos.core.auth.enabled=false --nacos.core.auth.admin.enabled=false --nacos.core.auth.console.enabled=false --spring.config.additional-location=file:/apps/nacos/nacos/conf/ --logging.config=/apps/nacos/nacos/conf/nacos-logback.xml --server.max-http-request-header-size=524288
+SuccessExitStatus=143
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+TasksMax=512
+MemoryHigh=704M
+MemoryMax=832M
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -57,7 +57,7 @@ spec:
             - name: SPRING_PROFILES_ACTIVE
               value: prod
             - name: NACOS_SERVER_ADDR
-              value: nacos:8848
+              value: 10.1.0.10:8848
             - name: NACOS_NAMESPACE
               value: ""
             - name: OTEL_TRACE_SAMPLE_RATE
@@ -167,7 +167,7 @@ spec:
             - name: SPRING_PROFILES_ACTIVE
               value: prod
             - name: NACOS_SERVER_ADDR
-              value: nacos:8848
+              value: 10.1.0.10:8848
             - name: NACOS_NAMESPACE
               value: ""
             - name: SERVER_PORT
@@ -288,7 +288,7 @@ spec:
             - name: NACOS_CONFIG_ENABLED
               value: "true"
             - name: NACOS_SERVER_ADDR
-              value: nacos:8848
+              value: 10.1.0.10:8848
             - name: MD_SECURITY_JWKS_URI
               value: http://md-iam:9090/auth/jwks
             - name: NACOS_NAMESPACE
@@ -420,7 +420,7 @@ spec:
             - name: NACOS_NS
               value: ""
             - name: NACOS_SERVER_ADDR
-              value: nacos:8848
+              value: 10.1.0.10:8848
             - name: MD_SECURITY_JWKS_URI
               value: http://md-iam:9090/auth/jwks
             - name: OTEL_TRACE_SAMPLE_RATE
