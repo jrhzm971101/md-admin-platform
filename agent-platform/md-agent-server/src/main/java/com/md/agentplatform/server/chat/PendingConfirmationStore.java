@@ -10,10 +10,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 待确认工具调用存储边界。
+ * 工具确认工单存储边界。
  *
- * <p>生产实现是 MySQL 工单表；同包内的内存实现只保留给手工构造
- * {@link ChatStreamService} 的单元测试使用，不作为 Spring Bean 注册。
+ * <p>生产实现是 MySQL 工单表；同包内的内存实现保留给单元测试。消费工单时同时写入
+ * 审批决定和 {@code SCHEDULED}，后续由恢复执行流程推进到终态。已处理工单不会被删除，
+ * 可通过 {@link #listHistory(int)} 查询。
  */
 public interface PendingConfirmationStore {
 
@@ -26,17 +27,38 @@ public interface PendingConfirmationStore {
             String replyId,
             List<ToolUseBlock> toolCalls);
 
+    /** 当前未过期的待处理工单，供运行时和待办数量使用。 */
     List<PendingConfirmation> list();
 
+    /** 最近的历史工单，包含待处理、已处理与已过期记录。 */
+    List<PendingConfirmation> listHistory(int limit);
+
+    /** 按审批人范围查询最近历史，避免自助确认记录挤占管理员审批历史的分页窗口。 */
+    List<PendingConfirmation> listHistory(ApprovalMode approvalMode, int limit);
+
+    /** 只返回仍处于待处理状态的工单；已处理或已过期时抛错。 */
     PendingConfirmation get(String confirmationId);
 
     PendingConfirmation take(
             String confirmationId,
             String agentId,
             String sessionId,
-            String userId);
+            String userId,
+            List<ToolConfirmationDecision> decisions,
+            String consumedBy,
+            String decisionNote);
 
-    PendingConfirmation takeForApproval(String confirmationId);
+    PendingConfirmation takeForApproval(
+            String confirmationId,
+            List<ToolConfirmationDecision> decisions,
+            String approver,
+            String decisionNote);
+
+    void markResumeRunning(String confirmationId);
+
+    void markResumeCompleted(String confirmationId, String resumeStatus);
+
+    void markResumeFailed(String confirmationId, String error);
 
     static PendingConfirmationStore inMemory() {
         return new InMemoryPendingConfirmationStore();
@@ -46,7 +68,7 @@ public interface PendingConfirmationStore {
 /** 仅用于服务层单测：不注册为 Bean，生产装配不会选中它。 */
 final class InMemoryPendingConfirmationStore implements PendingConfirmationStore {
 
-    private final ConcurrentHashMap<String, PendingConfirmation> pending = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PendingConfirmation> records = new ConcurrentHashMap<>();
 
     @Override
     public PendingConfirmation create(
@@ -57,30 +79,60 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls) {
-        purgeExpired();
+        expirePastDue();
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
         Duration ttl = new com.md.agentplatform.server.config.PlatformRuntimeProperties()
                 .getChat().getPendingConfirmationTtl();
         PendingConfirmation confirmation = new PendingConfirmation(
                 id, agentId, sessionId, userId, approvalMode, runId, replyId,
-                List.copyOf(toolCalls), now, now + ttl.toMillis());
-        pending.put(id, confirmation);
+                List.copyOf(toolCalls), now, now + ttl.toMillis(),
+                PendingConfirmation.STATUS_PENDING,
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                null,
+                PendingConfirmation.RESUME_NOT_STARTED,
+                null,
+                null,
+                null);
+        records.put(id, confirmation);
         return confirmation;
     }
 
     @Override
     public List<PendingConfirmation> list() {
-        purgeExpired();
-        return pending.values().stream()
+        expirePastDue();
+        return records.values().stream()
+                .filter(item -> PendingConfirmation.STATUS_PENDING.equals(item.status()))
                 .sorted(Comparator.comparingLong(PendingConfirmation::createdAtMs))
                 .toList();
     }
 
     @Override
+    public List<PendingConfirmation> listHistory(int limit) {
+        expirePastDue();
+        return records.values().stream()
+                .sorted(Comparator.comparingLong(PendingConfirmation::createdAtMs).reversed())
+                .limit(Math.max(1, Math.min(limit, 500)))
+                .toList();
+    }
+
+    @Override
+    public List<PendingConfirmation> listHistory(ApprovalMode approvalMode, int limit) {
+        expirePastDue();
+        return records.values().stream()
+                .filter(item -> item.approvalMode() == approvalMode)
+                .sorted(Comparator.comparingLong(PendingConfirmation::createdAtMs).reversed())
+                .limit(Math.max(1, Math.min(limit, 500)))
+                .toList();
+    }
+
+    @Override
     public PendingConfirmation get(String confirmationId) {
-        purgeExpired();
-        return require(confirmationId, "确认请求不存在、已处理或已过期");
+        return requirePending(confirmationId, "确认请求不存在、已处理或已过期");
     }
 
     @Override
@@ -88,45 +140,175 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             String confirmationId,
             String agentId,
             String sessionId,
-            String userId) {
-        PendingConfirmation confirmation = require(confirmationId, "确认请求不存在、已处理或已过期");
+            String userId,
+            List<ToolConfirmationDecision> decisions,
+            String consumedBy,
+            String decisionNote) {
+        PendingConfirmation confirmation =
+                requirePending(confirmationId, "确认请求不存在、已处理或已过期");
         if (!confirmation.agentId().equals(agentId)
                 || !confirmation.sessionId().equals(sessionId)
                 || !confirmation.userId().equals(userId)) {
             throw new IllegalArgumentException("确认请求与当前 Agent、会话或用户不匹配");
         }
-        if (!pending.remove(confirmationId.trim(), confirmation)) {
-            throw new IllegalArgumentException("确认请求已被其他请求处理");
-        }
-        return confirmation;
+        return consume(confirmation, decisions, consumedBy, "USER", decisionNote,
+                "确认请求已被其他请求处理");
     }
 
     @Override
-    public PendingConfirmation takeForApproval(String confirmationId) {
-        PendingConfirmation confirmation = require(confirmationId, "审批请求不存在、已处理或已过期");
-        if (!pending.remove(confirmationId.trim(), confirmation)) {
-            throw new IllegalArgumentException("审批请求已被其他请求处理");
-        }
-        return confirmation;
+    public PendingConfirmation takeForApproval(
+            String confirmationId,
+            List<ToolConfirmationDecision> decisions,
+            String approver,
+            String decisionNote) {
+        PendingConfirmation confirmation =
+                requirePending(confirmationId, "审批请求不存在、已处理或已过期");
+        return consume(confirmation, decisions, approver, "APPROVAL", decisionNote,
+                "审批请求已被其他请求处理");
     }
 
-    private PendingConfirmation require(String confirmationId, String missingMessage) {
+    @Override
+    public void markResumeRunning(String confirmationId) {
+        records.computeIfPresent(confirmationId, (id, item) -> {
+            if (!PendingConfirmation.STATUS_CONSUMED.equals(item.status())
+                    || !PendingConfirmation.RESUME_SCHEDULED.equals(item.resumeStatus())) {
+                return item;
+            }
+            return withResume(item, PendingConfirmation.RESUME_RUNNING, null,
+                    System.currentTimeMillis(), null);
+        });
+    }
+
+    @Override
+    public void markResumeCompleted(String confirmationId, String resumeStatus) {
+        records.computeIfPresent(confirmationId, (id, item) -> {
+            if (!PendingConfirmation.STATUS_CONSUMED.equals(item.status())
+                    || isTerminalResumeStatus(item.resumeStatus())) {
+                return item;
+            }
+            return withResume(item, resumeStatus, null, item.resumeStartedAtMs(),
+                    System.currentTimeMillis());
+        });
+    }
+
+    @Override
+    public void markResumeFailed(String confirmationId, String error) {
+        records.computeIfPresent(confirmationId, (id, item) -> {
+            if (!PendingConfirmation.STATUS_CONSUMED.equals(item.status())
+                    || isTerminalResumeStatus(item.resumeStatus())) {
+                return item;
+            }
+            return withResume(item, PendingConfirmation.RESUME_FAILED, clip(error, 2048),
+                    item.resumeStartedAtMs(), System.currentTimeMillis());
+        });
+    }
+
+    private PendingConfirmation requirePending(String confirmationId, String missingMessage) {
         if (confirmationId == null || confirmationId.isBlank()) {
             throw new IllegalArgumentException("confirmationId 不能为空");
         }
-        PendingConfirmation confirmation = pending.get(confirmationId.trim());
-        if (confirmation == null) {
+        String id = confirmationId.trim();
+        PendingConfirmation confirmation = records.get(id);
+        if (confirmation == null
+                || !PendingConfirmation.STATUS_PENDING.equals(confirmation.status())) {
             throw new IllegalArgumentException(missingMessage);
         }
         if (confirmation.expiresAtMs() < System.currentTimeMillis()) {
-            pending.remove(confirmationId.trim(), confirmation);
+            records.replace(id, confirmation,
+                    withStatus(confirmation, PendingConfirmation.STATUS_EXPIRED));
             throw new IllegalArgumentException("确认请求已过期，请重新发起调用");
         }
         return confirmation;
     }
 
-    private void purgeExpired() {
+    private PendingConfirmation consume(
+            PendingConfirmation confirmation,
+            List<ToolConfirmationDecision> decisions,
+            String consumedBy,
+            String mode,
+            String note,
+            String conflictMessage) {
+        PendingConfirmation consumed = withDecision(
+                confirmation, decisions, consumedBy, mode, note, System.currentTimeMillis());
+        if (!records.replace(confirmation.confirmationId(), confirmation, consumed)) {
+            throw new IllegalArgumentException(conflictMessage);
+        }
+        return consumed;
+    }
+
+    private void expirePastDue() {
         long now = System.currentTimeMillis();
-        pending.entrySet().removeIf(entry -> entry.getValue().expiresAtMs() < now);
+        records.replaceAll((id, item) ->
+                PendingConfirmation.STATUS_PENDING.equals(item.status()) && item.expiresAtMs() < now
+                        ? withStatus(item, PendingConfirmation.STATUS_EXPIRED)
+                        : item);
+    }
+
+    private static PendingConfirmation withStatus(PendingConfirmation item, String status) {
+        return new PendingConfirmation(
+                item.confirmationId(), item.agentId(), item.sessionId(), item.userId(),
+                item.approvalMode(), item.runId(), item.replyId(), item.toolCalls(),
+                item.createdAtMs(), item.expiresAtMs(), status, item.decision(),
+                item.decisions(), item.consumedAtMs(), item.consumedBy(), item.consumeMode(),
+                item.decisionNote(), item.resumeStatus(), item.resumeError(),
+                item.resumeStartedAtMs(), item.resumeCompletedAtMs());
+    }
+
+    private static PendingConfirmation withDecision(
+            PendingConfirmation item,
+            List<ToolConfirmationDecision> decisions,
+            String consumedBy,
+            String mode,
+            String note,
+            long now) {
+        List<ToolConfirmationDecision> snapshot =
+                decisions == null ? List.of() : List.copyOf(decisions);
+        return new PendingConfirmation(
+                item.confirmationId(), item.agentId(), item.sessionId(), item.userId(),
+                item.approvalMode(), item.runId(), item.replyId(), item.toolCalls(),
+                item.createdAtMs(), item.expiresAtMs(), PendingConfirmation.STATUS_CONSUMED,
+                decisionOf(snapshot), snapshot, now, consumedBy, mode, note,
+                PendingConfirmation.RESUME_SCHEDULED, null, null, null);
+    }
+
+    private static PendingConfirmation withResume(
+            PendingConfirmation item,
+            String resumeStatus,
+            String resumeError,
+            Long startedAtMs,
+            Long completedAtMs) {
+        return new PendingConfirmation(
+                item.confirmationId(), item.agentId(), item.sessionId(), item.userId(),
+                item.approvalMode(), item.runId(), item.replyId(), item.toolCalls(),
+                item.createdAtMs(), item.expiresAtMs(), item.status(), item.decision(),
+                item.decisions(), item.consumedAtMs(), item.consumedBy(), item.consumeMode(),
+                item.decisionNote(), resumeStatus, resumeError,
+                startedAtMs, completedAtMs);
+    }
+
+    private static String decisionOf(List<ToolConfirmationDecision> decisions) {
+        long approved = decisions.stream().filter(ToolConfirmationDecision::approved).count();
+        if (approved == decisions.size()) {
+            return PendingConfirmation.DECISION_APPROVED;
+        }
+        if (approved == 0) {
+            return PendingConfirmation.DECISION_REJECTED;
+        }
+        return PendingConfirmation.DECISION_PARTIAL;
+    }
+
+    private static boolean isTerminalResumeStatus(String status) {
+        return PendingConfirmation.RESUME_COMPLETED.equals(status)
+                || PendingConfirmation.RESUME_WAITING_APPROVAL.equals(status)
+                || PendingConfirmation.RESUME_FAILED.equals(status)
+                || PendingConfirmation.RESUME_CANCELLED.equals(status);
+    }
+
+    private static String clip(String value, int max) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.replaceAll("[\\r\\n]+", " ").trim();
+        return normalized.length() <= max ? normalized : normalized.substring(0, max);
     }
 }

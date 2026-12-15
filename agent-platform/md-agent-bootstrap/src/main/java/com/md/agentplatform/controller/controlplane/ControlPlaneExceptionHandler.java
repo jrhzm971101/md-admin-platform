@@ -1,6 +1,8 @@
 package com.md.agentplatform.controller.controlplane;
 
 import com.md.agentplatform.server.agent.AgentAdminException;
+import com.md.agentplatform.server.chat.ApprovalAuthorizationException;
+import com.md.agentplatform.server.chat.ApprovalResumeDispatchException;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import com.md.agentplatform.server.resource.ResourceAdminException;
@@ -53,6 +55,26 @@ public class ControlPlaneExceptionHandler {
     @ExceptionHandler(ResourceAuthorizationException.class)
     public ResponseEntity<Map<String, Object>> handleAuthorization(ResourceAuthorizationException e) {
         return authorizationResponse(e);
+    }
+
+    /** 工具审批人资格不足：保留审批错误码，避免被最终兜底翻译成系统内部错误。 */
+    @ExceptionHandler(ApprovalAuthorizationException.class)
+    public ResponseEntity<Map<String, Object>> handleApprovalAuthorization(
+            ApprovalAuthorizationException e) {
+        log.warn("[Approval] 无权处理工具审批 code={} message={}", e.code(), e.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                "error", e.getMessage(),
+                "code", e.code()));
+    }
+
+    /** 审批已落库但后台任务提交失败，返回可重试的 503 与具体原因。 */
+    @ExceptionHandler(ApprovalResumeDispatchException.class)
+    public ResponseEntity<Map<String, Object>> handleApprovalDispatch(
+            ApprovalResumeDispatchException e) {
+        log.error("[Approval] {}", e.getMessage(), e);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                "error", e.getMessage(),
+                "code", "APPROVAL_RESUME_DISPATCH_FAILED"));
     }
 
     /**

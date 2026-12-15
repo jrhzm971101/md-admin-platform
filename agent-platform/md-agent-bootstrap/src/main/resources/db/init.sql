@@ -933,9 +933,18 @@ CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
     `consumed_at_ms`  BIGINT                DEFAULT NULL,
     `consumed_by`     VARCHAR(255)          DEFAULT NULL,
     `consume_mode`    VARCHAR(16)           DEFAULT NULL COMMENT 'USER | APPROVAL',
+    `decision`        VARCHAR(16)           DEFAULT NULL COMMENT 'APPROVED | REJECTED | PARTIAL',
+    `decision_json`   JSON                  NULL COMMENT '逐项工具审批决定快照',
+    `decision_note`   VARCHAR(1024)         DEFAULT NULL COMMENT '审批备注',
+    `resume_status`   VARCHAR(32)  NOT NULL DEFAULT 'NOT_STARTED'
+        COMMENT 'NOT_STARTED | SCHEDULED | RUNNING | COMPLETED | WAITING_APPROVAL | FAILED | CANCELLED',
+    `resume_error`    VARCHAR(2048)         DEFAULT NULL COMMENT '后台恢复失败原因',
+    `resume_started_at_ms`   BIGINT         DEFAULT NULL,
+    `resume_completed_at_ms` BIGINT         DEFAULT NULL,
     `version`         BIGINT       NOT NULL DEFAULT 0,
     PRIMARY KEY (`confirmation_id`),
     KEY `idx_pending_expiry` (`status`, `expires_at_ms`),
+    KEY `idx_status_created` (`status`, `created_at_ms`),
     KEY `idx_agent_created` (`agent_name`, `created_at_ms`),
     KEY `idx_user_session` (`user_id`, `session_id`),
     KEY `idx_run` (`run_id`)

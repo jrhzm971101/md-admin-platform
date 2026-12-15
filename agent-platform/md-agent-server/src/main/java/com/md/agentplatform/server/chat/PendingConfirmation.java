@@ -16,5 +16,32 @@ public record PendingConfirmation(
         String replyId,
         List<ToolUseBlock> toolCalls,
         long createdAtMs,
-        long expiresAtMs) {
+        long expiresAtMs,
+        String status,
+        String decision,
+        List<ToolConfirmationDecision> decisions,
+        Long consumedAtMs,
+        String consumedBy,
+        String consumeMode,
+        String decisionNote,
+        String resumeStatus,
+        String resumeError,
+        Long resumeStartedAtMs,
+        Long resumeCompletedAtMs) {
+
+    public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_CONSUMED = "CONSUMED";
+    public static final String STATUS_EXPIRED = "EXPIRED";
+
+    public static final String DECISION_APPROVED = "APPROVED";
+    public static final String DECISION_REJECTED = "REJECTED";
+    public static final String DECISION_PARTIAL = "PARTIAL";
+
+    public static final String RESUME_NOT_STARTED = "NOT_STARTED";
+    public static final String RESUME_SCHEDULED = "SCHEDULED";
+    public static final String RESUME_RUNNING = "RUNNING";
+    public static final String RESUME_COMPLETED = "COMPLETED";
+    public static final String RESUME_WAITING_APPROVAL = "WAITING_APPROVAL";
+    public static final String RESUME_FAILED = "FAILED";
+    public static final String RESUME_CANCELLED = "CANCELLED";
 }

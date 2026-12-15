@@ -105,4 +105,18 @@ public final class EvaluationViews {
             long outputTokensDelta,
             List<DimensionDelta> dimensions) {
     }
+
+    public record SuiteView(
+            String suiteId,
+            String suiteKey,
+            String name,
+            String description,
+            int version,
+            boolean enabled,
+            List<String> caseIds,
+            long createdAtMs,
+            long updatedAtMs,
+            String createdBy,
+            String updatedBy) {
+    }
 }

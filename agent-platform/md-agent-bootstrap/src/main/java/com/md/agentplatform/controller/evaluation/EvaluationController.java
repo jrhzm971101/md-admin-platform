@@ -7,6 +7,7 @@ import com.md.agentplatform.model.evaluation.EvaluationViews;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.evaluation.EvaluationCaseService;
 import com.md.agentplatform.server.evaluation.EvaluationRunService;
+import com.md.agentplatform.server.evaluation.EvaluationSuiteService;
 import com.md.agentplatform.server.evaluation.entity.EvaluationCaseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -40,14 +41,17 @@ public class EvaluationController {
 
     private final EvaluationCaseService cases;
     private final EvaluationRunService runs;
+    private final EvaluationSuiteService suites;
     private final DataRoleAccessService access;
 
     public EvaluationController(
             EvaluationCaseService cases,
             EvaluationRunService runs,
+            EvaluationSuiteService suites,
             DataRoleAccessService access) {
         this.cases = cases;
         this.runs = runs;
+        this.suites = suites;
         this.access = access;
     }
 
@@ -102,6 +106,69 @@ public class EvaluationController {
         });
     }
 
+    @GetMapping("/suites")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<PageResult<EvaluationViews.SuiteView>> listSuites(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return blocking(() -> suites.list(keyword, page, size));
+    }
+
+    @GetMapping("/suites/{suiteId}")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<EvaluationViews.SuiteView> getSuite(@PathVariable String suiteId) {
+        return blocking(() -> suites.get(suiteId));
+    }
+
+    @PostMapping("/suites")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
+    public Mono<ResponseEntity<EvaluationViews.SuiteView>> createSuite(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody EvaluationRequests.SuiteUpsert request) {
+        return blocking(() -> ResponseEntity.status(HttpStatus.CREATED)
+                .body(suites.create(request, access.actor(jwt, "console"))));
+    }
+
+    @PutMapping("/suites/{suiteId}")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
+    public Mono<EvaluationViews.SuiteView> updateSuite(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String suiteId,
+            @RequestBody EvaluationRequests.SuiteUpsert request) {
+        return blocking(() -> suites.update(
+                suiteId, request, access.actor(jwt, "console")));
+    }
+
+    @DeleteMapping("/suites/{suiteId}")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
+    public Mono<Map<String, String>> deleteSuite(@PathVariable String suiteId) {
+        return blocking(() -> {
+            suites.delete(suiteId);
+            return Map.of("deleted", suiteId);
+        });
+    }
+
+    /** 一键运行评测集：使用各案例自身目标，不再要求逐条选择案例。 */
+    @PostMapping("/suites/{suiteId}/run")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<ResponseEntity<EvaluationViews.RunView>> runSuite(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String suiteId) {
+        return blocking(() -> {
+            EvaluationSuiteService.ResolvedSuite resolved = suites.resolveForRun(suiteId);
+            for (EvaluationCaseEntity item : resolved.cases()) {
+                requireTargetAccess(jwt, mergedTarget(item, Map.of()));
+            }
+            EvaluationRequests.RunCreate request = new EvaluationRequests.RunCreate(
+                    null, List.of(), Map.of(), null, null, suiteId);
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(runs.create(
+                    request,
+                    access.actor(jwt, "console"),
+                    access.userId(jwt, "console")));
+        });
+    }
+
     @GetMapping("/runs")
     @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<PageResult<EvaluationViews.RunView>> listRuns(
@@ -117,7 +184,11 @@ public class EvaluationController {
             @RequestBody EvaluationRequests.RunCreate request) {
         return blocking(() -> {
             if (request != null) {
-                for (EvaluationCaseEntity item : cases.entities(request.caseIds())) {
+                List<EvaluationCaseEntity> targets = request.suiteId() != null
+                        && !request.suiteId().isBlank()
+                        ? suites.resolveForRun(request.suiteId()).cases()
+                        : cases.entities(request.caseIds());
+                for (EvaluationCaseEntity item : targets) {
                     requireTargetAccess(jwt, mergedTarget(item, request.target()));
                 }
             }

@@ -13,14 +13,15 @@ import java.util.UUID;
  * 待审批工具调用的 MySQL 工单实现。
  *
  * <p>工单消费使用条件 UPDATE，而不是“先查再删”：多个副本同时审批时，
- * 只有一个请求能把 PENDING 改成 CONSUMED。
+ * 只有一个请求能把 PENDING 改成 CONSUMED。审批决定、审批人与后台恢复状态
+ * 都留在同一行，因此处理完成后仍可作为审计历史查询。
  */
 @Component
 public class MyBatisPendingConfirmationStore implements PendingConfirmationStore {
 
-    private static final String PENDING = "PENDING";
-    private static final String CONSUMED = "CONSUMED";
-    private static final String EXPIRED = "EXPIRED";
+    private static final String PENDING = PendingConfirmation.STATUS_PENDING;
+    private static final String CONSUMED = PendingConfirmation.STATUS_CONSUMED;
+    private static final String EXPIRED = PendingConfirmation.STATUS_EXPIRED;
 
     private final PendingConfirmationMapper mapper;
     private final PendingConfirmationToolCodec codec;
@@ -63,6 +64,7 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         entity.setReplyId(replyId);
         entity.setToolCallsJson(codec.encode(toolCalls));
         entity.setStatus(PENDING);
+        entity.setResumeStatus(PendingConfirmation.RESUME_NOT_STARTED);
         entity.setCreatedAtMs(now);
         entity.setExpiresAtMs(now + runtimeProperties.getChat()
                 .getPendingConfirmationTtl().toMillis());
@@ -79,6 +81,22 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
     }
 
     @Override
+    public List<PendingConfirmation> listHistory(int limit) {
+        mapper.expireAll(System.currentTimeMillis());
+        int bounded = Math.max(1, Math.min(limit, 500));
+        return mapper.findRecent(bounded).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public List<PendingConfirmation> listHistory(ApprovalMode approvalMode, int limit) {
+        mapper.expireAll(System.currentTimeMillis());
+        int bounded = Math.max(1, Math.min(limit, 500));
+        return mapper.findRecentByApprovalMode(approvalMode.name(), bounded).stream()
+                .map(this::toDomain)
+                .toList();
+    }
+
+    @Override
     public PendingConfirmation get(String confirmationId) {
         return toDomain(require(confirmationId, "确认请求不存在、已处理或已过期"));
     }
@@ -88,21 +106,45 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
             String confirmationId,
             String agentId,
             String sessionId,
-            String userId) {
+            String userId,
+            List<ToolConfirmationDecision> decisions,
+            String consumedBy,
+            String decisionNote) {
         AgentConfirmationEntity entity = require(confirmationId, "确认请求不存在、已处理或已过期");
         if (!entity.getAgentName().equals(agentId)
                 || !entity.getSessionId().equals(sessionId)
                 || !entity.getUserId().equals(userId)) {
             throw new IllegalArgumentException("确认请求与当前 Agent、会话或用户不匹配");
         }
-        return consume(entity, agentId + ":" + sessionId + ":" + userId, "USER",
+        return consume(entity, decisions, consumedBy, "USER", decisionNote,
                 "确认请求已被其他请求处理");
     }
 
     @Override
-    public PendingConfirmation takeForApproval(String confirmationId) {
-        AgentConfirmationEntity entity = require(confirmationId, "审批请求不存在、已处理或已过期");
-        return consume(entity, "approval-center", "APPROVAL", "审批请求已被其他请求处理");
+    public PendingConfirmation takeForApproval(
+            String confirmationId,
+            List<ToolConfirmationDecision> decisions,
+            String approver,
+            String decisionNote) {
+        AgentConfirmationEntity entity =
+                require(confirmationId, "审批请求不存在、已处理或已过期");
+        return consume(entity, decisions, approver, "APPROVAL", decisionNote,
+                "审批请求已被其他请求处理");
+    }
+
+    @Override
+    public void markResumeRunning(String confirmationId) {
+        mapper.markResumeRunning(confirmationId, System.currentTimeMillis());
+    }
+
+    @Override
+    public void markResumeCompleted(String confirmationId, String resumeStatus) {
+        mapper.markResumeCompleted(confirmationId, resumeStatus, System.currentTimeMillis());
+    }
+
+    @Override
+    public void markResumeFailed(String confirmationId, String error) {
+        mapper.markResumeFailed(confirmationId, clip(error, 2048), System.currentTimeMillis());
     }
 
     private AgentConfirmationEntity require(String confirmationId, String missingMessage) {
@@ -114,7 +156,7 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
             throw new IllegalArgumentException(missingMessage);
         }
         long now = System.currentTimeMillis();
-        if (entity.getExpiresAtMs() < now) {
+        if (PENDING.equals(entity.getStatus()) && entity.getExpiresAtMs() < now) {
             mapper.expireOne(entity.getConfirmationId(), now);
             throw new IllegalArgumentException("确认请求已过期，请重新发起调用");
         }
@@ -126,21 +168,45 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
 
     private PendingConfirmation consume(
             AgentConfirmationEntity entity,
+            List<ToolConfirmationDecision> decisions,
             String consumedBy,
             String mode,
+            String decisionNote,
             String conflictMessage) {
         long now = System.currentTimeMillis();
-        if (mapper.consume(entity.getConfirmationId(), now, consumedBy, mode) != 1) {
+        List<ToolConfirmationDecision> snapshot =
+                decisions == null ? List.of() : List.copyOf(decisions);
+        String decision = decisionOf(snapshot);
+        String decisionJson = codec.encodeDecisions(snapshot);
+        String note = clip(decisionNote, 1024);
+        if (mapper.consume(
+                entity.getConfirmationId(),
+                now,
+                clip(consumedBy, 255),
+                mode,
+                decision,
+                decisionJson,
+                note) != 1) {
             AgentConfirmationEntity latest = mapper.selectById(entity.getConfirmationId());
             if (latest != null && EXPIRED.equals(latest.getStatus())) {
                 throw new IllegalArgumentException("确认请求已过期，请重新发起调用");
             }
             throw new IllegalArgumentException(conflictMessage);
         }
+        entity.setStatus(CONSUMED);
+        entity.setConsumedAtMs(now);
+        entity.setConsumedBy(clip(consumedBy, 255));
+        entity.setConsumeMode(mode);
+        entity.setDecision(decision);
+        entity.setDecisionJson(decisionJson);
+        entity.setDecisionNote(note);
+        entity.setResumeStatus(PendingConfirmation.RESUME_SCHEDULED);
+        entity.setResumeError(null);
         return toDomain(entity);
     }
 
     private PendingConfirmation toDomain(AgentConfirmationEntity entity) {
+        List<ToolConfirmationDecision> decisions = codec.decodeDecisions(entity.getDecisionJson());
         return new PendingConfirmation(
                 entity.getConfirmationId(),
                 entity.getAgentName(),
@@ -151,6 +217,37 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
                 entity.getReplyId(),
                 codec.decode(entity.getToolCallsJson()),
                 entity.getCreatedAtMs(),
-                entity.getExpiresAtMs());
+                entity.getExpiresAtMs(),
+                entity.getStatus(),
+                entity.getDecision(),
+                decisions,
+                entity.getConsumedAtMs(),
+                entity.getConsumedBy(),
+                entity.getConsumeMode(),
+                entity.getDecisionNote(),
+                entity.getResumeStatus() == null
+                        ? PendingConfirmation.RESUME_NOT_STARTED : entity.getResumeStatus(),
+                entity.getResumeError(),
+                entity.getResumeStartedAtMs(),
+                entity.getResumeCompletedAtMs());
+    }
+
+    private static String decisionOf(List<ToolConfirmationDecision> decisions) {
+        long approved = decisions.stream().filter(ToolConfirmationDecision::approved).count();
+        if (approved == decisions.size()) {
+            return PendingConfirmation.DECISION_APPROVED;
+        }
+        if (approved == 0) {
+            return PendingConfirmation.DECISION_REJECTED;
+        }
+        return PendingConfirmation.DECISION_PARTIAL;
+    }
+
+    private static String clip(String value, int max) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.replaceAll("[\\r\\n]+", " ").trim();
+        return normalized.length() <= max ? normalized : normalized.substring(0, max);
     }
 }

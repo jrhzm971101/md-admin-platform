@@ -39,6 +39,16 @@ public final class EvaluationRequests {
             List<String> caseIds,
             Map<String, Object> target,
             String judgeModelRef,
-            String baselineRunId) {
+            String baselineRunId,
+            String suiteId) {
+    }
+
+    /** 新增或修改一个可复用的评测集。 */
+    public record SuiteUpsert(
+            String suiteKey,
+            String name,
+            String description,
+            List<String> caseIds,
+            Boolean enabled) {
     }
 }

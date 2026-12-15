@@ -299,6 +299,9 @@ public class PermissionRuleAdminService {
     }
 
     private Map<String, List<PermissionRuleTargetRef>> targetsByRule(Collection<String> ruleKeys) {
+        if (ruleKeys == null || ruleKeys.isEmpty()) {
+            return Map.of();
+        }
         Map<String, List<PermissionRuleTargetRef>> grouped = new LinkedHashMap<>();
         for (PermissionRuleTargetEntity target : targetMapper.findByRuleKeys(ruleKeys)) {
             grouped.computeIfAbsent(target.getRuleKey(), ignored -> new ArrayList<>())

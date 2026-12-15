@@ -29,6 +29,16 @@ public class AgentConfirmationEntity {
     private Long consumedAtMs;
     private String consumedBy;
     private String consumeMode;
+    /** APPROVED / REJECTED / PARTIAL；未处理时为 null。 */
+    private String decision;
+    /** 逐条工具决定的不可变快照。 */
+    private String decisionJson;
+    private String decisionNote;
+    /** NOT_STARTED / SCHEDULED / RUNNING / COMPLETED / WAITING_APPROVAL / FAILED / CANCELLED */
+    private String resumeStatus;
+    private String resumeError;
+    private Long resumeStartedAtMs;
+    private Long resumeCompletedAtMs;
 
     @Version
     private Long version;

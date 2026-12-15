@@ -145,4 +145,16 @@ class PermissionRuleAdminServiceTest {
 
         assertTrue(error.getMessage().contains("approval-mode"));
     }
+
+    @Test
+    void emptyRulePageDoesNotIssueEmptyInClause() {
+        when(ruleMapper.selectCount(any())).thenReturn(0L);
+        when(ruleMapper.selectList(any())).thenReturn(List.of());
+
+        var page = service.listPage(null, null, 1, 10);
+
+        assertEquals(0, page.total());
+        assertTrue(page.items().isEmpty());
+        verify(targetMapper, never()).findByRuleKeys(any());
+    }
 }

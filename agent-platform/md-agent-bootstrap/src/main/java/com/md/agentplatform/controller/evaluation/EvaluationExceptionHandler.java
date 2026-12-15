@@ -23,6 +23,6 @@ public class EvaluationExceptionHandler {
     public org.springframework.http.ResponseEntity<Map<String, String>> conflict(
             DuplicateKeyException error) {
         return org.springframework.http.ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(Map.of("error", "评测案例 Key 已存在，请换一个业务 Key"));
+                .body(Map.of("error", "评测资源 Key 已存在，请换一个业务 Key"));
     }
 }

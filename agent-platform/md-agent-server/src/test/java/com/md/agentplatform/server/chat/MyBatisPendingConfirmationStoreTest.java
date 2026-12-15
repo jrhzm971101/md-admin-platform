@@ -49,6 +49,7 @@ class MyBatisPendingConfirmationStoreTest {
         assertEquals("run-1", row.getValue().getRunId());
         assertEquals("agent", row.getValue().getAgentName());
         assertEquals("ADMIN", row.getValue().getApprovalMode());
+        assertEquals("NOT_STARTED", row.getValue().getResumeStatus());
         assertEquals("call-1", codec.decode(row.getValue().getToolCallsJson()).get(0).getId());
     }
 
@@ -59,13 +60,26 @@ class MyBatisPendingConfirmationStoreTest {
                 new PendingConfirmationToolCodec(new ObjectMapper());
         AgentConfirmationEntity row = row(codec);
         when(mapper.selectById("cfm-1")).thenReturn(row);
-        when(mapper.consume(eq("cfm-1"), anyLong(), anyString(), eq("USER"))).thenReturn(1);
+        when(mapper.consume(
+                eq("cfm-1"), anyLong(), anyString(), eq("USER"),
+                eq("APPROVED"), anyString(), anyString())).thenReturn(1);
         MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
 
-        PendingConfirmation taken = store.take("cfm-1", "agent", "session", "user");
+        PendingConfirmation taken = store.take(
+                "cfm-1", "agent", "session", "user",
+                List.of(new ToolConfirmationDecision("call-1", true, false)),
+                "user", "确认执行");
 
         assertEquals("run-1", taken.runId());
         assertEquals(ToolCallState.ASKING, taken.toolCalls().get(0).getState());
+        assertEquals("CONSUMED", taken.status());
+        assertEquals("APPROVED", taken.decision());
+        assertEquals("user", taken.consumedBy());
+        assertEquals("确认执行", taken.decisionNote());
+        assertEquals("SCHEDULED", taken.resumeStatus());
+        verify(mapper).consume(
+                eq("cfm-1"), anyLong(), eq("user"), eq("USER"),
+                eq("APPROVED"), anyString(), eq("确认执行"));
     }
 
     @Test
@@ -75,14 +89,23 @@ class MyBatisPendingConfirmationStoreTest {
                 new PendingConfirmationToolCodec(new ObjectMapper());
         AgentConfirmationEntity row = row(codec);
         when(mapper.selectById("cfm-1")).thenReturn(row);
-        when(mapper.consume(eq("cfm-1"), anyLong(), eq("approval-center"), eq("APPROVAL")))
+        when(mapper.consume(
+                eq("cfm-1"), anyLong(), eq("admin"), eq("APPROVAL"),
+                eq("REJECTED"), anyString(), anyString()))
                 .thenReturn(1);
         MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
 
-        PendingConfirmation taken = store.takeForApproval("cfm-1");
+        PendingConfirmation taken = store.takeForApproval(
+                "cfm-1",
+                List.of(new ToolConfirmationDecision("call-1", false, false)),
+                "admin", "风险过高");
 
         assertEquals("user", taken.userId());
         assertEquals("session", taken.sessionId());
+        assertEquals("REJECTED", taken.decision());
+        assertEquals("APPROVAL", taken.consumeMode());
+        assertEquals("admin", taken.consumedBy());
+        assertEquals("风险过高", taken.decisionNote());
     }
 
     @Test
@@ -92,11 +115,16 @@ class MyBatisPendingConfirmationStoreTest {
                 new PendingConfirmationToolCodec(new ObjectMapper());
         AgentConfirmationEntity row = row(codec);
         when(mapper.selectById("cfm-1")).thenReturn(row);
-        when(mapper.consume(eq("cfm-1"), anyLong(), anyString(), eq("USER"))).thenReturn(0);
+        when(mapper.consume(
+                eq("cfm-1"), anyLong(), anyString(), eq("USER"),
+                anyString(), anyString(), anyString())).thenReturn(0);
         MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> store.take("cfm-1", "agent", "session", "user"));
+                () -> store.take(
+                        "cfm-1", "agent", "session", "user",
+                        List.of(new ToolConfirmationDecision("call-1", true, false)),
+                        "user", null));
 
         assertEquals("确认请求已被其他请求处理", error.getMessage());
     }
@@ -110,7 +138,37 @@ class MyBatisPendingConfirmationStoreTest {
         MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
 
         assertThrows(IllegalArgumentException.class,
-                () -> store.take("cfm-1", "agent", "other-session", "user"));
+                () -> store.take(
+                        "cfm-1", "agent", "other-session", "user",
+                        List.of(new ToolConfirmationDecision("call-1", true, false)),
+                        "user", null));
+    }
+
+    @Test
+    void historyQueryKeepsProcessedRecords() {
+        PendingConfirmationMapper mapper = mock(PendingConfirmationMapper.class);
+        PendingConfirmationToolCodec codec =
+                new PendingConfirmationToolCodec(new ObjectMapper());
+        AgentConfirmationEntity processed = row(codec);
+        processed.setStatus("CONSUMED");
+        processed.setDecision("APPROVED");
+        processed.setDecisionJson(codec.encodeDecisions(
+                List.of(new ToolConfirmationDecision("call-1", true, false))));
+        processed.setConsumedAtMs(NOW + 100);
+        processed.setConsumedBy("admin");
+        processed.setConsumeMode("APPROVAL");
+        processed.setResumeStatus("COMPLETED");
+        processed.setResumeCompletedAtMs(NOW + 500);
+        when(mapper.findRecentByApprovalMode("ADMIN", 20)).thenReturn(List.of(processed));
+        MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
+
+        List<PendingConfirmation> history = store.listHistory(ApprovalMode.ADMIN, 20);
+
+        assertEquals(1, history.size());
+        assertEquals("CONSUMED", history.get(0).status());
+        assertEquals("APPROVED", history.get(0).decision());
+        assertEquals("COMPLETED", history.get(0).resumeStatus());
+        verify(mapper).expireAll(anyLong());
     }
 
     private static AgentConfirmationEntity row(PendingConfirmationToolCodec codec) {

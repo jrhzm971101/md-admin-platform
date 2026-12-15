@@ -25,10 +25,13 @@ public interface PermissionRuleTargetMapper {
             <script>
             SELECT rule_key, target_type, target_key
             FROM md_permission_rule_target
-            WHERE rule_key IN
-            <foreach collection="ruleKeys" item="key" open="(" separator="," close=")">
-              #{key}
-            </foreach>
+            WHERE 1 = 0
+            <if test="ruleKeys != null and ruleKeys.size() > 0">
+              OR rule_key IN
+              <foreach collection="ruleKeys" item="key" open="(" separator="," close=")">
+                #{key}
+              </foreach>
+            </if>
             ORDER BY rule_key, target_type, target_key
             </script>
             """)

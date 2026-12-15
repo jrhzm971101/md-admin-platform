@@ -43,7 +43,7 @@ public class EvaluationExecutor {
 
     private final EvaluationRunMapper runMapper;
     private final EvaluationResultMapper resultMapper;
-    private final EvaluationCaseService caseService;
+    private final EvaluationSuiteService suites;
     private final ChatStreamService chatStreamService;
     private final RagAnswerService ragAnswerService;
     private final AgentTraceRegistry traceRegistry;
@@ -56,7 +56,7 @@ public class EvaluationExecutor {
     public EvaluationExecutor(
             EvaluationRunMapper runMapper,
             EvaluationResultMapper resultMapper,
-            EvaluationCaseService caseService,
+            EvaluationSuiteService suites,
             ChatStreamService chatStreamService,
             RagAnswerService ragAnswerService,
             AgentTraceRegistry traceRegistry,
@@ -67,7 +67,7 @@ public class EvaluationExecutor {
             ObjectMapper objectMapper) {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
-        this.caseService = caseService;
+        this.suites = suites;
         this.chatStreamService = chatStreamService;
         this.ragAnswerService = ragAnswerService;
         this.traceRegistry = traceRegistry;
@@ -92,7 +92,7 @@ public class EvaluationExecutor {
         runMapper.updateById(run);
 
         try {
-            List<EvaluationCaseEntity> cases = caseService.entities(run.getCaseIds());
+            List<EvaluationCaseEntity> cases = suites.casesForRun(run);
             run.setTotalCases(cases.size());
             run.setPassedCases(0);
             run.setFailedCases(0);

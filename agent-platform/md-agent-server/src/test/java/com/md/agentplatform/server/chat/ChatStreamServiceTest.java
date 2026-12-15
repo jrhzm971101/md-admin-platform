@@ -23,9 +23,12 @@ import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -335,7 +338,8 @@ class ChatStreamServiceTest {
         ApprovalPolicyResolver policyResolver = mock(ApprovalPolicyResolver.class);
         when(policyResolver.resolve(org.mockito.ArgumentMatchers.eq(AGENT),
                 org.mockito.ArgumentMatchers.anyList())).thenReturn(ApprovalMode.ADMIN);
-        ChatStreamService service = new ChatStreamService(manager, store, null, policyResolver);
+        ChatStreamService service = new ChatStreamService(
+                manager, store, null, policyResolver, Runnable::run);
         List<ChatStreamEvent> first = service.chat(
                 AGENT, "危险操作", "session-admin", "applicant")
                 .collectList()
@@ -347,17 +351,124 @@ class ChatStreamServiceTest {
         assertEquals("applicant", pending.get(0).userId());
         assertEquals("drop_table", pending.get(0).tools().get(0).get("name"));
 
-        List<ChatStreamEvent> resumed = service.decideApproval(
+        service.submitApprovalDecision(
                 confirmationId,
                 List.of(new ToolConfirmationDecision("call-admin", true, false)),
-                "admin")
-                .collectList()
-                .block();
+                "admin",
+                "允许执行");
 
-        assertEquals(List.of("run", "delta", "done"), types(resumed));
         assertEquals(0, service.pendingApprovals().size());
         assertTrue(resumeInput.get().get(0).getMetadata()
                 .containsKey(Msg.METADATA_CONFIRM_RESULTS));
+        ToolApprovalView history = service.approvalHistory(20).get(0);
+        assertEquals("CONSUMED", history.status());
+        assertEquals("APPROVED", history.decision());
+        assertEquals("admin", history.decisionBy());
+        assertEquals("允许执行", history.decisionNote());
+        assertEquals("COMPLETED", history.resumeStatus());
+        assertTrue(history.decisions().get(0).approved());
+    }
+
+    @Test
+    void approvalSubmissionReturnsBeforeBackgroundAgentCompletes() throws Exception {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "call-background", "drop_table", Map.of("table", "orders"));
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch resumeStarted = new CountDownLatch(1);
+        Sinks.Many<AgentEvent> resumedEvents = Sinks.many().unicast().onBackpressureBuffer();
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                if (calls.incrementAndGet() == 1) {
+                    return Flux.just(new RequireUserConfirmEvent("reply-bg", List.of(toolCall)));
+                }
+                resumeStarted.countDown();
+                return resumedEvents.asFlux();
+            }
+        };
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ApprovalPolicyResolver policyResolver = mock(ApprovalPolicyResolver.class);
+        when(policyResolver.resolve(org.mockito.ArgumentMatchers.eq(AGENT),
+                org.mockito.ArgumentMatchers.anyList())).thenReturn(ApprovalMode.ADMIN);
+        ChatStreamService service = new ChatStreamService(manager, store, null, policyResolver);
+        List<ChatStreamEvent> waiting = service.chat(
+                        AGENT, "危险操作", "session-bg", "applicant")
+                .collectList()
+                .block();
+        String confirmationId = String.valueOf(waiting.get(1).data().get("confirmationId"));
+
+        long started = System.nanoTime();
+        var submission = service.submitApprovalDecision(
+                confirmationId,
+                List.of(new ToolConfirmationDecision("call-background", true, false)),
+                "admin",
+                null);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+        assertEquals("ACCEPTED", submission.status());
+        assertEquals("APPROVED", submission.decision());
+        assertTrue(elapsedMs < 1_000, "审批提交不应等待 Agent 执行完成，实际耗时 " + elapsedMs + "ms");
+        assertTrue(resumeStarted.await(3, TimeUnit.SECONDS), "后台恢复任务应已启动");
+        awaitResumeStatus(service, confirmationId, "RUNNING");
+
+        resumedEvents.tryEmitNext(new TextBlockDeltaEvent("run-bg", "block-bg", "后台完成"));
+        resumedEvents.tryEmitComplete();
+        ToolApprovalView completed =
+                awaitResumeStatus(service, confirmationId, "COMPLETED");
+
+        assertEquals("CONSUMED", completed.status());
+        assertEquals("APPROVED", completed.decision());
+        assertEquals("admin", completed.decisionBy());
+        assertTrue(completed.resumeCompletedAtMs() != null);
+    }
+
+    @Test
+    void backgroundResumeFailureIsStoredOnApprovalHistory() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "call-failed", "drop_table", Map.of("table", "orders"));
+        AtomicInteger calls = new AtomicInteger();
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                if (calls.incrementAndGet() == 1) {
+                    return Flux.just(new RequireUserConfirmEvent("reply-failed", List.of(toolCall)));
+                }
+                return Flux.error(new IllegalStateException("模型连接失败"));
+            }
+        };
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ApprovalPolicyResolver policyResolver = mock(ApprovalPolicyResolver.class);
+        when(policyResolver.resolve(org.mockito.ArgumentMatchers.eq(AGENT),
+                org.mockito.ArgumentMatchers.anyList())).thenReturn(ApprovalMode.ADMIN);
+        ChatStreamService service = new ChatStreamService(
+                manager, store, null, policyResolver, Runnable::run);
+        List<ChatStreamEvent> waiting = service.chat(
+                        AGENT, "危险操作", "session-failed", "applicant")
+                .collectList()
+                .block();
+        String confirmationId = String.valueOf(waiting.get(1).data().get("confirmationId"));
+
+        service.submitApprovalDecision(
+                confirmationId,
+                List.of(new ToolConfirmationDecision("call-failed", true, false)),
+                "admin",
+                null);
+
+        ToolApprovalView history = service.approvalHistory(20).get(0);
+        assertEquals("CONSUMED", history.status());
+        assertEquals("APPROVED", history.decision());
+        assertEquals("FAILED", history.resumeStatus());
+        assertTrue(history.resumeError().contains("模型连接失败"));
     }
 
     @Test
@@ -464,6 +575,26 @@ class ChatStreamServiceTest {
 
     private static List<String> types(List<ChatStreamEvent> frames) {
         return frames.stream().map(ChatStreamEvent::type).toList();
+    }
+
+    private static ToolApprovalView awaitResumeStatus(
+            ChatStreamService service,
+            String confirmationId,
+            String expectedStatus) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        ToolApprovalView latest = null;
+        while (System.nanoTime() < deadline) {
+            latest = service.approvalHistory(20).stream()
+                    .filter(item -> confirmationId.equals(item.confirmationId()))
+                    .findFirst()
+                    .orElse(null);
+            if (latest != null && expectedStatus.equals(latest.resumeStatus())) {
+                return latest;
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("等待审批恢复状态超时: expected=" + expectedStatus
+                + ", latest=" + (latest == null ? null : latest.resumeStatus()));
     }
 
     private static Msg msg(String text) {

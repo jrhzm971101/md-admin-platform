@@ -1,8 +1,8 @@
 package com.md.agentplatform.server.chat;
 
-import com.md.agentplatform.model.alert.request.Text;
-
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ToolApprovalDecisionResult;
+import com.md.agentplatform.model.chat.response.ToolApprovalDecisionView;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
@@ -31,8 +31,11 @@ import io.agentscope.core.permission.PermissionRule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
 import java.util.LinkedHashMap;
@@ -89,6 +92,7 @@ public class ChatStreamService {
     private final PendingConfirmationStore confirmationStore;
     private final AgentRunExecutionStore executionStore;
     private final ApprovalPolicyResolver approvalPolicyResolver;
+    private final TaskExecutor resumeExecutor;
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
@@ -103,7 +107,15 @@ public class ChatStreamService {
             AgentManager agentManager,
             PendingConfirmationStore confirmationStore,
             AgentRunExecutionStore executionStore) {
-        this(agentManager, confirmationStore, executionStore, null);
+        this(agentManager, confirmationStore, executionStore, null, null);
+    }
+
+    public ChatStreamService(
+            AgentManager agentManager,
+            PendingConfirmationStore confirmationStore,
+            AgentRunExecutionStore executionStore,
+            ApprovalPolicyResolver approvalPolicyResolver) {
+        this(agentManager, confirmationStore, executionStore, approvalPolicyResolver, null);
     }
 
     @Autowired
@@ -111,11 +123,13 @@ public class ChatStreamService {
             AgentManager agentManager,
             PendingConfirmationStore confirmationStore,
             AgentRunExecutionStore executionStore,
-            ApprovalPolicyResolver approvalPolicyResolver) {
+            ApprovalPolicyResolver approvalPolicyResolver,
+            @Qualifier("agentExecutor") TaskExecutor resumeExecutor) {
         this.agentManager = agentManager;
         this.confirmationStore = confirmationStore;
         this.executionStore = executionStore;
         this.approvalPolicyResolver = approvalPolicyResolver;
+        this.resumeExecutor = resumeExecutor;
     }
 
     /** agent 是否已装配。控制器要在开始写响应体之前用它决定 404。 */
@@ -208,49 +222,75 @@ public class ChatStreamService {
         if (!current.approvalMode().allowsSelf()) {
             throw ApprovalAuthorizationException.adminRequired();
         }
+        ResumePlan plan = prepareResume(
+                current, decisions, true, userId);
         PendingConfirmation pending = confirmationStore.take(
-                confirmationId, agentId, sessionId, userId);
-        return resume(pending, decisions, true, "current user");
+                confirmationId,
+                agentId,
+                sessionId,
+                userId,
+                decisions,
+                userId,
+                null);
+        return trackedResume(pending, plan);
     }
 
-    /** 审批中心列表；只返回未过期、尚未消费的确认请求。 */
+    /** 审批中心待办；只返回未过期、尚未消费且需要管理员处理的工单。 */
     public List<ToolApprovalView> pendingApprovals() {
         return confirmationStore.list().stream()
                 .filter(pending -> pending.approvalMode().allowsAdmin())
-                .map(pending -> new ToolApprovalView(
-                        pending.confirmationId(),
-                        pending.agentId(),
-                        pending.sessionId(),
-                        pending.userId(),
-                        pending.approvalMode(),
-                        pending.runId(),
-                        pending.replyId(),
-                        confirmationTools(pending.toolCalls()),
-                        pending.createdAtMs(),
-                        pending.expiresAtMs()))
+                .map(this::toApprovalView)
                 .toList();
     }
 
     /**
-     * 审批中心处理一条确认，并以<b>原申请人</b>身份恢复原会话。
+     * 审批历史。默认返回最近 100 条，包含待审批、已批准、已拒绝和已过期工单。
+     *
+     * <p>列表只保留需要管理员审批的工单；申请人自助确认的请求仍在聊天链路中处理，
+     * 不会混入管理员审批中心。
+     */
+    public List<ToolApprovalView> approvalHistory(int limit) {
+        return confirmationStore.listHistory(
+                        ApprovalMode.ADMIN, limit).stream()
+                .map(this::toApprovalView)
+                .toList();
+    }
+
+    /**
+     * 审批中心处理一条确认，并以<b>原申请人</b>身份在后台恢复原会话。
      *
      * <p>这里不接受 agentId/sessionId/userId：三者全部从服务端 pending 快照取，
      * 避免审批请求把工具结果恢复到另一条会话里。审批人只决定 approved / denied。
+     *
+     * <p>该方法只负责校验、原子消费工单和提交后台任务，不等待 Agent 执行完成。
+     * 所以审批页面的 HTTP 请求可以在几毫秒内结束，Agent 继续在后台运行。
      */
-    public Flux<ChatStreamEvent> decideApproval(
+    public ToolApprovalDecisionResult submitApprovalDecision(
             String confirmationId,
             List<ToolConfirmationDecision> decisions,
-            String approver) {
+            String approver,
+            String decisionNote) {
         PendingConfirmation current = confirmationStore.get(confirmationId);
         if (!current.approvalMode().allowsAdmin()) {
             throw ApprovalAuthorizationException.selfApprovalOnly();
         }
-        PendingConfirmation pending = confirmationStore.takeForApproval(confirmationId);
         String actor = approver == null || approver.isBlank() ? "approver" : approver.trim();
-        return resume(pending, decisions, false, actor);
+        // 管理员同时就是原申请人时，允许使用“始终允许”；代他人审批时不修改申请人的规则。
+        boolean allowApplyToolRule = current.userId().equals(actor);
+        ResumePlan plan = prepareResume(
+                current, decisions, allowApplyToolRule, actor);
+        PendingConfirmation pending = confirmationStore.takeForApproval(
+                confirmationId, decisions, actor, decisionNote);
+        dispatchResume(pending, plan);
+        return new ToolApprovalDecisionResult(
+                pending.confirmationId(),
+                "ACCEPTED",
+                pending.decision(),
+                pending.resumeStatus(),
+                "审批已提交，Agent 将在后台继续执行");
     }
 
-    private Flux<ChatStreamEvent> resume(
+    private ResumePlan prepareResume(
             PendingConfirmation pending,
             List<ToolConfirmationDecision> decisions,
             boolean allowApplyToolRule,
@@ -295,9 +335,15 @@ public class ChatStreamService {
                                     : "denied by " + actor);
                 })
                 .toList();
+        return new ResumePlan(results, pending.replyId());
+    }
+
+    private Flux<ChatStreamEvent> resumeFrames(
+            PendingConfirmation pending,
+            ResumePlan plan) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put(Msg.METADATA_CONFIRM_RESULTS, results);
-        metadata.put(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID, pending.replyId());
+        metadata.put(Msg.METADATA_CONFIRM_RESULTS, plan.confirmResults());
+        metadata.put(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID, plan.replyId());
         Msg resume = Msg.builder()
                 .role(MsgRole.USER)
                 .textContent("用户已处理待确认的工具调用。")
@@ -309,6 +355,174 @@ public class ChatStreamService {
                 pending.sessionId(),
                 pending.userId(),
                 AgentTraceRun.SOURCE_CONSOLE);
+    }
+
+    /**
+     * 前台确认仍把恢复内容流回当前聊天窗口，同时把恢复生命周期写回工单。
+     */
+    private Flux<ChatStreamEvent> trackedResume(
+            PendingConfirmation pending,
+            ResumePlan plan) {
+        return Flux.defer(() -> {
+            markResumeRunning(pending.confirmationId());
+            AtomicBoolean finalized = new AtomicBoolean(false);
+            AtomicReference<String> doneStatus = new AtomicReference<>();
+            AtomicReference<String> errorMessage = new AtomicReference<>();
+            return resumeFrames(pending, plan)
+                    .doOnNext(event -> {
+                        if (ChatStreamEvent.TYPE_ERROR.equals(event.type())) {
+                            Object message = event.data().get("message");
+                            errorMessage.set(message == null ? "Agent 恢复执行失败" : String.valueOf(message));
+                        } else if (ChatStreamEvent.TYPE_DONE.equals(event.type())) {
+                            Object status = event.data().get("status");
+                            doneStatus.set(status == null ? ChatStreamEvent.STATUS_DONE : String.valueOf(status));
+                        }
+                    })
+                    .doOnComplete(() -> finalizeResume(
+                            pending.confirmationId(), finalized, doneStatus.get(), errorMessage.get()))
+                    .doOnError(error -> {
+                        if (finalized.compareAndSet(false, true)) {
+                            markResumeFailed(pending.confirmationId(), errorSummary(error));
+                        }
+                    })
+                    .doFinally(signal -> {
+                        if (signal == reactor.core.publisher.SignalType.CANCEL
+                                && finalized.compareAndSet(false, true)) {
+                            markResumeCompleted(
+                                    pending.confirmationId(),
+                                    PendingConfirmation.RESUME_CANCELLED);
+                        }
+                    });
+        });
+    }
+
+    private void dispatchResume(PendingConfirmation pending, ResumePlan plan) {
+        Runnable task = () -> trackedResume(pending, plan)
+                .subscribe(
+                        event -> {
+                            // 后台执行不需要把回复推给审批页面；会话状态与链路仍由 Agent 自己持久化。
+                        },
+                        error -> {
+                            markResumeFailed(pending.confirmationId(), errorSummary(error));
+                            log.error("[Approval] 后台恢复异常 confirmation={} agent={}",
+                                    pending.confirmationId(), pending.agentId(), error);
+                        });
+        try {
+            if (resumeExecutor == null) {
+                Schedulers.boundedElastic().schedule(task);
+            } else {
+                resumeExecutor.execute(task);
+            }
+        } catch (RuntimeException error) {
+            markResumeFailed(pending.confirmationId(), errorSummary(error));
+            throw new ApprovalResumeDispatchException(
+                    "审批已保存，但后台恢复任务提交失败：" + errorSummary(error), error);
+        }
+    }
+
+    private void finalizeResume(
+            String confirmationId,
+            AtomicBoolean finalized,
+            String doneStatus,
+            String errorMessage) {
+        if (!finalized.compareAndSet(false, true)) {
+            return;
+        }
+        if (ChatStreamEvent.STATUS_DONE.equals(doneStatus)) {
+            markResumeCompleted(confirmationId, PendingConfirmation.RESUME_COMPLETED);
+        } else if (ChatStreamEvent.STATUS_WAITING.equals(doneStatus)) {
+            markResumeCompleted(confirmationId, PendingConfirmation.RESUME_WAITING_APPROVAL);
+        } else if (ChatStreamEvent.STATUS_CANCELLED.equals(doneStatus)) {
+            markResumeCompleted(confirmationId, PendingConfirmation.RESUME_CANCELLED);
+        } else {
+            markResumeFailed(
+                    confirmationId,
+                    errorMessage == null || errorMessage.isBlank()
+                            ? "Agent 恢复执行失败" : errorMessage);
+        }
+    }
+
+    private void markResumeRunning(String confirmationId) {
+        try {
+            confirmationStore.markResumeRunning(confirmationId);
+        } catch (Exception error) {
+            log.warn("[Approval] 更新恢复状态 RUNNING 失败 confirmation={} err={}",
+                    confirmationId, errorSummary(error));
+        }
+    }
+
+    private void markResumeCompleted(String confirmationId, String resumeStatus) {
+        try {
+            confirmationStore.markResumeCompleted(confirmationId, resumeStatus);
+        } catch (Exception error) {
+            log.warn("[Approval] 更新恢复终态失败 confirmation={} status={} err={}",
+                    confirmationId, resumeStatus, errorSummary(error));
+        }
+    }
+
+    private void markResumeFailed(String confirmationId, String error) {
+        try {
+            confirmationStore.markResumeFailed(confirmationId, error);
+        } catch (Exception updateError) {
+            log.warn("[Approval] 更新恢复失败状态失败 confirmation={} err={}",
+                    confirmationId, errorSummary(updateError));
+        }
+    }
+
+    private ToolApprovalView toApprovalView(PendingConfirmation pending) {
+        return new ToolApprovalView(
+                pending.confirmationId(),
+                pending.agentId(),
+                pending.sessionId(),
+                pending.userId(),
+                pending.approvalMode(),
+                pending.runId(),
+                pending.replyId(),
+                confirmationTools(pending.toolCalls()),
+                pending.createdAtMs(),
+                pending.expiresAtMs(),
+                pending.status(),
+                pending.decision(),
+                approvalDecisionViews(pending),
+                pending.consumedBy(),
+                pending.consumedAtMs(),
+                pending.decisionNote(),
+                pending.consumeMode(),
+                pending.resumeStatus(),
+                pending.resumeError(),
+                pending.resumeStartedAtMs(),
+                pending.resumeCompletedAtMs());
+    }
+
+    private static List<ToolApprovalDecisionView> approvalDecisionViews(
+            PendingConfirmation pending) {
+        Map<String, ToolConfirmationDecision> byCall = new LinkedHashMap<>();
+        for (ToolConfirmationDecision decision : pending.decisions()) {
+            byCall.put(decision.toolCallId(), decision);
+        }
+        return pending.toolCalls().stream().map(tool -> {
+            ToolConfirmationDecision decision = byCall.get(tool.getId());
+            return new ToolApprovalDecisionView(
+                    tool.getId(),
+                    tool.getName(),
+                    decision != null && decision.approved(),
+                    decision != null && Boolean.TRUE.equals(decision.applyToolRule()));
+        }).toList();
+    }
+
+    private static String errorSummary(Throwable error) {
+        if (error == null) {
+            return "Agent 恢复执行失败";
+        }
+        String message = error.getMessage();
+        return message == null || message.isBlank()
+                ? error.getClass().getSimpleName()
+                : error.getClass().getSimpleName() + ": " + message;
+    }
+
+    private record ResumePlan(
+            List<ConfirmResult> confirmResults,
+            String replyId) {
     }
 
     private static void validatePending(

@@ -19,6 +19,9 @@ public class PendingConfirmationToolCodec {
     private static final TypeReference<List<Map<String, Object>>> LIST_TYPE =
             new TypeReference<>() {
             };
+    private static final TypeReference<List<ToolConfirmationDecision>> DECISIONS_TYPE =
+            new TypeReference<>() {
+            };
 
     private final ObjectMapper objectMapper;
 
@@ -66,6 +69,25 @@ public class PendingConfirmationToolCodec {
             return List.copyOf(result);
         } catch (Exception e) {
             throw new IllegalStateException("工具调用快照反序列化失败", e);
+        }
+    }
+
+    public String encodeDecisions(List<ToolConfirmationDecision> decisions) {
+        try {
+            return objectMapper.writeValueAsString(decisions == null ? List.of() : decisions);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("工具审批决定序列化失败", e);
+        }
+    }
+
+    public List<ToolConfirmationDecision> decodeDecisions(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return List.copyOf(objectMapper.readValue(json, DECISIONS_TYPE));
+        } catch (Exception e) {
+            throw new IllegalStateException("工具审批决定反序列化失败", e);
         }
     }
 

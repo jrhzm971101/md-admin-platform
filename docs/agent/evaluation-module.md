@@ -69,6 +69,27 @@ Case 的评测维度支持多选，不再区分主维度和关联维度。每条
 最终由前端组装 `target / expected / checks` 后提交。批量导入仍接受 JSON 数组，
 便于从其他环境迁移或由脚本生成。
 
+## 评测集与一键运行
+
+评测集用于把一组评测案例保存成可重复使用的回归集合：
+
+1. 在“评测案例”中维护题目、目标、预期和检查规则。
+2. 在“评测集”中选择一组案例并保存，列表顺序就是运行顺序。
+3. 点击“一键运行”，平台把评测集展开为一次普通 Run，并继续复用串行执行、
+   汇总、Trace、LLM 影子判官和基线对比能力。
+
+评测集每次修改都会递增版本。启动运行时，平台会同时冻结评测集版本、启用的案例
+清单和完整案例内容快照（`md_eval_suite_run`）。执行器和结果页都读取该快照，
+因此运行排队或执行期间修改、停用、删除原案例，不会改变已经启动的评测结果。
+
+规则补充：
+
+- 停用的案例不进入本次运行；没有任何启用案例时拒绝启动。
+- 停用的评测集不允许一键运行。
+- 删除评测集只删除集合定义和成员关系，不删除历史运行及其案例快照。
+- 一键运行使用各案例自身的执行目标；临时多选批量运行仍通过 Run 接口提交
+  `caseIds`，并可配置 Run 级目标覆盖、LLM 判官和基线。
+
 ## 执行目标
 
 目标必须显式包含 `type`，不从 `agentId/modelRef` 推断：
@@ -134,6 +155,10 @@ GET/POST    /api/evaluations/cases
 GET/PUT/DELETE /api/evaluations/cases/{caseId}
 POST        /api/evaluations/cases/import
 
+GET/POST    /api/evaluations/suites
+GET/PUT/DELETE /api/evaluations/suites/{suiteId}
+POST        /api/evaluations/suites/{suiteId}/run
+
 GET/POST    /api/evaluations/runs
 GET         /api/evaluations/runs/{evalRunId}
 POST        /api/evaluations/runs/{evalRunId}/cancel
@@ -148,8 +173,9 @@ GET         /api/evaluations/runs/{evalRunId}/compare?baselineRunId=...
 agent-platform/md-agent-bootstrap/src/main/resources/db/eval-schema.sql
 ```
 
-首次访问评测 API 时由 `EvaluationSchemaStore` 自动执行。三张表分别为
-`md_eval_case`、`md_eval_run`、`md_eval_result`。
+首次访问评测 API 时由 `EvaluationSchemaStore` 自动执行。六张表分别为
+`md_eval_case`、`md_eval_run`、`md_eval_result`、`md_eval_suite`、
+`md_eval_suite_case` 和 `md_eval_suite_run`。
 
 ## 示例样例
 

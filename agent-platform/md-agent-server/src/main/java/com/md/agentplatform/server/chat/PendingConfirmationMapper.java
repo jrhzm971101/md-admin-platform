@@ -36,9 +36,28 @@ public interface PendingConfirmationMapper extends BaseMapper<AgentConfirmationE
               FROM md_agent_confirmation
              WHERE status = 'PENDING'
                AND expires_at_ms >= #{nowMs}
-             ORDER BY created_at_ms ASC
+             ORDER BY created_at_ms ASC, confirmation_id ASC
             """)
     List<AgentConfirmationEntity> findPending(@Param("nowMs") long nowMs);
+
+    @Select("""
+            SELECT *
+              FROM md_agent_confirmation
+             ORDER BY created_at_ms DESC, confirmation_id DESC
+             LIMIT #{limit}
+            """)
+    List<AgentConfirmationEntity> findRecent(@Param("limit") int limit);
+
+    @Select("""
+            SELECT *
+              FROM md_agent_confirmation
+             WHERE approval_mode = #{approvalMode}
+             ORDER BY created_at_ms DESC, confirmation_id DESC
+             LIMIT #{limit}
+            """)
+    List<AgentConfirmationEntity> findRecentByApprovalMode(
+            @Param("approvalMode") String approvalMode,
+            @Param("limit") int limit);
 
     @Update("""
             UPDATE md_agent_confirmation
@@ -46,6 +65,11 @@ public interface PendingConfirmationMapper extends BaseMapper<AgentConfirmationE
                    consumed_at_ms = #{nowMs},
                    consumed_by = #{consumedBy},
                    consume_mode = #{consumeMode},
+                   decision = #{decision},
+                   decision_json = #{decisionJson},
+                   decision_note = #{decisionNote},
+                   resume_status = 'SCHEDULED',
+                   resume_error = NULL,
                    version = version + 1
              WHERE confirmation_id = #{confirmationId}
                AND status = 'PENDING'
@@ -55,5 +79,52 @@ public interface PendingConfirmationMapper extends BaseMapper<AgentConfirmationE
             @Param("confirmationId") String confirmationId,
             @Param("nowMs") long nowMs,
             @Param("consumedBy") String consumedBy,
-            @Param("consumeMode") String consumeMode);
+            @Param("consumeMode") String consumeMode,
+            @Param("decision") String decision,
+            @Param("decisionJson") String decisionJson,
+            @Param("decisionNote") String decisionNote);
+
+    @Update("""
+            UPDATE md_agent_confirmation
+               SET resume_status = 'RUNNING',
+                   resume_started_at_ms = COALESCE(resume_started_at_ms, #{nowMs}),
+                   version = version + 1
+             WHERE confirmation_id = #{confirmationId}
+               AND status = 'CONSUMED'
+               AND resume_status = 'SCHEDULED'
+            """)
+    int markResumeRunning(
+            @Param("confirmationId") String confirmationId,
+            @Param("nowMs") long nowMs);
+
+    @Update("""
+            UPDATE md_agent_confirmation
+               SET resume_status = #{resumeStatus},
+                   resume_error = NULL,
+                   resume_completed_at_ms = #{nowMs},
+                   version = version + 1
+             WHERE confirmation_id = #{confirmationId}
+               AND status = 'CONSUMED'
+               AND resume_status IN ('SCHEDULED', 'RUNNING')
+            """)
+    int markResumeCompleted(
+            @Param("confirmationId") String confirmationId,
+            @Param("resumeStatus") String resumeStatus,
+            @Param("nowMs") long nowMs);
+
+    @Update("""
+            UPDATE md_agent_confirmation
+               SET resume_status = 'FAILED',
+                   resume_error = #{resumeError},
+                   resume_started_at_ms = COALESCE(resume_started_at_ms, #{nowMs}),
+                   resume_completed_at_ms = #{nowMs},
+                   version = version + 1
+             WHERE confirmation_id = #{confirmationId}
+               AND status = 'CONSUMED'
+               AND resume_status IN ('SCHEDULED', 'RUNNING')
+            """)
+    int markResumeFailed(
+            @Param("confirmationId") String confirmationId,
+            @Param("resumeError") String resumeError,
+            @Param("nowMs") long nowMs);
 }

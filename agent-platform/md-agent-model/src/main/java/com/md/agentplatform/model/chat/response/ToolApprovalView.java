@@ -21,5 +21,16 @@ public record ToolApprovalView(
         String replyId,
         List<Map<String, Object>> tools,
         long createdAtMs,
-        long expiresAtMs) {
+        long expiresAtMs,
+        String status,
+        String decision,
+        List<ToolApprovalDecisionView> decisions,
+        String decisionBy,
+        Long decisionAtMs,
+        String decisionNote,
+        String consumeMode,
+        String resumeStatus,
+        String resumeError,
+        Long resumeStartedAtMs,
+        Long resumeCompletedAtMs) {
 }

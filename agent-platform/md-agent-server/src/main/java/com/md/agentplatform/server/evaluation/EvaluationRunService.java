@@ -11,8 +11,10 @@ import com.md.agentplatform.server.controlplane.store.ControlPlaneStore;
 import com.md.agentplatform.server.evaluation.entity.EvaluationCaseEntity;
 import com.md.agentplatform.server.evaluation.entity.EvaluationResultEntity;
 import com.md.agentplatform.server.evaluation.entity.EvaluationRunEntity;
+import com.md.agentplatform.server.evaluation.entity.EvaluationSuiteRunEntity;
 import com.md.agentplatform.server.evaluation.mapper.EvaluationResultMapper;
 import com.md.agentplatform.server.evaluation.mapper.EvaluationRunMapper;
+import com.md.agentplatform.server.evaluation.mapper.EvaluationSuiteRunMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -34,6 +36,8 @@ public class EvaluationRunService {
     private final EvaluationSchemaStore schema;
     private final EvaluationExecutor executor;
     private final ControlPlaneStore controlPlane;
+    private final EvaluationSuiteService suites;
+    private final EvaluationSuiteRunMapper suiteRunMapper;
 
     public EvaluationRunService(
             EvaluationRunMapper runMapper,
@@ -41,13 +45,17 @@ public class EvaluationRunService {
             EvaluationCaseService caseService,
             EvaluationSchemaStore schema,
             EvaluationExecutor executor,
-            ControlPlaneStore controlPlane) {
+            ControlPlaneStore controlPlane,
+            EvaluationSuiteService suites,
+            EvaluationSuiteRunMapper suiteRunMapper) {
         this.runMapper = runMapper;
         this.resultMapper = resultMapper;
         this.caseService = caseService;
         this.schema = schema;
         this.executor = executor;
         this.controlPlane = controlPlane;
+        this.suites = suites;
+        this.suiteRunMapper = suiteRunMapper;
     }
 
     public EvaluationViews.RunView create(
@@ -58,7 +66,10 @@ public class EvaluationRunService {
         if (request == null) {
             throw badRequest("评测运行内容不能为空");
         }
-        List<EvaluationCaseEntity> cases = caseService.entities(request.caseIds());
+        EvaluationSuiteService.ResolvedSuite resolvedSuite = request.suiteId() == null
+                || request.suiteId().isBlank() ? null : suites.resolveForRun(request.suiteId());
+        List<EvaluationCaseEntity> cases = resolvedSuite == null
+                ? caseService.entities(request.caseIds()) : resolvedSuite.cases();
         if (cases.isEmpty()) {
             throw badRequest("没有可运行的评测案例");
         }
@@ -69,10 +80,17 @@ public class EvaluationRunService {
 
         EvaluationRunEntity row = new EvaluationRunEntity();
         row.setEvalRunId("er-" + UUID.randomUUID().toString().replace("-", ""));
+        String defaultName;
+        if (resolvedSuite == null) {
+            defaultName = "评测 " + nowLabel();
+        } else {
+            int version = resolvedSuite.suite().getVersion() == null
+                    ? 1 : resolvedSuite.suite().getVersion();
+            defaultName = resolvedSuite.suite().getName()
+                    + " v" + version + " · " + nowLabel();
+        }
         row.setName(request.name() == null || request.name().isBlank()
-                ? "评测 " + java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                : request.name().trim());
+                ? defaultName : request.name().trim());
         row.setStatus("PENDING");
         row.setCaseIds(cases.stream().map(EvaluationCaseEntity::getCaseId).toList());
         row.setTotalCases(cases.size());
@@ -85,6 +103,18 @@ public class EvaluationRunService {
         row.setCreatedBy(actor == null || actor.isBlank() ? "console" : actor.trim());
         row.setCreatedUserId(userId == null || userId.isBlank() ? row.getCreatedBy() : userId.trim());
         runMapper.insert(row);
+        if (resolvedSuite != null) {
+            EvaluationSuiteRunEntity link = new EvaluationSuiteRunEntity();
+            link.setEvalRunId(row.getEvalRunId());
+            link.setSuiteId(resolvedSuite.suite().getSuiteId());
+            link.setSuiteKey(resolvedSuite.suite().getSuiteKey());
+            link.setSuiteName(resolvedSuite.suite().getName());
+            link.setSuiteVersion(resolvedSuite.suite().getVersion() == null
+                    ? 1 : resolvedSuite.suite().getVersion());
+            link.setCasesSnapshot(suites.snapshotCases(cases));
+            link.setCreatedAtMs(System.currentTimeMillis());
+            suiteRunMapper.insert(link);
+        }
         executor.startAsync(row.getEvalRunId());
         return view(row, List.of());
     }
@@ -121,8 +151,7 @@ public class EvaluationRunService {
         List<EvaluationResultEntity> results = results(evalRunId);
         Map<String, EvaluationCaseEntity> casesById = results.isEmpty()
                 ? Map.of()
-                : caseService.entities(
-                        results.stream().map(EvaluationResultEntity::getCaseId).toList())
+                : suites.casesForRun(row)
                 .stream().collect(java.util.stream.Collectors.toMap(
                         EvaluationCaseEntity::getCaseId, item -> item));
         return new EvaluationViews.RunDetail(
@@ -364,5 +393,10 @@ public class EvaluationRunService {
 
     private static ResponseStatusException badRequest(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private static String nowLabel() {
+        return java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
     }
 }

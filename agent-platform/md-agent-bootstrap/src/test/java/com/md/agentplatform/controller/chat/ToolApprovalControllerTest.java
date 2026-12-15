@@ -7,6 +7,7 @@ import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.chat.ApprovalPolicyResolver;
 import com.md.agentplatform.server.chat.PendingConfirmationStore;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ToolApprovalDecisionResult;
 import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
@@ -17,7 +18,6 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.message.ToolUseBlock;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.security.oauth2.jwt.Jwt;
 import reactor.core.publisher.Flux;
 
@@ -67,7 +67,7 @@ class ToolApprovalControllerTest {
         ApprovalPolicyResolver policyResolver = mock(ApprovalPolicyResolver.class);
         when(policyResolver.resolve(eq(AGENT), anyList())).thenReturn(ApprovalMode.ADMIN);
         ChatStreamService service = new ChatStreamService(
-                manager, PendingConfirmationStore.inMemory(), null, policyResolver);
+                manager, PendingConfirmationStore.inMemory(), null, policyResolver, Runnable::run);
         List<ChatStreamEvent> waiting = service.chat(
                 AGENT, "执行危险操作", "session-e2e", "ordinary-user")
                 .collectList()
@@ -83,41 +83,40 @@ class ToolApprovalControllerTest {
 
         AgentChatController chatController =
                 new AgentChatController(service, new ObjectMapper(), 60_000);
-        ToolApprovalController approvalController =
-                new ToolApprovalController(service, chatController);
+        ToolApprovalController approvalController = new ToolApprovalController(service);
 
-        ResponseEntity<?> pendingResponse = approvalController.list();
-        @SuppressWarnings("unchecked")
-        List<ToolApprovalView> pending = (List<ToolApprovalView>) pendingResponse.getBody();
+        List<ToolApprovalView> pending = approvalController.list(100);
         assertEquals(1, pending.size());
         assertEquals("ordinary-user", pending.get(0).userId());
 
-        ResponseEntity<?> decisionResponse = approvalController.decide(
+        ResponseEntity<ToolApprovalDecisionResult> decisionResponse = approvalController.decide(
                 confirmationId,
                 new ApprovalDecisionRequest(
                         List.of(new ApprovalToolDecision("call-approval", true)),
                         "admin approved"),
                 null,
                 "admin");
-        @SuppressWarnings("unchecked")
-        Flux<ServerSentEvent<String>> frames =
-                (Flux<ServerSentEvent<String>>) decisionResponse.getBody();
-        List<ServerSentEvent<String>> resumed = frames.collectList().block();
-
-        assertFalse(resumed.isEmpty());
-        assertTrue(resumed.stream().anyMatch(frame ->
-                frame.data() != null && frame.data().contains("审批后继续执行")));
+        assertTrue(decisionResponse.getBody() != null);
+        assertEquals("ACCEPTED", decisionResponse.getBody().status());
+        assertEquals("APPROVED", decisionResponse.getBody().decision());
         assertTrue(service.pendingApprovals().isEmpty());
+        List<ToolApprovalView> history = approvalController.list(100);
+        assertEquals(1, history.size());
+        assertEquals("CONSUMED", history.get(0).status());
+        assertEquals("APPROVED", history.get(0).decision());
+        assertEquals("admin", history.get(0).decisionBy());
+        assertEquals("admin approved", history.get(0).decisionNote());
+        assertEquals("COMPLETED", history.get(0).resumeStatus());
     }
 
     @Test
     void approvalActorUsesPreferredUsernameInsteadOfSubject() {
         ChatStreamService service = mock(ChatStreamService.class);
-        AgentChatController chatController = mock(AgentChatController.class);
-        when(service.decideApproval(eq("confirmation-1"), anyList(), eq("alice")))
-                .thenReturn(Flux.empty());
-        when(chatController.streamFrames(any())).thenReturn(Flux.empty());
-        ToolApprovalController controller = new ToolApprovalController(service, chatController);
+        when(service.submitApprovalDecision(
+                eq("confirmation-1"), anyList(), eq("alice"), eq("approved")))
+                .thenReturn(new ToolApprovalDecisionResult(
+                        "confirmation-1", "ACCEPTED", "APPROVED", "SCHEDULED", "已提交"));
+        ToolApprovalController controller = new ToolApprovalController(service);
         Jwt jwt = Jwt.withTokenValue("token")
                 .header("alg", "none")
                 .subject("5")
@@ -132,6 +131,7 @@ class ToolApprovalControllerTest {
                 jwt,
                 "forged-operator");
 
-        verify(service).decideApproval(eq("confirmation-1"), anyList(), eq("alice"));
+        verify(service).submitApprovalDecision(
+                eq("confirmation-1"), anyList(), eq("alice"), eq("approved"));
     }
 }

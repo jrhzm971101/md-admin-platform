@@ -1,6 +1,8 @@
 package com.md.agentplatform.controller.controlplane;
 
 import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
+import com.md.agentplatform.server.chat.ApprovalAuthorizationException;
+import com.md.agentplatform.server.chat.ApprovalResumeDispatchException;
 import com.md.agentplatform.server.dataaccess.ResourceAuthorizationException;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -58,6 +60,29 @@ class ControlPlaneExceptionHandlerTest {
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertEquals("RPM/TPM 上限不能为负数", response.getBody().get("error"));
         assertEquals("BAD_REQUEST", response.getBody().get("code"));
+    }
+
+    @Test
+    void approvalAuthorizationKeepsExplicitBusinessCode() {
+        ResponseEntity<Map<String, Object>> response =
+                handler.handleApprovalAuthorization(ApprovalAuthorizationException.adminRequired());
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals("ADMIN_APPROVAL_REQUIRED", response.getBody().get("code"));
+        assertEquals("该工具调用必须由管理员审批，当前用户不能自行确认",
+                response.getBody().get("error"));
+    }
+
+    @Test
+    void approvalDispatchFailureIsReportedAsRetryableServiceUnavailable() {
+        ResponseEntity<Map<String, Object>> response = handler.handleApprovalDispatch(
+                new ApprovalResumeDispatchException(
+                        "审批已保存，但后台恢复任务提交失败：executor saturated", null));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertEquals("APPROVAL_RESUME_DISPATCH_FAILED", response.getBody().get("code"));
+        assertEquals("审批已保存，但后台恢复任务提交失败：executor saturated",
+                response.getBody().get("error"));
     }
 
     @Test

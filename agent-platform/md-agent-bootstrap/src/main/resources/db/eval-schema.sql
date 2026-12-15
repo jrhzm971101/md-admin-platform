@@ -72,3 +72,47 @@ CREATE TABLE IF NOT EXISTS `md_eval_result`
     KEY `idx_eval_result_trace` (`trace_run_id`),
     KEY `idx_eval_result_query` (`rag_query_id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '评测结果';
+
+CREATE TABLE IF NOT EXISTS `md_eval_suite`
+(
+    `suite_id`      VARCHAR(64)  NOT NULL,
+    `suite_key`     VARCHAR(128) NOT NULL COMMENT '稳定的业务键',
+    `name`          VARCHAR(255) NOT NULL,
+    `description`   TEXT                  DEFAULT NULL,
+    `version`       INT          NOT NULL DEFAULT 1 COMMENT '每次修改递增',
+    `enabled`       TINYINT(1)   NOT NULL DEFAULT 1,
+    `created_at_ms` BIGINT       NOT NULL,
+    `updated_at_ms` BIGINT       NOT NULL,
+    `created_by`    VARCHAR(128) NOT NULL,
+    `updated_by`    VARCHAR(128) NOT NULL,
+    PRIMARY KEY (`suite_id`),
+    UNIQUE KEY `uk_eval_suite_key` (`suite_key`),
+    KEY `idx_eval_suite_enabled` (`enabled`, `updated_at_ms`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '可复用评测集';
+
+CREATE TABLE IF NOT EXISTS `md_eval_suite_case`
+(
+    `id`         BIGINT       NOT NULL AUTO_INCREMENT,
+    `suite_id`   VARCHAR(64)  NOT NULL,
+    `case_id`    VARCHAR(64)  NOT NULL,
+    `sort_order` INT          NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_eval_suite_case` (`suite_id`, `case_id`),
+    KEY `idx_eval_suite_case_order` (`suite_id`, `sort_order`),
+    KEY `idx_eval_suite_case_case` (`case_id`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '评测集案例成员';
+
+CREATE TABLE IF NOT EXISTS `md_eval_suite_run`
+(
+    `id`                   BIGINT       NOT NULL AUTO_INCREMENT,
+    `eval_run_id`          VARCHAR(64)  NOT NULL,
+    `suite_id`             VARCHAR(64)  NOT NULL,
+    `suite_key`            VARCHAR(128) NOT NULL,
+    `suite_name`           VARCHAR(255) NOT NULL,
+    `suite_version`        INT          NOT NULL,
+    `cases_snapshot_json`  JSON         NOT NULL COMMENT '运行时冻结的案例内容',
+    `created_at_ms`        BIGINT       NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_eval_suite_run` (`eval_run_id`),
+    KEY `idx_eval_suite_run_suite` (`suite_id`, `created_at_ms`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '评测运行与评测集版本关联';
