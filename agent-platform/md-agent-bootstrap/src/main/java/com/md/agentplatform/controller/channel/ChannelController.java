@@ -33,6 +33,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -40,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -235,21 +238,24 @@ public class ChannelController {
      */
     @PutMapping("/{channelId}")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> save(@PathVariable String channelId, @RequestBody ChannelUpsertRequest body,
-                                  @RequestHeader(value = "X-Operator", required = false) String operator) {
-        ChannelDefinitionBundle bundle = toBundle(body, channelId);
-        if (bundle == null) {
-            return badRequest(List.of("请求体缺少 channel 内容"));
-        }
-        List<String> problems = validator.problems(bundle);
-        if (!problems.isEmpty()) {
-            return badRequest(problems);
-        }
-        if (!store.saveChannel(bundle, operator(operator))) {
-            return notFound(channelId);
-        }
-        readModel.invalidate();
-        return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
+    public Mono<ResponseEntity<?>> save(@PathVariable String channelId,
+                                        @RequestBody ChannelUpsertRequest body,
+                                        @RequestHeader(value = "X-Operator", required = false) String operator) {
+        return blocking(() -> {
+            ChannelDefinitionBundle bundle = toBundle(body, channelId);
+            if (bundle == null) {
+                return badRequest(List.of("请求体缺少 channel 内容"));
+            }
+            List<String> problems = validator.problems(bundle);
+            if (!problems.isEmpty()) {
+                return badRequest(problems);
+            }
+            if (!store.saveChannel(bundle, operator(operator))) {
+                return notFound(channelId);
+            }
+            readModel.invalidate();
+            return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
+        });
     }
 
     /**
@@ -264,14 +270,16 @@ public class ChannelController {
      */
     @DeleteMapping("/{channelId}")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> delete(@PathVariable String channelId) {
-        if (store.findChannel(channelId) == null) {
-            return notFound(channelId);
-        }
-        store.deleteChannel(channelId);
-        readModel.invalidate();
-        channelRuntime.forget(channelId);
-        return ResponseEntity.ok(Map.of("deleted", channelId));
+    public Mono<ResponseEntity<?>> delete(@PathVariable String channelId) {
+        return blocking(() -> {
+            if (store.findChannel(channelId) == null) {
+                return notFound(channelId);
+            }
+            store.deleteChannel(channelId);
+            readModel.invalidate();
+            channelRuntime.forget(channelId);
+            return ResponseEntity.ok(Map.of("deleted", channelId));
+        });
     }
 
     // ==================================================================================
@@ -287,22 +295,24 @@ public class ChannelController {
      */
     @PostMapping("/{channelId}/publish")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> publish(@PathVariable String channelId,
-                                     @RequestBody(required = false) PublishRequest body,
-                                     @RequestHeader(value = "X-Operator", required = false) String operator) {
-        ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
-        if (bundle == null) {
-            return notFound(channelId);
-        }
-        List<String> problems = validator.problems(bundle);
-        if (!problems.isEmpty()) {
-            return badRequest(problems);
-        }
-        store.publish(ResourceType.CHANNEL, channelId, operator(operator),
-                body == null ? null : body.changeNote());
-        readModel.invalidate();
-        channelRuntime.apply(channelId);
-        return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
+    public Mono<ResponseEntity<?>> publish(@PathVariable String channelId,
+                                           @RequestBody(required = false) PublishRequest body,
+                                           @RequestHeader(value = "X-Operator", required = false) String operator) {
+        return blocking(() -> {
+            ChannelDefinitionBundle bundle = store.loadChannelBundle(channelId);
+            if (bundle == null) {
+                return notFound(channelId);
+            }
+            List<String> problems = validator.problems(bundle);
+            if (!problems.isEmpty()) {
+                return badRequest(problems);
+            }
+            store.publish(ResourceType.CHANNEL, channelId, operator(operator),
+                    body == null ? null : body.changeNote());
+            readModel.invalidate();
+            channelRuntime.apply(channelId);
+            return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
+        });
     }
 
     /**
@@ -314,16 +324,19 @@ public class ChannelController {
      */
     @PostMapping("/{channelId}/rollback")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> rollback(@PathVariable String channelId, @RequestBody RollbackRequest body,
-                                      @RequestHeader(value = "X-Operator", required = false) String operator) {
-        if (store.findChannel(channelId) == null) {
-            return notFound(channelId);
-        }
-        store.rollback(ResourceType.CHANNEL, channelId, body.version(), operator(operator));
-        readModel.invalidate();
-        return ResponseEntity.ok(Map.of(
-                "note", "已回滚到 v" + body.version() + " 并置为草稿；线上仍是原版本，需再点一次「发布」才生效",
-                "channel", view(store.loadChannelBundle(channelId), false)));
+    public Mono<ResponseEntity<?>> rollback(@PathVariable String channelId,
+                                            @RequestBody RollbackRequest body,
+                                            @RequestHeader(value = "X-Operator", required = false) String operator) {
+        return blocking(() -> {
+            if (store.findChannel(channelId) == null) {
+                return notFound(channelId);
+            }
+            store.rollback(ResourceType.CHANNEL, channelId, body.version(), operator(operator));
+            readModel.invalidate();
+            return ResponseEntity.ok(Map.of(
+                    "note", "已回滚到 v" + body.version() + " 并置为草稿；线上仍是原版本，需再点一次「发布」才生效",
+                    "channel", view(store.loadChannelBundle(channelId), false)));
+        });
     }
 
     /**
@@ -334,12 +347,14 @@ public class ChannelController {
      */
     @PostMapping("/{channelId}/reload")
     @PreAuthorize("@resourceAccessAuthorizer.requireResource(authentication, 'CHANNEL', #channelId)")
-    public ResponseEntity<?> reload(@PathVariable String channelId) {
-        if (store.findChannel(channelId) == null) {
-            return notFound(channelId);
-        }
-        channelRuntime.apply(channelId);
-        return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
+    public Mono<ResponseEntity<?>> reload(@PathVariable String channelId) {
+        return blocking(() -> {
+            if (store.findChannel(channelId) == null) {
+                return notFound(channelId);
+            }
+            channelRuntime.apply(channelId);
+            return ResponseEntity.ok(view(store.loadChannelBundle(channelId), false));
+        });
     }
 
     /**
@@ -375,6 +390,10 @@ public class ChannelController {
     private ChannelView view(ChannelDefinitionBundle bundle, boolean maskSecrets) {
         ChannelEntity channel = bundle.channel();
         return view(bundle, channelRuntime.statusOf(bundle), maskSecrets);
+    }
+
+    private static <T> Mono<T> blocking(Supplier<T> work) {
+        return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
     }
 
     private ChannelView view(ChannelDefinitionBundle bundle, ChannelRuntimeStatus runtime, boolean maskSecrets) {
