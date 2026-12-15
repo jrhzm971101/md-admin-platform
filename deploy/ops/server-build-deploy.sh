@@ -95,13 +95,32 @@ if [[ ! -d "${SOURCE_DIR}/.git" ]]; then
     clone --depth 1 --single-branch --no-checkout "${REPO_URL}" "${SOURCE_DIR}"
 fi
 
-echo "[BUILD] 拉取 ${GIT_REF}"
-retry git -C "${SOURCE_DIR}" \
+echo "[BUILD] 解析远端提交: ${GIT_REF}"
+REMOTE_REFS="$(retry git -C "${SOURCE_DIR}" \
   -c http.version=HTTP/1.1 \
   -c http.lowSpeedLimit=1000 \
   -c http.lowSpeedTime=20 \
-  fetch --depth 1 --prune origin "${GIT_REF}"
-COMMIT="$(git -C "${SOURCE_DIR}" rev-parse FETCH_HEAD)"
+  ls-remote origin "${GIT_REF}" "refs/heads/${GIT_REF}" "refs/tags/${GIT_REF}" "refs/tags/${GIT_REF}^{}")"
+COMMIT="$(printf '%s\n' "${REMOTE_REFS}" | awk 'NF >= 2 { sha = $1 } END { print sha }')"
+
+if [[ -z "${COMMIT}" ]]; then
+  retry git -C "${SOURCE_DIR}" \
+    -c http.version=HTTP/1.1 \
+    -c http.lowSpeedLimit=1000 \
+    -c http.lowSpeedTime=20 \
+    fetch --depth 1 --prune origin "${GIT_REF}"
+  COMMIT="$(git -C "${SOURCE_DIR}" rev-parse FETCH_HEAD)"
+elif ! git -C "${SOURCE_DIR}" cat-file -e "${COMMIT}^{commit}" 2>/dev/null; then
+  echo "[BUILD] 本地缺少 ${COMMIT}，拉取增量"
+  retry git -C "${SOURCE_DIR}" \
+    -c http.version=HTTP/1.1 \
+    -c http.lowSpeedLimit=1000 \
+    -c http.lowSpeedTime=20 \
+    fetch --depth 1 --prune origin "${GIT_REF}"
+  COMMIT="$(git -C "${SOURCE_DIR}" rev-parse FETCH_HEAD)"
+else
+  COMMIT="$(git -C "${SOURCE_DIR}" rev-parse "${COMMIT}^{commit}")"
+fi
 SHORT_COMMIT="$(git -C "${SOURCE_DIR}" rev-parse --short=12 "${COMMIT}")"
 IMAGE_TAG="${IMAGE_TAG:-build-${SHORT_COMMIT}}"
 IMAGE="${SERVICE}:${IMAGE_TAG}"

@@ -41,7 +41,8 @@ sudo install -o root -g root -m 0755 \
 
 脚本流程：
 
-1. 浅克隆并拉取 `origin/main`，检出具体 commit；网络抖动会按退避策略重试；
+1. 使用普通浅克隆获取源码，通过轻量 `ls-remote` 比较远端提交；只有本地缺少
+   新提交时才 fetch，检出具体 commit，网络抖动会按退避策略重试；
 2. 使用 Maven Wrapper 和阿里云镜像；
 3. 以 `-Xmx384m`、Serial GC、单线程、`nice` 低优先级编译；
 4. 跳过测试执行及测试代码编译；
