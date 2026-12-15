@@ -44,7 +44,7 @@ sudo install -o root -g root -m 0755 \
 1. 使用普通浅克隆获取源码，通过轻量 `ls-remote` 比较远端提交；只有本地缺少
    新提交时才 fetch，检出具体 commit，网络抖动会按退避策略重试；
 2. 使用 Maven Wrapper 和阿里云镜像；
-3. 以 `-Xmx384m`、Serial GC、单线程、`nice` 低优先级编译；
+3. 以 `-Xmx384m`、Serial GC、单线程、`nice` 低优先级增量编译；
 4. 跳过测试执行及测试代码编译；
 5. 基于 `md-agent-sandbox-runtime:v2-java21` 构建镜像；
 6. 镜像默认标签为 `build-<commit>`；
@@ -61,6 +61,9 @@ sudo install -o root -g root -m 0755 \
 
 # 只构建镜像，不部署
 MD_SKIP_DEPLOY=1 /usr/local/sbin/md-server-build-deploy.sh md-agent-platform main
+
+# 需要时执行全量 clean 构建
+MD_CLEAN_BUILD=1 /usr/local/sbin/md-server-build-deploy.sh md-agent-platform main
 ```
 
 ## 边界

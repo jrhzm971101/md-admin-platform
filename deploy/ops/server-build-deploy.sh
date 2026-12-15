@@ -151,6 +151,10 @@ chmod +x "${SOURCE_DIR}/mvnw"
 
 export MAVEN_USER_HOME
 export MAVEN_OPTS="${MAVEN_OPTS:--Xmx384m -XX:+UseSerialGC}"
+MAVEN_GOALS=(package)
+if [[ "${MD_CLEAN_BUILD:-0}" == "1" ]]; then
+  MAVEN_GOALS=(clean package)
+fi
 
 START_EPOCH="$(date +%s)"
 echo "[BUILD] service=${SERVICE} commit=${SHORT_COMMIT} module=${MODULE}"
@@ -161,7 +165,7 @@ echo "[BUILD] Maven 缓存=${MAVEN_USER_HOME}/repository 日志=${LOG_FILE}"
   nice -n 10 ./mvnw -B -ntp -T1 \
     -s deploy/ops/maven-settings.xml \
     -Dmaven.repo.local="${MAVEN_USER_HOME}/repository" \
-    -pl "${MODULE}" -am clean package \
+    -pl "${MODULE}" -am "${MAVEN_GOALS[@]}" \
     -Dmaven.test.skip=true \
     -Dstyle.color=never
 ) 2>&1 | tee "${LOG_FILE}"
