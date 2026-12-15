@@ -41,7 +41,7 @@ sudo install -o root -g root -m 0755 \
 
 脚本流程：
 
-1. 拉取 `origin/main`，检出具体 commit；
+1. 浅克隆并拉取 `origin/main`，检出具体 commit；网络抖动会按退避策略重试；
 2. 使用 Maven Wrapper 和阿里云镜像；
 3. 以 `-Xmx384m`、Serial GC、单线程、`nice` 低优先级编译；
 4. 跳过测试执行及测试代码编译；

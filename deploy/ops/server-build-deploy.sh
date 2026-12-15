@@ -74,13 +74,27 @@ done
 
 mkdir -p "$(dirname "${SOURCE_DIR}")" "${BUILD_HOME}/logs" "${MAVEN_USER_HOME}"
 
+retry() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$@"; then
+      return 0
+    fi
+    echo "[RETRY] 第 ${attempt} 次执行失败，等待后重试: $*" >&2
+    sleep $((attempt * 4))
+  done
+  return 1
+}
+
 if [[ ! -d "${SOURCE_DIR}/.git" ]]; then
   echo "[BUILD] 初始化源码仓库: ${SOURCE_DIR}"
-  git clone --filter=blob:none --no-checkout "${REPO_URL}" "${SOURCE_DIR}"
+  retry git -c http.version=HTTP/1.1 clone \
+    --depth 1 --filter=blob:none --no-checkout "${REPO_URL}" "${SOURCE_DIR}"
 fi
 
 echo "[BUILD] 拉取 ${GIT_REF}"
-git -C "${SOURCE_DIR}" fetch --prune origin "${GIT_REF}"
+retry git -C "${SOURCE_DIR}" -c http.version=HTTP/1.1 fetch \
+  --depth 1 --prune origin "${GIT_REF}"
 COMMIT="$(git -C "${SOURCE_DIR}" rev-parse FETCH_HEAD)"
 SHORT_COMMIT="$(git -C "${SOURCE_DIR}" rev-parse --short=12 "${COMMIT}")"
 IMAGE_TAG="${IMAGE_TAG:-build-${SHORT_COMMIT}}"
