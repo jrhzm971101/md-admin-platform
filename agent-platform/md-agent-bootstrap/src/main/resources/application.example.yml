@@ -8,6 +8,8 @@
 # ============================================================================
 
 spring:
+  codec:
+    max-in-memory-size: ${WEBFLUX_MAX_IN_MEMORY_SIZE:50MB}
   webflux:
     multipart:
       max-in-memory-size: ${WEBFLUX_MULTIPART_IN_MEMORY:2MB}

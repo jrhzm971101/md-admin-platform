@@ -1,4 +1,6 @@
 spring:
+  codec:
+    max-in-memory-size: ${WEBFLUX_MAX_IN_MEMORY_SIZE:50MB}
   ssl:
     bundle:
       pem:
@@ -85,7 +87,7 @@ md:
   security:
     enabled: true
     jwks-uri: http://md-iam:9090/auth/jwks
-    issuer: http://www.mianranmimi.cloud
+    issuer: https://www.mianranmimi.cloud
     role-claim: role
     role-prefix: ROLE_
     platform-code: agent

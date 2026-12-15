@@ -1,7 +1,7 @@
 md:
   gateway:
     jwks-uri: http://md-iam.md-admin-platform.svc.cluster.local:9090/auth/jwks
-    issuer: http://www.mianranmimi.cloud
+    issuer: https://www.mianranmimi.cloud
     routes:
       - id: md-iam-auth
         uri: http://md-iam.md-admin-platform.svc.cluster.local:9090

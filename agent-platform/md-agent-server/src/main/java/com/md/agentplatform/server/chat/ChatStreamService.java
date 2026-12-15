@@ -23,6 +23,8 @@ import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionRule;
@@ -135,6 +137,19 @@ public class ChatStreamService {
      */
     public Flux<ChatStreamEvent> chat(String agentId, String message,
                                      String requestedSessionId, String requestedUserId) {
+        return chatContent(
+                agentId,
+                List.of(TextBlock.builder().text(message).build()),
+                requestedSessionId,
+                requestedUserId);
+    }
+
+    /** 多模态入口：文本、图片和文档已经转换为内容块。 */
+    public Flux<ChatStreamEvent> chatContent(
+            String agentId,
+            List<ContentBlock> content,
+            String requestedSessionId,
+            String requestedUserId) {
         if (!hasAgent(agentId)) {
             // 控制器已经先判过一次，这里再判是为了守住「谁调用都必须给对 id」这个不变式，
             // 而不是靠调用方自觉。抛出去比返回空流好：空流会让页面显示一个空回答。
@@ -143,8 +158,10 @@ public class ChatStreamService {
 
         String sessionId = resolveSessionId(requestedSessionId);
         String userId = resolveUserId(requestedUserId);
-
-        List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).textContent(message).build());
+        if (content == null || content.isEmpty()) {
+            throw new IllegalArgumentException("消息内容不能为空");
+        }
+        List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).content(content).build());
         return execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
     }
 

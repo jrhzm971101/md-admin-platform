@@ -14,7 +14,10 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableReactiveMethodSecurity;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
@@ -25,10 +28,15 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
+import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.web.reactive.DispatcherHandler;
+import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.reactive.config.WebFluxConfigurer;
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer;
 import reactor.core.publisher.Mono;
+
+import java.nio.charset.StandardCharsets;
 
 /**
  * md-iam JWT 的纯 WebFlux resource-server 自动配置。
@@ -77,8 +85,23 @@ public class MdWebFluxSecurityAutoConfiguration {
                 properties.jwksUri(), properties.issuer(),
                 properties.platformCode().isBlank() ? "<未配置>" : properties.platformCode(),
                 properties.permitAll().size());
+        ServerAuthenticationEntryPoint authenticationEntryPoint =
+                (exchange, error) -> writeSecurityError(
+                        exchange,
+                        HttpStatus.UNAUTHORIZED,
+                        "AUTHENTICATION_REQUIRED",
+                        "未登录或登录已过期，请重新登录");
+        ServerAccessDeniedHandler accessDeniedHandler =
+                (exchange, error) -> writeSecurityError(
+                        exchange,
+                        HttpStatus.FORBIDDEN,
+                        "ACCESS_DENIED",
+                        "无权限执行该操作");
         return http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
                 .authorizeExchange(exchange -> {
                     exchange.pathMatchers(HttpMethod.OPTIONS).permitAll();
                     if (!properties.permitAll().isEmpty()) {
@@ -88,7 +111,9 @@ public class MdWebFluxSecurityAutoConfiguration {
                 })
                 .oauth2ResourceServer(resourceServer -> resourceServer.jwt(jwt -> jwt
                         .jwtDecoder(decoder)
-                        .jwtAuthenticationConverter(jwtAuthenticationConverter(properties))))
+                        .jwtAuthenticationConverter(jwtAuthenticationConverter(properties)))
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
                 .build();
     }
 
@@ -128,6 +153,19 @@ public class MdWebFluxSecurityAutoConfiguration {
                 jwt,
                 PlatformAuthorityConverter.convert(jwt, properties),
                 jwt.getClaimAsString("preferred_username")));
+    }
+
+    private static Mono<Void> writeSecurityError(
+            ServerWebExchange exchange,
+            HttpStatus status,
+            String code,
+            String message) {
+        String json = "{\"error\":\"" + message + "\",\"code\":\"" + code + "\"}";
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponse().setStatusCode(status);
+        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(bytes);
+        return exchange.getResponse().writeWith(Mono.just(buffer));
     }
 
     @Configuration(proxyBeanMethods = false)

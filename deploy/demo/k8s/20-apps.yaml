@@ -36,7 +36,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-iam
-          image: md-iam:v20261212-otel-r1
+          image: md-iam:v20261215-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -89,11 +89,11 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 256Mi
               ephemeral-storage: 128Mi
             limits:
               cpu: 300m
-              memory: 320Mi
+              memory: 384Mi
               ephemeral-storage: 1Gi
           volumeMounts:
             - name: work
@@ -146,7 +146,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-gateway
-          image: md-gateway:v20261212-otel-r1
+          image: md-gateway:v20261215-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -213,11 +213,11 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 128Mi
+              memory: 256Mi
               ephemeral-storage: 128Mi
             limits:
               cpu: 300m
-              memory: 320Mi
+              memory: 384Mi
               ephemeral-storage: 1Gi
           volumeMounts:
             - name: work
@@ -395,7 +395,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-agent-platform
-          image: md-agent-platform:v20261212-otel-r2
+          image: md-agent-platform:v20261215-r1
           imagePullPolicy: Never
           workingDir: /work
           command:
@@ -454,11 +454,11 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 256Mi
+              memory: 384Mi
               ephemeral-storage: 256Mi
             limits:
               cpu: 500m
-              memory: 640Mi
+              memory: 768Mi
               ephemeral-storage: 2Gi
           volumeMounts:
             - name: work

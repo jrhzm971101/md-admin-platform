@@ -5,10 +5,16 @@ import com.md.admin.common.core.api.ResultCode;
 import com.md.admin.common.core.exception.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
+import org.springframework.web.server.MethodNotAllowedException;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.server.ServerWebInputException;
 
 /**
  * 统一异常出口。
@@ -35,10 +41,65 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(R.fail(e.getCode(), e.getMessage()));
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<R<Void>> badArgument(IllegalArgumentException e) {
+        log.warn("参数错误: {}", e.getMessage());
+        return ResponseEntity.badRequest()
+                .body(R.fail(ResultCode.BAD_REQUEST.code(), safeMessage(e, "请求参数错误")));
+    }
+
+    @ExceptionHandler(ServerWebInputException.class)
+    public ResponseEntity<R<Void>> malformed(ServerWebInputException e) {
+        String message = "请求格式不正确：" + safeMessage(e, "请检查请求体 JSON 与字段类型");
+        log.warn(message);
+        return ResponseEntity.badRequest()
+                .body(R.fail(ResultCode.BAD_REQUEST.code(), message));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<R<Void>> accessDenied(AccessDeniedException e) {
+        log.warn("无权限访问: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(R.fail(ResultCode.FORBIDDEN.code(), "无权限执行该操作"));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<R<Void>> conflict(DataIntegrityViolationException e) {
+        log.warn("数据冲突: {}", safeMessage(e, "数据冲突"));
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(R.fail(HttpStatus.CONFLICT.value(),
+                        "数据冲突：请检查用户名、角色或关联数据是否重复"));
+    }
+
+    @ExceptionHandler(MethodNotAllowedException.class)
+    public ResponseEntity<R<Void>> methodNotAllowed(MethodNotAllowedException e) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .body(R.fail(HttpStatus.METHOD_NOT_ALLOWED.value(), "请求方法不支持"));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<R<Void>> notFound(NoResourceFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(R.fail(ResultCode.NOT_FOUND.code(), "请求的接口不存在"));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<R<Void>> responseStatus(ResponseStatusException e) {
+        int status = e.getStatusCode().value();
+        String message = e.getReason();
+        if (message == null || message.isBlank()) {
+            message = status == 401 ? "未登录或登录已过期，请重新登录"
+                    : status == 403 ? "无权限执行该操作" : "请求处理失败";
+        }
+        return ResponseEntity.status(status).body(R.fail(status, message));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<R<Void>> unknown(Exception e) {
         log.error("未处理异常", e);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(R.fail(ResultCode.INTERNAL_ERROR));
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(
+                R.fail(ResultCode.INTERNAL_ERROR.code(),
+                        "系统内部错误：" + safeMessage(e, "请稍后重试")));
     }
 
     /**
@@ -50,5 +111,21 @@ public class GlobalExceptionHandler {
             return code;
         }
         return HttpStatus.BAD_REQUEST.value();
+    }
+
+    private static String safeMessage(Throwable error, String fallback) {
+        Throwable current = error;
+        String message = null;
+        while (current != null) {
+            if (current.getMessage() != null && !current.getMessage().isBlank()) {
+                message = current.getMessage();
+            }
+            current = current.getCause();
+        }
+        if (message == null || message.isBlank()) {
+            return fallback;
+        }
+        String singleLine = message.replaceAll("[\\r\\n]+", " ").trim();
+        return singleLine.length() <= 240 ? singleLine : singleLine.substring(0, 240) + "...";
     }
 }

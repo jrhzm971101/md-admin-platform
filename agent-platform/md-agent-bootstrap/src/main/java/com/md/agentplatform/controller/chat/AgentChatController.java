@@ -10,8 +10,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.server.chat.ApprovalAuthorizationException;
+import com.md.agentplatform.server.chat.ChatContentAssembler;
 import com.md.agentplatform.server.chat.ToolConfirmationDecision;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import io.agentscope.core.message.ContentBlock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -65,6 +67,7 @@ public class AgentChatController {
     private final ObjectMapper objectMapper;
     private final long heartbeatMs;
     private final DataRoleAccessService authorization;
+    private final ChatContentAssembler contentAssembler;
 
     /**
      * 构造器注入而非字段注入：本控制器可以脱离容器被直接 new 出来，
@@ -77,17 +80,27 @@ public class AgentChatController {
     public AgentChatController(ChatStreamService chatStreamService,
                                ObjectMapper objectMapper,
                                @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs) {
-        this(chatStreamService, objectMapper, heartbeatMs, null);
+        this(chatStreamService, objectMapper, heartbeatMs, null, new ChatContentAssembler());
+    }
+
+    public AgentChatController(ChatStreamService chatStreamService,
+                               ObjectMapper objectMapper,
+                               @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs,
+                               DataRoleAccessService authorization) {
+        this(chatStreamService, objectMapper, heartbeatMs, authorization,
+                new ChatContentAssembler());
     }
 
     @Autowired
     public AgentChatController(ChatStreamService chatStreamService,
                                ObjectMapper objectMapper,
                                @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs,
-                               DataRoleAccessService authorization) {
+                               DataRoleAccessService authorization,
+                               ChatContentAssembler contentAssembler) {
         this.chatStreamService = chatStreamService;
         this.objectMapper = objectMapper;
         this.authorization = authorization;
+        this.contentAssembler = contentAssembler;
         // 比 1 秒更密的心跳除了白占带宽没有任何作用
         this.heartbeatMs = Math.max(1_000L, heartbeatMs);
     }
@@ -100,19 +113,21 @@ public class AgentChatController {
             @RequestBody ChatRequest request,
             @RequestHeader(value = "X-Operator", required = false) String operator) {
 
-        if (request == null || request.message() == null || request.message().isBlank()) {
-            return Mono.just(error(HttpStatus.BAD_REQUEST, "消息内容不能为空"));
-        }
         if (!chatStreamService.hasAgent(agentId)) {
             // 顺带说清下一步：名字是人工填的、发布是另一个动作，只说"不存在"会让人以为要重建
             return Mono.just(error(HttpStatus.NOT_FOUND,
                     "agent 不存在或未装配: " + agentId + "（到 Agent 列表确认它已发布，或点一次「重载」）"));
         }
-        String effectiveUser = authorization == null
-                ? request.userId()
-                : authorization.actor(operator, request.userId());
-        return Mono.just(ResponseEntity.ok(
-                frames(agentId, request.message(), request.sessionId(), effectiveUser)));
+        try {
+            List<ContentBlock> content = contentAssembler.assemble(request);
+            String effectiveUser = authorization == null
+                    ? request.userId()
+                    : authorization.actor(operator, request.userId());
+            return Mono.just(ResponseEntity.ok(
+                    frames(agentId, content, request.sessionId(), effectiveUser)));
+        } catch (IllegalArgumentException e) {
+            return Mono.just(error(HttpStatus.BAD_REQUEST, e.getMessage()));
+        }
     }
 
     /** 提交当前用户确认，并恢复同一会话。 */
@@ -178,6 +193,14 @@ public class AgentChatController {
      */
     Flux<ServerSentEvent<String>> frames(String agentId, String message, String sessionId, String userId) {
         return withHeartbeat(chatStreamService.chat(agentId, message, sessionId, userId));
+    }
+
+    Flux<ServerSentEvent<String>> frames(
+            String agentId,
+            List<ContentBlock> content,
+            String sessionId,
+            String userId) {
+        return withHeartbeat(chatStreamService.chatContent(agentId, content, sessionId, userId));
     }
 
     Flux<ServerSentEvent<String>> confirmFrames(

@@ -1,9 +1,11 @@
 package com.md.dataplatform.server.web;
 
+import com.md.dataplatform.server.client.MagicPayloadException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,7 +62,28 @@ class DataPlatformExceptionHandlerTest {
         client.get().uri("/stub/boom").exchange()
                 .expectStatus().is5xxServerError()
                 .expectBody()
-                .jsonPath("$.code").isEqualTo(500);
+                .jsonPath("$.code").isEqualTo(500)
+                .jsonPath("$.message").value(message ->
+                        assertThat(String.valueOf(message)).contains("连接池炸了"));
+    }
+
+    @Test
+    void upstreamPayloadFailureIsSpecific502() {
+        client.get().uri("/stub/upstream").exchange()
+                .expectStatus().isEqualTo(502)
+                .expectBody()
+                .jsonPath("$.code").isEqualTo(502)
+                .jsonPath("$.message").value(message ->
+                        assertThat(String.valueOf(message)).contains("缺少字段 metricCode"));
+    }
+
+    @Test
+    void accessDeniedIs403() {
+        client.get().uri("/stub/denied").exchange()
+                .expectStatus().isForbidden()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo(403)
+                .jsonPath("$.message").isEqualTo("无权限执行该操作");
     }
 
     /** 只用来制造框架异常的最小控制器：不碰任何服务与数据库。 */
@@ -83,6 +106,16 @@ class DataPlatformExceptionHandlerTest {
         @GetMapping("/stub/boom")
         String boom() {
             throw new IllegalStateException("连接池炸了");
+        }
+
+        @GetMapping("/stub/upstream")
+        String upstream() {
+            throw new MagicPayloadException("缺少字段 metricCode");
+        }
+
+        @GetMapping("/stub/denied")
+        String denied() {
+            throw new AccessDeniedException("denied");
         }
     }
 }

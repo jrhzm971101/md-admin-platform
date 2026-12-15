@@ -2,10 +2,12 @@ package com.md.dataplatform.server.web;
 
 import com.md.admin.common.core.exception.BizException;
 import com.md.dataplatform.model.rsp.ApiErrorRsp;
+import com.md.dataplatform.server.client.MagicPayloadException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.reactive.resource.NoResourceFoundException;
@@ -69,7 +71,32 @@ public class DataPlatformExceptionHandler {
             ServerWebInputException e, ServerWebExchange exchange) {
         logger.warn("请求格式错误: {}, path={}",
                 e.getMessage(), exchange.getRequest().getPath().value());
-        return Mono.just(badRequest("请求格式不正确：" + e.getMessage(), exchange));
+        return Mono.just(badRequest(
+                "请求格式不正确：" + safeMessage(e, "请检查请求体和字段类型"),
+                exchange));
+    }
+
+    /** 上游 Magic API 返回体不符合契约时给出可定位的 502，而不是“系统异常”。 */
+    @ExceptionHandler(MagicPayloadException.class)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleUpstreamPayload(
+            MagicPayloadException e, ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        logger.warn("上游数据源返回异常: {}, path={}", e.getMessage(), path);
+        return Mono.just(ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(new ApiErrorRsp(
+                        HttpStatus.BAD_GATEWAY.value(),
+                        "上游数据源返回异常：" + safeMessage(e, "响应内容不符合预期"),
+                        path)));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public Mono<ResponseEntity<ApiErrorRsp>> handleAccessDenied(
+            AccessDeniedException e, ServerWebExchange exchange) {
+        String path = exchange.getRequest().getPath().value();
+        logger.warn("无权限访问: {}, path={}", e.getMessage(), path);
+        return Mono.just(ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ApiErrorRsp(
+                        HttpStatus.FORBIDDEN.value(), "无权限执行该操作", path)));
     }
 
     /**
@@ -106,7 +133,7 @@ public class DataPlatformExceptionHandler {
                         "请求方法不支持：" + exchange.getRequest().getMethod(), path)));
     }
 
-    /** 兜底：不认识的异常一律 500。404 / 405 已在上面单独接住，不会落到这里。 */
+    /** 兜底：记录完整异常，响应保留截断后的根因摘要，不返回堆栈。 */
     @ExceptionHandler(Exception.class)
     public Mono<ResponseEntity<ApiErrorRsp>> handleUnknown(
             Exception e, ServerWebExchange exchange) {
@@ -114,7 +141,7 @@ public class DataPlatformExceptionHandler {
         logger.error("未处理异常, path={}", path, e);
         return Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ApiErrorRsp(HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                        "系统异常，请查看服务端日志", path)));
+                        "服务内部错误：" + safeMessage(e, "请查看服务端日志"), path)));
     }
 
     @ExceptionHandler(ResponseStatusException.class)
@@ -132,5 +159,21 @@ public class DataPlatformExceptionHandler {
                 .body(new ApiErrorRsp(
                         HttpStatus.BAD_REQUEST.value(), message,
                         exchange.getRequest().getPath().value()));
+    }
+
+    private static String safeMessage(Throwable error, String fallback) {
+        Throwable current = error;
+        String message = null;
+        while (current != null) {
+            if (current.getMessage() != null && !current.getMessage().isBlank()) {
+                message = current.getMessage();
+            }
+            current = current.getCause();
+        }
+        if (message == null || message.isBlank()) {
+            return fallback;
+        }
+        String singleLine = message.replaceAll("[\\r\\n]+", " ").trim();
+        return singleLine.length() <= 240 ? singleLine : singleLine.substring(0, 240) + "...";
     }
 }

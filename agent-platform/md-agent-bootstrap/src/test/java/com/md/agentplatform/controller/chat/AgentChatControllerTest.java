@@ -233,7 +233,7 @@ class AgentChatControllerTest {
                 new TextBlockDeltaEvent("r1", "b1", "ok"));
 
         ResponseEntity<?> response = authenticated.chat(
-                        AGENT, new ChatRequest("hi", "s-identity", "console"), "alice")
+                        AGENT, new ChatRequest("hi", null, "s-identity", "console"), "alice")
                 .block(Duration.ofSeconds(5));
         assertThat(response).isNotNull();
         @SuppressWarnings("unchecked")

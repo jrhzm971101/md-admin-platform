@@ -4,6 +4,10 @@ import com.md.admin.gateway.security.TokenRevocationCache;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.ReactiveAuthorizationManager;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
@@ -18,9 +22,13 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
+import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.security.web.server.authorization.AuthorizationContext;
 import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -78,12 +86,44 @@ public class GatewaySecurityConfig {
     public SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http,
                                                          ReactiveJwtDecoder decoder,
                                                          MdGatewayProperties props) {
+        ServerAuthenticationEntryPoint authenticationEntryPoint =
+                (exchange, error) -> writeSecurityError(
+                        exchange,
+                        HttpStatus.UNAUTHORIZED,
+                        "AUTHENTICATION_REQUIRED",
+                        "未登录或登录已过期，请重新登录");
+        ServerAccessDeniedHandler accessDeniedHandler =
+                (exchange, error) -> writeSecurityError(
+                        exchange,
+                        HttpStatus.FORBIDDEN,
+                        "PLATFORM_ACCESS_DENIED",
+                        "无权限访问该平台，请联系管理员授权");
         http.csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
                 .authorizeExchange(ex -> ex
+                        .pathMatchers(HttpMethod.OPTIONS).permitAll()
                         .pathMatchers(props.getPermitAll().toArray(new String[0])).permitAll()
                         .anyExchange().access(platformAccess(props)))
-                .oauth2ResourceServer(o -> o.jwt(jwt -> jwt.jwtDecoder(decoder)));
+                .oauth2ResourceServer(o -> o
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler)
+                        .jwt(jwt -> jwt.jwtDecoder(decoder)));
         return http.build();
+    }
+
+    private static Mono<Void> writeSecurityError(
+            ServerWebExchange exchange,
+            HttpStatus status,
+            String code,
+            String message) {
+        String json = "{\"error\":\"" + message + "\",\"code\":\"" + code + "\"}";
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponse().setStatusCode(status);
+        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(bytes);
+        return exchange.getResponse().writeWith(Mono.just(buffer));
     }
 
     /** 粗准入：按路径前缀解析平台编码，校验 JWT 的 platforms claim；SUPER_ADMIN 全局放行。 */

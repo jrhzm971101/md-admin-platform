@@ -5,6 +5,10 @@ metadata:
   namespace: md-admin-platform
 spec:
   ingressClassName: traefik
+  tls:
+    - hosts:
+        - www.mianranmimi.cloud
+      secretName: mianranmimi-cloud-tls
   rules:
     - host: www.mianranmimi.cloud
       http:

@@ -46,19 +46,21 @@ public class PlatformPermissionWebFilter implements WebFilter {
         if (!authorization.isSecurityEnabled() || !path.startsWith("/api/")) {
             return chain.filter(exchange);
         }
-        return ReactiveSecurityContextHolder.getContext()
+        Mono<Jwt> authenticatedJwt = ReactiveSecurityContextHolder.getContext()
                 .map(context -> context.getAuthentication())
                 .map(Authentication::getPrincipal)
                 .filter(Jwt.class::isInstance)
-                .cast(Jwt.class)
+                .cast(Jwt.class);
+        return authenticatedJwt
+                .switchIfEmpty(Mono.defer(() -> unauthorized(exchange)
+                        .then(Mono.<Jwt>empty())))
                 .flatMap(jwt -> {
                     String required = requiredPermission(path, exchange.getRequest().getMethod());
                     if (required == null || authorization.hasPermission(jwt, required)) {
                         return chain.filter(exchange);
                     }
                     return forbidden(exchange, required);
-                })
-                .switchIfEmpty(forbidden(exchange, "authentication"));
+                });
     }
 
     private static String requiredPermission(String path, HttpMethod method) {
@@ -91,13 +93,29 @@ public class PlatformPermissionWebFilter implements WebFilter {
         byte[] bytes;
         try {
             bytes = objectMapper.writeValueAsBytes(Map.of(
-                    "error", "缺少平台操作权限: " + permission,
+                    "error", "无权限执行该操作（缺少权限：" + permission + "）",
                     "code", "PLATFORM_PERMISSION_DENIED",
                     "detail", Map.of("permission", permission)));
         } catch (Exception e) {
             bytes = "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8);
         }
         exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(bytes);
+        return exchange.getResponse().writeWith(Mono.just(buffer));
+    }
+
+    private Mono<Void> unauthorized(ServerWebExchange exchange) {
+        byte[] bytes;
+        try {
+            bytes = objectMapper.writeValueAsBytes(Map.of(
+                    "error", "未登录或登录已过期，请重新登录",
+                    "code", "AUTHENTICATION_REQUIRED"));
+        } catch (Exception e) {
+            bytes = "{\"error\":\"未登录或登录已过期，请重新登录\",\"code\":\"AUTHENTICATION_REQUIRED\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+        }
+        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
         DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(bytes);
         return exchange.getResponse().writeWith(Mono.just(buffer));

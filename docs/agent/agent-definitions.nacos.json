@@ -1,4 +1,4 @@
-// risk_third_call_record
+ // risk_third_call_record
 db.getCollection("risk_third_call_record_1_MTN_Cameroon").createIndexes([{
   riskNo: 1
 }, {
