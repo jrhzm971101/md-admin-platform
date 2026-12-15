@@ -10,8 +10,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
+import com.md.agentplatform.server.artifact.ArtifactService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -77,6 +79,10 @@ public class AgentStateAdminService {
     private final AgentPlatformProperties properties;
     private final PlatformRuntimeProperties runtimeProperties;
     private final ObjectMapper objectMapper;
+
+    /** TOS/Artifact 未启用时不存在；历史文本本身仍可正常查看。 */
+    @Autowired(required = false)
+    private ArtifactService artifactService;
 
     public AgentStateAdminService(AgentStateMapper mapper,
                                   AgentPlatformProperties properties,
@@ -396,10 +402,23 @@ public class AgentStateAdminService {
                 // context 缺失或不是数组：当成"这个会话还没有消息"，不是错误。
                 return List.of();
             }
-            List<AgentStateViews.Message> messages = new ArrayList<>();
             int from = Math.max(0, context.size() - cap);
+            List<JsonNode> selected = new ArrayList<>();
+            List<String> messageIds = new ArrayList<>();
             for (int i = from; i < context.size(); i++) {
-                messages.add(message(context.get(i)));
+                JsonNode node = context.get(i);
+                selected.add(node);
+                String messageId = node.path("id").asText("");
+                if (!messageId.isBlank()) {
+                    messageIds.add(messageId);
+                }
+            }
+            Map<String, String> turnIds = artifactService == null
+                    ? Map.of() : artifactService.turnIdsByMessageIds(messageIds);
+            List<AgentStateViews.Message> messages = new ArrayList<>();
+            for (JsonNode node : selected) {
+                String messageId = node.path("id").asText("");
+                messages.add(message(node, messageId, turnIds.getOrDefault(messageId, "")));
             }
             return messages;
         } catch (StateStoreException e) {
@@ -417,7 +436,7 @@ public class AgentStateAdminService {
      * <p>{@code content} 既可能是数组（多块）也可能是对象（单块），两条路都要走 ——
      * 与 {@link #preview(JsonNode)} 同一套判断，理由一致。
      */
-    private AgentStateViews.Message message(JsonNode node) {
+    private AgentStateViews.Message message(JsonNode node, String messageId, String turnId) {
         StringBuilder text = new StringBuilder();
         StringBuilder thinking = new StringBuilder();
         List<String> tools = new ArrayList<>();
@@ -434,7 +453,9 @@ public class AgentStateAdminService {
                 clip(text.toString(), runtimeProperties.getState().getMessageFieldChars()),
                 clip(thinking.toString(), runtimeProperties.getState().getMessageFieldChars()),
                 List.copyOf(tools),
-                node.path("timestamp").asText(""));
+                node.path("timestamp").asText(""),
+                messageId,
+                turnId);
     }
 
     /**

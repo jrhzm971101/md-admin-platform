@@ -13,6 +13,7 @@ public record PendingConfirmation(
         String userId,
         ApprovalMode approvalMode,
         String runId,
+        String turnId,
         String replyId,
         List<ToolUseBlock> toolCalls,
         long createdAtMs,

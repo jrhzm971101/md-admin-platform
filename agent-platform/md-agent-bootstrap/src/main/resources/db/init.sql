@@ -921,6 +921,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
 (
     `confirmation_id` VARCHAR(64)  NOT NULL COMMENT '确认工单 id',
     `run_id`          VARCHAR(128) NOT NULL COMMENT '产生待确认调用的 run',
+    `turn_id`         VARCHAR(160)          DEFAULT NULL COMMENT '稳定 Assistant Turn；旧工单为空',
     `agent_name`      VARCHAR(255) NOT NULL COMMENT 'Agent',
     `user_id`         VARCHAR(255) NOT NULL COMMENT '原申请人',
     `session_id`      VARCHAR(255) NOT NULL COMMENT '原会话',
@@ -1540,5 +1541,63 @@ CREATE TABLE IF NOT EXISTS `md_model_quota`
     KEY `idx_model_quota_group` (`quota_group`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='模型 RPM/TPM 配额、价格与告警阈值';
+
+-- -------------------------------------------------------------------------------------
+-- 对话直接输出文件：Turn 绑定、Artifact 元数据与主体额度
+-- -------------------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `md_chat_turn_message`
+(
+    `turn_id`       VARCHAR(160) NOT NULL,
+    `message_id`    VARCHAR(160) NOT NULL,
+    `run_id`        VARCHAR(128) NOT NULL,
+    `message_role`  VARCHAR(16)  NOT NULL,
+    `created_at_ms` BIGINT       NOT NULL,
+    PRIMARY KEY (`turn_id`, `message_id`),
+    UNIQUE KEY `uk_turn_message_id` (`message_id`),
+    KEY `idx_turn_run` (`run_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='对话 Turn 与框架消息的稳定绑定';
+
+CREATE TABLE IF NOT EXISTS `md_chat_artifact`
+(
+    `artifact_id`         VARCHAR(64)  NOT NULL,
+    `turn_id`             VARCHAR(160) NOT NULL,
+    `run_id`              VARCHAR(128) NOT NULL,
+    `root_agent_name`     VARCHAR(255) NOT NULL,
+    `producer_agent_name` VARCHAR(255) NOT NULL,
+    `owner_id`            VARCHAR(255) NOT NULL,
+    `session_id`          VARCHAR(255) NOT NULL,
+    `file_name`           VARCHAR(255) NOT NULL,
+    `mime_type`           VARCHAR(128) NOT NULL,
+    `size_bytes`          BIGINT       NOT NULL,
+    `sha256`              CHAR(64)     NOT NULL,
+    `storage_bucket`      VARCHAR(128) NOT NULL,
+    `storage_key`         VARCHAR(512) NOT NULL,
+    `object_version_id`   VARCHAR(256)          DEFAULT NULL,
+    `status`              VARCHAR(16)  NOT NULL,
+    `operation_key`       CHAR(64)     NOT NULL,
+    `failure_code`        VARCHAR(64)           DEFAULT NULL,
+    `created_at_ms`       BIGINT       NOT NULL,
+    `ready_at_ms`         BIGINT                DEFAULT NULL,
+    `expires_at_ms`       BIGINT                DEFAULT NULL,
+    `deleted_at_ms`       BIGINT                DEFAULT NULL,
+    PRIMARY KEY (`artifact_id`),
+    UNIQUE KEY `uk_artifact_operation` (`operation_key`),
+    KEY `idx_artifact_session` (`root_agent_name`, `owner_id`, `session_id`, `created_at_ms`),
+    KEY `idx_artifact_run_ready` (`run_id`, `status`, `ready_at_ms`),
+    KEY `idx_artifact_turn` (`turn_id`),
+    KEY `idx_artifact_expiry` (`status`, `expires_at_ms`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='对话文件元数据；正文在 TOS';
+
+CREATE TABLE IF NOT EXISTS `md_chat_artifact_quota`
+(
+    `owner_id`       VARCHAR(255) NOT NULL,
+    `reserved_bytes` BIGINT       NOT NULL DEFAULT 0,
+    `updated_at_ms`  BIGINT       NOT NULL,
+    PRIMARY KEY (`owner_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='Artifact 主体额度';
 
 -- 初始化完成。

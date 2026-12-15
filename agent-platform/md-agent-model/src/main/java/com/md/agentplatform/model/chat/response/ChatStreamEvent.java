@@ -25,6 +25,7 @@ import java.util.Map;
  *   <li>{@code thinking} —— 思考增量，与答案分开走，页面上折叠或直接忽略</li>
  *   <li>{@code tool}     —— 工具调用的开始 / 结束，用来显示「正在做什么」</li>
  *   <li>{@code confirm}  —— 工具调用等待当前用户确认</li>
+ *   <li>{@code artifact} —— 平台已保存并登记的可下载文件</li>
  *   <li>{@code done}     —— 收口，带最终状态与耗时；正常与异常都会来这一帧</li>
  *   <li>{@code error}    —— 失败摘要，紧跟着仍然是 {@code done}</li>
  * </ul>
@@ -46,6 +47,8 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
     public static final String TYPE_TOOL = "tool";
     /** 工具调用等待用户确认。 */
     public static final String TYPE_CONFIRM = "confirm";
+    /** Assistant 已生成的平台文件。 */
+    public static final String TYPE_ARTIFACT = "artifact";
     /** 收口。 */
     public static final String TYPE_DONE = "done";
     /** 失败。 */
@@ -82,11 +85,18 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
      */
     public static ChatStreamEvent run(String agentId, String sessionId, String userId, String runId,
                                       long startedAtMs) {
+        return run(agentId, sessionId, userId, runId, "", startedAtMs);
+    }
+
+    /** 带稳定 Turn 标识的首帧；确认恢复产生的多个 run 继续使用同一个 turnId。 */
+    public static ChatStreamEvent run(String agentId, String sessionId, String userId, String runId,
+                                      String turnId, long startedAtMs) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("agentId", agentId);
         data.put("sessionId", sessionId);
         data.put("userId", userId);
         data.put("runId", runId);
+        data.put("turnId", turnId == null ? "" : turnId);
         data.put("startedAtMs", startedAtMs);
         return new ChatStreamEvent(TYPE_RUN, data);
     }
@@ -134,6 +144,26 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
         data.put("approvalMode", approvalMode == null
                 ? ApprovalMode.SELF.name() : approvalMode.name());
         return new ChatStreamEvent(TYPE_CONFIRM, data);
+    }
+
+    /**
+     * 文件已经上传 TOS 且元数据登记为 READY。这里只传公开视图，
+     * 不把文件二进制、对象 key 或私有下载地址放进 SSE。
+     */
+    public static ChatStreamEvent artifact(ChatArtifactView artifact) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("artifactId", artifact.artifactId());
+        data.put("turnId", artifact.turnId());
+        data.put("fileName", artifact.fileName());
+        data.put("mimeType", artifact.mimeType());
+        data.put("sizeBytes", artifact.sizeBytes());
+        data.put("sha256", artifact.sha256());
+        data.put("status", artifact.status());
+        data.put("downloadUrl", artifact.downloadUrl());
+        if (artifact.expiresAtMs() != null) {
+            data.put("expiresAtMs", artifact.expiresAtMs());
+        }
+        return new ChatStreamEvent(TYPE_ARTIFACT, data);
     }
 
     /** 收口。 */

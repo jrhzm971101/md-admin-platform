@@ -18,11 +18,24 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public interface PendingConfirmationStore {
 
+    default PendingConfirmation create(
+            String agentId,
+            String sessionId,
+            String userId,
+            ApprovalMode approvalMode,
+            String runId,
+            String replyId,
+            List<ToolUseBlock> toolCalls) {
+        return create(agentId, sessionId, userId, approvalMode,
+                "turn-" + runId, runId, replyId, toolCalls);
+    }
+
     PendingConfirmation create(
             String agentId,
             String sessionId,
             String userId,
             ApprovalMode approvalMode,
+            String turnId,
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls);
@@ -79,13 +92,27 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls) {
+        return create(agentId, sessionId, userId, approvalMode,
+                "turn-" + runId, runId, replyId, toolCalls);
+    }
+
+    @Override
+    public PendingConfirmation create(
+            String agentId,
+            String sessionId,
+            String userId,
+            ApprovalMode approvalMode,
+            String turnId,
+            String runId,
+            String replyId,
+            List<ToolUseBlock> toolCalls) {
         expirePastDue();
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
         Duration ttl = new com.md.agentplatform.server.config.PlatformRuntimeProperties()
                 .getChat().getPendingConfirmationTtl();
         PendingConfirmation confirmation = new PendingConfirmation(
-                id, agentId, sessionId, userId, approvalMode, runId, replyId,
+                id, agentId, sessionId, userId, approvalMode, runId, turnId, replyId,
                 List.copyOf(toolCalls), now, now + ttl.toMillis(),
                 PendingConfirmation.STATUS_PENDING,
                 null,
@@ -247,7 +274,7 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
     private static PendingConfirmation withStatus(PendingConfirmation item, String status) {
         return new PendingConfirmation(
                 item.confirmationId(), item.agentId(), item.sessionId(), item.userId(),
-                item.approvalMode(), item.runId(), item.replyId(), item.toolCalls(),
+                item.approvalMode(), item.runId(), item.turnId(), item.replyId(), item.toolCalls(),
                 item.createdAtMs(), item.expiresAtMs(), status, item.decision(),
                 item.decisions(), item.consumedAtMs(), item.consumedBy(), item.consumeMode(),
                 item.decisionNote(), item.resumeStatus(), item.resumeError(),
@@ -265,7 +292,7 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
                 decisions == null ? List.of() : List.copyOf(decisions);
         return new PendingConfirmation(
                 item.confirmationId(), item.agentId(), item.sessionId(), item.userId(),
-                item.approvalMode(), item.runId(), item.replyId(), item.toolCalls(),
+                item.approvalMode(), item.runId(), item.turnId(), item.replyId(), item.toolCalls(),
                 item.createdAtMs(), item.expiresAtMs(), PendingConfirmation.STATUS_CONSUMED,
                 decisionOf(snapshot), snapshot, now, consumedBy, mode, note,
                 PendingConfirmation.RESUME_SCHEDULED, null, null, null);
@@ -279,7 +306,7 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             Long completedAtMs) {
         return new PendingConfirmation(
                 item.confirmationId(), item.agentId(), item.sessionId(), item.userId(),
-                item.approvalMode(), item.runId(), item.replyId(), item.toolCalls(),
+                item.approvalMode(), item.runId(), item.turnId(), item.replyId(), item.toolCalls(),
                 item.createdAtMs(), item.expiresAtMs(), item.status(), item.decision(),
                 item.decisions(), item.consumedAtMs(), item.consumedBy(), item.consumeMode(),
                 item.decisionNote(), resumeStatus, resumeError,

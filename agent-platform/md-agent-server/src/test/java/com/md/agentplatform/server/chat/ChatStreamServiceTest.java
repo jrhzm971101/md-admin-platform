@@ -3,12 +3,14 @@ package com.md.agentplatform.server.chat;
 import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ChatArtifactView;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.artifact.ArtifactService;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
@@ -22,6 +24,7 @@ import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
@@ -101,6 +104,27 @@ class ChatStreamServiceTest {
     void userIdFallsBackToConsoleWhenAbsent() {
         assertEquals(ChatStreamService.CONSOLE_USER_ID, ChatStreamService.resolveUserId(null));
         assertEquals(ChatStreamService.CONSOLE_USER_ID, ChatStreamService.resolveUserId("   "));
+    }
+
+    @Test
+    void readyArtifactsAreEmittedAfterToolOutputAndBeforeDone() {
+        AgentManager manager = stubManager(Flux.just(
+                new TextBlockDeltaEvent("r1", "a1", "文件已生成")));
+        ChatStreamService service = new ChatStreamService(manager);
+        ArtifactService artifacts = mock(ArtifactService.class);
+        when(artifacts.readyByRun(anyString())).thenReturn(List.of(new ChatArtifactView(
+                "art-1", "turn-from-run", "结果.csv", "text/csv; charset=utf-8",
+                12, "sha", "READY",
+                "/api/agents/" + AGENT + "/chat/artifacts/art-1/download", Long.MAX_VALUE)));
+        ReflectionTestUtils.setField(service, "artifactService", artifacts);
+
+        List<ChatStreamEvent> events = service.chat(AGENT, "导出", "s-artifact", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "delta", "artifact", "done"), types(events));
+        assertTrue(String.valueOf(events.get(0).data().get("turnId")).startsWith("turn-"));
+        assertEquals("art-1", events.get(2).data().get("artifactId"));
     }
 
     /**

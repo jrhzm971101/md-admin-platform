@@ -979,10 +979,11 @@ public class ConfigurableAgentBuilder {
         Toolkit toolkit = new Toolkit();
         Toolkit discovered = new Toolkit();
         Map<String, List<ToolMeta>> toolsByBean = toolCatalog.groupedByBeanName();
-        for (String name : def.getTools()) {
+        List<String> effectiveTools = effectiveTools(def);
+        for (String name : effectiveTools) {
             discovered.registerTool(getBean(name, Object.class));
         }
-        for (String beanName : def.getTools()) {
+        for (String beanName : effectiveTools) {
             for (ToolMeta meta : toolsByBean.getOrDefault(beanName, List.of())) {
                 AgentTool delegate = discovered.getTool(meta.name());
                 if (delegate == null) {
@@ -1014,6 +1015,19 @@ public class ConfigurableAgentBuilder {
             runTraceMiddleware.registerToolIdentities(def.getName(), identities);
         }
         return toolkit;
+    }
+
+    /**
+     * 文件导出是平台级基础能力：TOS 基础设施存在时自动提供给全部已装配 Agent，
+     * 页面仍可在工具目录里看到它们。上下文缺失（例如非对话渠道）时工具本身会拒绝，
+     * 不会把文件错误归属给默认用户。显式声明过的 bean 不重复注册。
+     */
+    private List<String> effectiveTools(AgentDefinition def) {
+        LinkedHashSet<String> names = new LinkedHashSet<>(def.getTools());
+        if (applicationContext.containsBean("artifactExportTool")) {
+            names.add("artifactExportTool");
+        }
+        return List.copyOf(names);
     }
 
     /**

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
 (
     `confirmation_id` VARCHAR(64)  NOT NULL COMMENT '确认工单 id',
     `run_id`          VARCHAR(128) NOT NULL COMMENT '产生待确认调用的 run',
+    `turn_id`         VARCHAR(160)          DEFAULT NULL COMMENT '稳定 Assistant Turn；旧工单为空',
     `agent_name`      VARCHAR(255) NOT NULL COMMENT 'Agent',
     `user_id`         VARCHAR(255) NOT NULL COMMENT '原申请人',
     `session_id`      VARCHAR(255) NOT NULL COMMENT '原会话',

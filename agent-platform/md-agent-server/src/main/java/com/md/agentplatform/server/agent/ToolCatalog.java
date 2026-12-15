@@ -103,7 +103,11 @@ public class ToolCatalog {
      */
     private static boolean isInjectedParameter(Class<?> type) {
         return RuntimeContext.class.isAssignableFrom(type)
-                || AgentState.class.isAssignableFrom(type);
+                || AgentState.class.isAssignableFrom(type)
+                || type.getName().equals(
+                        "com.md.agentplatform.server.schedule.ScheduleToolContext")
+                || type.getName().equals(
+                        "com.md.agentplatform.server.artifact.ArtifactToolContext");
     }
 
     /**

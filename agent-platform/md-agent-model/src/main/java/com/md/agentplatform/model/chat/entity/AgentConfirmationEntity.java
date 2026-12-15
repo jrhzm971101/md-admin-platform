@@ -17,6 +17,8 @@ public class AgentConfirmationEntity {
     private String confirmationId;
 
     private String runId;
+    /** 一次用户发言的稳定 Turn；工具确认后恢复的新 run 仍沿用这个值。 */
+    private String turnId;
     private String agentName;
     private String userId;
     private String sessionId;

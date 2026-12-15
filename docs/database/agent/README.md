@@ -8,7 +8,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `init.sql` | 全新环境初始化：42 张业务表 + 运行时数据库 |
+| `init.sql` | 全新环境初始化：45 张业务表 + 运行时数据库 |
 | `runtime-execution-schema-2026-12-04.sql` | 既有库补建运行执行状态机与租约表；可重复执行 |
 | `runtime-confirmation-schema-2026-12-04.sql` | 既有库补建待审批工具调用工单表；可重复执行 |
 | `context-policy-config-upgrade-2026-12-04.sql` | 既有库补充上下文策略、辅助模型和简化记忆 Flush 字段；增量 DDL，不幂等 |
@@ -17,6 +17,7 @@
 | `schedule-schema-2026-12-07.sql` | 定时任务定义和运行记录；可重复执行 |
 | `quartz-schema-2026-12-07.sql` | Quartz JDBC Cluster 所需表；生产环境首次部署执行一次 |
 | `analytics-schema-2026-12-09.sql` | 模型/工具用量事实、模型配额和平台审计；可重复执行 |
+| `chat-artifact-schema-2026-12-15.sql` | 对话输出文件元数据、Turn 消息绑定和主体额度，同时为确认工单补 `turn_id`；可重复执行 |
 | `seed.example.sql` | 可选种子数据：默认模型 + 示例渠道（含占位符） |
 
 ## 初始化步骤
@@ -49,6 +50,7 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform \
 | 工作区配置（3） | `md_workspace_config_catalog` `md_workspace_config_file` `md_workspace_config_version` |
 | 定时任务（2） | `md_agent_schedule` `md_agent_schedule_run` |
 | 运营分析（4） | `md_model_call_fact` `md_tool_call_fact` `md_audit_log` `md_model_quota` |
+| 对话文件（3） | `md_chat_turn_message` `md_chat_artifact` `md_chat_artifact_quota` |
 
 ## 由框架自动建表
 

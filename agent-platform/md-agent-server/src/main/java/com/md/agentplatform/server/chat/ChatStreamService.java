@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.chat;
 
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
+import com.md.agentplatform.model.chat.response.ChatArtifactView;
 import com.md.agentplatform.model.chat.response.ToolApprovalDecisionResult;
 import com.md.agentplatform.model.chat.response.ToolApprovalDecisionView;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
@@ -9,6 +10,8 @@ import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.artifact.ArtifactService;
+import com.md.agentplatform.server.artifact.ArtifactToolContext;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
@@ -38,6 +41,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -93,6 +97,13 @@ public class ChatStreamService {
     private final AgentRunExecutionStore executionStore;
     private final ApprovalPolicyResolver approvalPolicyResolver;
     private final TaskExecutor resumeExecutor;
+
+    /**
+     * 文件能力需要 TOS；本地关闭 Sandbox/TOS 时该 Bean 不存在，普通对话照常工作。
+     * 用 required=false 保持既有服务层单测可以直接 new 出 ChatStreamService。
+     */
+    @Autowired(required = false)
+    private ArtifactService artifactService;
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
@@ -354,7 +365,8 @@ public class ChatStreamService {
                 List.of(resume),
                 pending.sessionId(),
                 pending.userId(),
-                AgentTraceRun.SOURCE_CONSOLE);
+                AgentTraceRun.SOURCE_CONSOLE,
+                pending.turnId());
     }
 
     /**
@@ -543,20 +555,46 @@ public class ChatStreamService {
             String sessionId,
             String userId,
             String source) {
+        return execute(agentId, msgs, sessionId, userId, source, null);
+    }
+
+    /**
+     * @param inheritedTurnId 工具确认恢复时沿用原 Turn；新对话为 null，由首个 runId 派生
+     */
+    private Flux<ChatStreamEvent> execute(
+            String agentId,
+            List<Msg> msgs,
+            String sessionId,
+            String userId,
+            String source,
+            String inheritedTurnId) {
         return Flux.defer(() -> {
             long startedAt = System.currentTimeMillis();
             String runId = TraceRunIdGenerator.next();
+            String turnId = inheritedTurnId == null || inheritedTurnId.isBlank()
+                    ? "turn-" + runId : inheritedTurnId;
             RuntimeContext ctx = RuntimeContext.builder()
                     .sessionId(sessionId)
                     .userId(userId)
                     .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
                     .put(AgentTraceRegistry.SOURCE_ATTR, source)
                     .build();
+            ArtifactService artifacts = artifactService;
+            if (artifacts != null) {
+                ctx.put(ArtifactToolContext.class, new ArtifactToolContext(
+                        agentId, agentId, userId, sessionId, turnId, runId));
+                for (Msg message : msgs) {
+                    if (message.getRole() == MsgRole.USER) {
+                        artifacts.bindMessage(turnId, runId, message.getId(), "USER");
+                    }
+                }
+            }
 
             AtomicBoolean streamedText = new AtomicBoolean(false);
+            Set<String> emittedArtifacts = new HashSet<>();
             AtomicReference<String> status = new AtomicReference<>(ChatStreamEvent.STATUS_DONE);
-            log.info("[Chat] 开始 run={} agent={} session={} user={} messages={}",
-                    runId, agentId, sessionId, userId, msgs.size());
+            log.info("[Chat] 开始 run={} turn={} agent={} session={} user={} messages={}",
+                    runId, turnId, agentId, sessionId, userId, msgs.size());
 
             Flux<ChatStreamEvent> body = agentManager.stream(agentId, msgs, ctx)
                     .<ChatStreamEvent>handle((event, sink) -> {
@@ -582,6 +620,7 @@ public class ChatStreamService {
                         if (event instanceof ToolResultEndEvent te) {
                             sink.next(ChatStreamEvent.tool(te.getToolCallId(), te.getToolCallName(),
                                     ChatStreamEvent.TOOL_PHASE_END));
+                            emitArtifacts(artifacts, runId, emittedArtifacts, sink::next);
                             return;
                         }
                         if (event instanceof RequireUserConfirmEvent confirm) {
@@ -594,6 +633,7 @@ public class ChatStreamService {
                                     sessionId,
                                     userId,
                                     approvalMode,
+                                    turnId,
                                     runId,
                                     confirm.getReplyId(),
                                     confirm.getToolCalls());
@@ -607,6 +647,13 @@ public class ChatStreamService {
                             return;
                         }
                         if (event instanceof AgentResultEvent result) {
+                            if (artifacts != null && result.getResult() != null) {
+                                artifacts.bindMessage(
+                                        turnId,
+                                        runId,
+                                        result.getResult().getId(),
+                                        "ASSISTANT");
+                            }
                             if (!streamedText.get()
                                     && !ChatStreamEvent.STATUS_WAITING.equals(status.get())
                                     && result.getResult() != null) {
@@ -635,15 +682,44 @@ public class ChatStreamService {
                     .concatWith(Flux.defer(() -> {
                         long elapsedMs = System.currentTimeMillis() - startedAt;
                         String finalStatus = finalStatus(runId, status.get());
-                        log.info("[Chat] 结束 run={} agent={} session={} status={} elapsedMs={}",
-                                runId, agentId, sessionId, finalStatus, elapsedMs);
-                        return Flux.just(ChatStreamEvent.done(finalStatus, elapsedMs));
+                        List<ChatStreamEvent> tail = new ArrayList<>();
+                        emitArtifacts(artifacts, runId, emittedArtifacts, tail::add);
+                        tail.add(ChatStreamEvent.done(finalStatus, elapsedMs));
+                        log.info("[Chat] 结束 run={} turn={} agent={} session={} status={} elapsedMs={}",
+                                runId, turnId, agentId, sessionId, finalStatus, elapsedMs);
+                        return Flux.fromIterable(tail);
                     }));
 
             return Flux.concat(
-                    Flux.just(ChatStreamEvent.run(agentId, sessionId, userId, runId, startedAt)),
+                    Flux.just(ChatStreamEvent.run(
+                            agentId, sessionId, userId, runId, turnId, startedAt)),
                     body);
         });
+    }
+
+    /**
+     * 工具成功返回时登记已经提交为 READY。这里按数据库事实读取而不是解析模型可见文本，
+     * 所以模型即使声称“已生成下载链接”，也不能让页面出现不存在的文件。
+     */
+    private static void emitArtifacts(
+            ArtifactService artifacts,
+            String runId,
+            Set<String> emitted,
+            java.util.function.Consumer<ChatStreamEvent> consumer) {
+        if (artifacts == null) {
+            return;
+        }
+        try {
+            for (ChatArtifactView artifact : artifacts.readyByRun(runId)) {
+                if (emitted.add(artifact.artifactId())) {
+                    consumer.accept(ChatStreamEvent.artifact(artifact));
+                }
+            }
+        } catch (RuntimeException error) {
+            // 文件本身已经安全落库；通知查询失败只影响当前连接，历史查询仍能恢复。
+            log.warn("[Chat] 读取本轮输出文件失败 run={} err={}",
+                    runId, error.getClass().getSimpleName());
+        }
     }
 
     private String finalStatus(String runId, String current) {

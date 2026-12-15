@@ -3,10 +3,12 @@
 | 项目 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-15 |
-| 状态 | 待实现 |
+| 状态 | 阶段一已实现；阶段二至四按需继续 |
 | 适用范围 | 控制台对话、ReAct/Harness Agent、会话历史恢复 |
 | 前置能力 | `ChatStreamService` 的 SSE 对话、平台工具上下文注入、TOS、Sandbox、JWT/Agent 资源鉴权 |
 | 本期不包含 | 飞书/企微文件推送、在线编辑、文件预览器、任意 Sandbox 路径下载 |
+
+当前实现已完成阶段一的完整闭环：`artifact-export-text/json/csv` 自动装配到具备平台文件基础设施的 Agent，文件上传 TOS 后登记 MySQL，通过 SSE 推送文件卡片，下载经过后端鉴权代理，历史会话按 `turnId` 恢复。Office/PDF 导出与 Sandbox 文件发布仍属于后续阶段。
 
 ## 1. 目标与边界
 
@@ -71,12 +73,11 @@ record ArtifactToolContext(
         String ownerId,
         String sessionId,
         String turnId,
-        String runId,
-        String operationKey) {
+        String runId) {
 }
 ```
 
-这些字段由 Agent 调用入口写入 `RuntimeContext`，工具适配器在每次实际调用时注入。`operationKey` 是平台为一次工具操作生成的幂等键，不由模型提供。子 Agent 调用文件工具时继承相同的 `ownerId / sessionId / turnId / runId`，并只记录实际执行者 `producerAgentName`，不能扩大文件访问范围。
+这些字段由 Agent 调用入口写入 `RuntimeContext`，工具适配器在每次实际调用时注入。幂等键在内容和文件名确定后，由平台根据可信上下文、工具名、文件名和内容哈希计算，不由模型提供。子 Agent 调用文件工具时继承相同的 `ownerId / sessionId / turnId / runId`，并只记录实际执行者 `producerAgentName`，不能扩大文件访问范围。
 
 工具参数中不出现 `ownerId`、`storageKey`、`downloadUrl`、`status`。如果运行上下文缺少必要字段，工具直接拒绝执行，不生成“归属为默认用户”的文件。
 
@@ -153,10 +154,10 @@ Turn 到消息的绑定只保存 `turn_id`、持久化消息 ID、角色和顺�
 ### 5.3 TOS 对象布局
 
 ```text
-md-agent-platform/chat-artifacts/{root_agent_name}/{artifact_id}/content
+md-agent-platform/chat-artifacts/{artifact_id}/content
 ```
 
-文件名只存在 MySQL 元数据和下载响应头里，不参与对象定位，避免同名覆盖、Unicode 归一化和路径穿越。对象一经成功写入不可覆盖；同一逻辑文件发生变化应产生新 Artifact。对象启用服务端加密和私有访问。
+对象 key 只由平台生成的安全 ID 组成；Agent、用户、session 和展示文件名都不参与路径拼接，避免同名覆盖、Unicode 归一化和路径穿越。对象保留在私有 TOS 中，加密由 bucket 策略或服务端配置保证。对象一经成功写入不覆盖；同一逻辑文件发生变化应产生新 Artifact。
 
 ## 6. 文件生成与发布工具
 
@@ -241,6 +242,7 @@ SSE 断开不代表任务失败。文件已经写入并登记后就属于会话�
     "mimeType": "text/csv",
     "sizeBytes": 4862,
     "sha256": "REPLACE_ME",
+    "status": "READY",
     "downloadUrl": "/api/agents/ops-agent/chat/artifacts/art-20261215-REPLACE_ME/download"
   }
 }

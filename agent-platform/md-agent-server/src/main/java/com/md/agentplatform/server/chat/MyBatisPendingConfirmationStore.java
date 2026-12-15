@@ -52,6 +52,20 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
             String runId,
             String replyId,
             List<ToolUseBlock> toolCalls) {
+        return create(agentId, sessionId, userId, approvalMode,
+                "turn-" + runId, runId, replyId, toolCalls);
+    }
+
+    @Override
+    public PendingConfirmation create(
+            String agentId,
+            String sessionId,
+            String userId,
+            ApprovalMode approvalMode,
+            String turnId,
+            String runId,
+            String replyId,
+            List<ToolUseBlock> toolCalls) {
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
         AgentConfirmationEntity entity = new AgentConfirmationEntity();
@@ -61,6 +75,7 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         entity.setApprovalMode(approvalMode.name());
         entity.setSessionId(sessionId);
         entity.setRunId(runId);
+        entity.setTurnId(turnId);
         entity.setReplyId(replyId);
         entity.setToolCallsJson(codec.encode(toolCalls));
         entity.setStatus(PENDING);
@@ -214,6 +229,8 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
                 entity.getUserId(),
                 ApprovalMode.from(entity.getApprovalMode()),
                 entity.getRunId(),
+                entity.getTurnId() == null || entity.getTurnId().isBlank()
+                        ? "turn-" + entity.getRunId() : entity.getTurnId(),
                 entity.getReplyId(),
                 codec.decode(entity.getToolCallsJson()),
                 entity.getCreatedAtMs(),

@@ -121,11 +121,15 @@ public final class AgentStateViews {
      * @param thinking  思考块拼起来的文本；没有思考块时是空串
      * @param tools     这条消息里 {@code tool_use} 的名字，按出现顺序；没有时是空列表
      * @param timestamp 消息时间戳原样
+     * @param messageId 框架状态中的不可变消息 ID；旧数据可能为空
+     * @param turnId    平台对话 Turn；只对启用文件能力后的新消息返回
      */
     public record Message(
             String role,
             String text,
             String thinking,
             List<String> tools,
-            String timestamp) {}
+            String timestamp,
+            String messageId,
+            String turnId) {}
 }
