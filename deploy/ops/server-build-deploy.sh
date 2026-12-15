@@ -88,7 +88,7 @@ retry() {
 
 if [[ ! -d "${SOURCE_DIR}/.git" ]]; then
   echo "[BUILD] 初始化源码仓库: ${SOURCE_DIR}"
-  retry git \
+  retry timeout 120 git \
     -c http.version=HTTP/1.1 \
     -c http.lowSpeedLimit=1000 \
     -c http.lowSpeedTime=20 \
@@ -96,7 +96,7 @@ if [[ ! -d "${SOURCE_DIR}/.git" ]]; then
 fi
 
 echo "[BUILD] 解析远端提交: ${GIT_REF}"
-REMOTE_REFS="$(retry git -C "${SOURCE_DIR}" \
+REMOTE_REFS="$(retry timeout 15 git -C "${SOURCE_DIR}" \
   -c http.version=HTTP/1.1 \
   -c http.lowSpeedLimit=1000 \
   -c http.lowSpeedTime=20 \
@@ -104,7 +104,7 @@ REMOTE_REFS="$(retry git -C "${SOURCE_DIR}" \
 COMMIT="$(printf '%s\n' "${REMOTE_REFS}" | awk 'NF >= 2 { sha = $1 } END { print sha }')"
 
 if [[ -z "${COMMIT}" ]]; then
-  retry git -C "${SOURCE_DIR}" \
+  retry timeout 90 git -C "${SOURCE_DIR}" \
     -c http.version=HTTP/1.1 \
     -c http.lowSpeedLimit=1000 \
     -c http.lowSpeedTime=20 \
@@ -112,7 +112,7 @@ if [[ -z "${COMMIT}" ]]; then
   COMMIT="$(git -C "${SOURCE_DIR}" rev-parse FETCH_HEAD)"
 elif ! git -C "${SOURCE_DIR}" cat-file -e "${COMMIT}^{commit}" 2>/dev/null; then
   echo "[BUILD] 本地缺少 ${COMMIT}，拉取增量"
-  retry git -C "${SOURCE_DIR}" \
+  retry timeout 90 git -C "${SOURCE_DIR}" \
     -c http.version=HTTP/1.1 \
     -c http.lowSpeedLimit=1000 \
     -c http.lowSpeedTime=20 \
