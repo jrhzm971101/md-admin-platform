@@ -31,6 +31,10 @@
 - [Scheduled runs](../changelog/agent/2026-12-07_agent-schedule-runtime.md)
 - [Quality evaluation](evaluation-module.md)
 
+## Conversation
+
+- [Chat output artifacts design](design/chat-output-artifacts.md)
+
 ## Context Management
 
 - [Architecture and mechanism](../architecture/context-management.md)
