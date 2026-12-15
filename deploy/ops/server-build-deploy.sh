@@ -88,13 +88,19 @@ retry() {
 
 if [[ ! -d "${SOURCE_DIR}/.git" ]]; then
   echo "[BUILD] 初始化源码仓库: ${SOURCE_DIR}"
-  retry git -c http.version=HTTP/1.1 clone \
-    --depth 1 --filter=blob:none --no-checkout "${REPO_URL}" "${SOURCE_DIR}"
+  retry git \
+    -c http.version=HTTP/1.1 \
+    -c http.lowSpeedLimit=1000 \
+    -c http.lowSpeedTime=20 \
+    clone --depth 1 --single-branch --no-checkout "${REPO_URL}" "${SOURCE_DIR}"
 fi
 
 echo "[BUILD] 拉取 ${GIT_REF}"
-retry git -C "${SOURCE_DIR}" -c http.version=HTTP/1.1 fetch \
-  --depth 1 --prune origin "${GIT_REF}"
+retry git -C "${SOURCE_DIR}" \
+  -c http.version=HTTP/1.1 \
+  -c http.lowSpeedLimit=1000 \
+  -c http.lowSpeedTime=20 \
+  fetch --depth 1 --prune origin "${GIT_REF}"
 COMMIT="$(git -C "${SOURCE_DIR}" rev-parse FETCH_HEAD)"
 SHORT_COMMIT="$(git -C "${SOURCE_DIR}" rev-parse --short=12 "${COMMIT}")"
 IMAGE_TAG="${IMAGE_TAG:-build-${SHORT_COMMIT}}"
