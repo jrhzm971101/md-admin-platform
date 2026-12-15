@@ -145,13 +145,7 @@ public class DbMcpClientFactory {
             builder.initializationTimeout(Duration.ofMillis(row.getInitTimeoutMs()));
         }
         Map<String, String> headers = nonNullMap(row.getHeaders());
-        if (!headers.isEmpty()) {
-            builder.headers(headers);
-        }
         Map<String, String> queryParams = nonNullMap(row.getQueryParams());
-        if (!queryParams.isEmpty()) {
-            builder.queryParams(queryParams);
-        }
         McpClientWrapper client;
         if ("stateless-http".equals(transport)) {
             // 无状态网关（贝壳 building.ke.com/mcp）不实现 initialize：
@@ -162,6 +156,14 @@ public class DbMcpClientFactory {
                 builder.sseTransport(url.trim());
             } else {
                 builder.streamableHttpTransport(url.trim());
+            }
+            // AgentScope 的 headers/queryParams 只写入已经选定的 HTTP transport。
+            // 必须在 sseTransport/streamableHttpTransport 之后设置，否则会被静默丢弃。
+            if (!headers.isEmpty()) {
+                builder.headers(headers);
+            }
+            if (!queryParams.isEmpty()) {
+                builder.queryParams(queryParams);
             }
             client = builder.buildSync();
         }
