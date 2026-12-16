@@ -14,14 +14,13 @@ import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxState;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
-import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.base.PatchContext;
+import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.InputStream;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -136,26 +135,18 @@ public class SessionReusableKubernetesSandboxClient extends KubernetesSandboxCli
             return;
         }
         try {
+            String patch = "{\"metadata\":{\"annotations\":{\""
+                    + LAST_USED_ANNOTATION
+                    + "\":\""
+                    + now
+                    + "\"}}}";
             kubernetesClient.resources(SandboxClaim.class)
                     .inNamespace(namespace)
                     .withName(claimName)
-                    .edit(claim -> {
-                        ObjectMeta metadata = claim.getMetadata();
-                        if (metadata == null) {
-                            metadata = new ObjectMeta();
-                            claim.setMetadata(metadata);
-                        }
-                        Map<String, String> annotations = metadata.getAnnotations();
-                        if (annotations == null) {
-                            annotations = new HashMap<>();
-                            metadata.setAnnotations(annotations);
-                        }
-                        annotations.put(LAST_USED_ANNOTATION, Long.toString(now));
-                        return claim;
-                    });
+                    .patch(PatchContext.of(PatchType.JSON_MERGE), patch);
         } catch (Exception e) {
             // 注解刷新失败不应影响业务调用；清理任务会退回到 creationTimestamp。
-            log.debug("[sandbox-session] failed to touch claim {}/{}: {}",
+            log.warn("[sandbox-session] failed to touch claim {}/{}: {}",
                     namespace, claimName, e.getMessage());
         }
     }
