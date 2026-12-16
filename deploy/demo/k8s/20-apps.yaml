@@ -395,7 +395,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: md-agent-platform
-          image: md-agent-platform:build-66be65c1745f
+          image: md-agent-platform:build-0d9aa1535c2d
           imagePullPolicy: Never
           workingDir: /work
           command:
