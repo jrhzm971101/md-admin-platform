@@ -2,6 +2,7 @@ package com.md.agentplatform.server.workspace;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.workspace.response.WorkspaceRuntimeViews;
+import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.sandbox.impl.docker.DockerSandboxState;
 import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotClient;
@@ -9,11 +10,14 @@ import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotSpec;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +69,59 @@ class WorkspaceRuntimeServiceTest {
 
         assertThat(WorkspaceRuntimeService.snapshotIdFromState(mapper, json))
                 .isEqualTo("tos-snapshot-42");
+    }
+
+    @Test
+    void resolvesMemoryRootByIsolationScope(@TempDir Path tempDir) {
+        Path agentRoot = tempDir.resolve("e2_teroubleshooting_agent");
+
+        assertThat(WorkspaceRuntimeService.runtimeMemoryRoot(
+                agentRoot, IsolationScope.SESSION, "admin", "console-1"))
+                .isEqualTo(agentRoot.resolve("console-1").toAbsolutePath().normalize());
+        assertThat(WorkspaceRuntimeService.runtimeMemoryRoot(
+                agentRoot, IsolationScope.USER, "admin", "console-1"))
+                .isEqualTo(agentRoot.resolve("admin").toAbsolutePath().normalize());
+        assertThat(WorkspaceRuntimeService.runtimeMemoryRoot(
+                agentRoot, IsolationScope.AGENT, "admin", "console-1"))
+                .isEqualTo(agentRoot.toAbsolutePath().normalize());
+    }
+
+    @Test
+    void listsAndReadsMemoryOnlyFromHostWorkspace(@TempDir Path tempDir) throws Exception {
+        Path root = WorkspaceRuntimeService.runtimeMemoryRoot(
+                tempDir.resolve("e2_teroubleshooting_agent"),
+                IsolationScope.SESSION, "admin", "console-d1de56d2");
+        Files.createDirectories(root.resolve("memory"));
+        Files.writeString(root.resolve("MEMORY.md"), "# memory\nlatest fact", StandardCharsets.UTF_8);
+        Files.writeString(root.resolve("memory/2026-12-16.md"), "daily ledger", StandardCharsets.UTF_8);
+        Files.writeString(root.resolve("AGENTS.md"), "must not be visible", StandardCharsets.UTF_8);
+
+        List<WorkspaceRuntimeViews.EntryRow> rootEntries =
+                WorkspaceRuntimeService.listLocalRuntime(root, "");
+        assertThat(rootEntries).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("memory", "MEMORY.md");
+        assertThat(rootEntries).allMatch(WorkspaceRuntimeViews.EntryRow::readOnly);
+
+        List<WorkspaceRuntimeViews.EntryRow> memoryEntries =
+                WorkspaceRuntimeService.listLocalRuntime(root, "memory");
+        assertThat(memoryEntries).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("memory/2026-12-16.md");
+
+        WorkspaceRuntimeService.ArchiveFile file =
+                WorkspaceRuntimeService.readLocalRuntimeFile(root, "MEMORY.md", 1024);
+        assertThat(file.content()).isEqualTo("# memory\nlatest fact");
+        assertThat(file.truncated()).isFalse();
+    }
+
+    @Test
+    void localRuntimeRejectsMissingAndTraversalFiles(@TempDir Path tempDir) {
+        Path root = tempDir.resolve("agent").resolve("console-1");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> WorkspaceRuntimeService.readLocalRuntimeFile(root, "MEMORY.md", 1024))
+                .isInstanceOf(WorkspaceAdminException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> WorkspaceRuntimeService.readLocalRuntimeFile(root, "../secret", 1024))
+                .isInstanceOf(RuntimeException.class);
     }
 
     private static byte[] archive(String... namesAndBodies) throws Exception {

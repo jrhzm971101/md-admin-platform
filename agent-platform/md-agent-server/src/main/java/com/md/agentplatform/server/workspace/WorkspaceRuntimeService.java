@@ -9,11 +9,13 @@ import com.md.agentplatform.server.config.SandboxProperties;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.HarnessAgent;
+import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.sandbox.SandboxIsolationKey;
 import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotClient;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
+import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.slf4j.Logger;
@@ -22,8 +24,13 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.Date;
@@ -35,10 +42,9 @@ import java.util.regex.Pattern;
 /**
  * 工作区运行态文件：{@code MEMORY.md} 与 {@code memory/**} 的只读浏览。
  *
- * <p>Sandbox 模式下，TOS 只在会话释放时保存一份完整快照，快照指针则随
- * {@code SandboxState} 保存在 Agent 的状态表中。因此浏览页沿
- * {@code (agent, user, session) -> MySQL state -> snapshot id -> TOS tar} 读取，
- * 不尝试借运行中的 Sandbox 文件系统，也不会为了“看一眼”创建一个新 Sandbox。
+ * <p>HARNESS 在 sandbox-backed filesystem 下会把 memory 文件路由到宿主工作区
+ * （{@code MEMORY.md} 与 {@code memory/**}），因此 Sandbox 模式也直接从工作区 PVC 读取，
+ * 与框架的权威写入位置保持一致；TOS 沙箱快照只作为工作区文件快照，不包含这部分记忆。
  *
  * <p>非 Sandbox 模式继续复用 {@link WorkspaceAdminService} 的 LOCAL / MySQL KV
  * 统一文件系统；这里仅再收窄到运行态白名单并强制只读。
@@ -101,19 +107,13 @@ public class WorkspaceRuntimeService {
         String dir = normalizeDirectoryPath(rawPath);
 
         if (sandboxProperties.isEnabled()) {
-            SnapshotRef snapshot = resolveSnapshot(harness, uid, sid);
-            try (InputStream input = snapshot.client().download(snapshot.id())) {
-                return new WorkspaceRuntimeViews.DirectoryView(
-                        agentName, uid, sid, dir, "TOS_SNAPSHOT", snapshot.id(),
-                        listArchive(input, dir));
-            } catch (WorkspaceAdminException e) {
-                throw e;
-            } catch (Exception e) {
-                log.warn("[WorkspaceRuntime] 读取 TOS 快照目录失败 agent={} user={} session={} path={}: {}",
-                        agentName, uid, sid, dir, e.getMessage());
-                throw new WorkspaceAdminException(
-                        "读取运行态快照失败（" + snapshot.id() + "）: " + e.getMessage());
-            }
+            // HARNESS 在 sandbox-backed filesystem 下把 MEMORY.md / memory/** 写宿主工作区
+            // （见 WorkspaceManager#memoryFilesRouteToLiveSandbox），而不是写沙箱 /workspace；
+            // 因此运行态记忆必须从工作区 PVC 读取，不能从 TOS 沙箱快照读取。
+            Path memoryRoot = runtimeMemoryRoot(harness, uid, sid);
+            return new WorkspaceRuntimeViews.DirectoryView(
+                    agentName, uid, sid, dir, "LOCAL", null,
+                    listLocalRuntime(memoryRoot, dir));
         }
 
         var dirView = workspaceAdmin.listDir(agentName, uid, rawPath);
@@ -135,28 +135,156 @@ public class WorkspaceRuntimeService {
         String path = normalizeFilePath(rawPath);
 
         if (sandboxProperties.isEnabled()) {
-            SnapshotRef snapshot = resolveSnapshot(harness, uid, sid);
-            try (InputStream input = snapshot.client().download(snapshot.id())) {
-                ArchiveFile file = readArchiveFile(
-                        input, path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
-                return new WorkspaceRuntimeViews.FileView(
-                        agentName, uid, sid, path, file.content(), file.sizeBytes(),
-                        file.modifiedAtMs(), "TOS_SNAPSHOT", snapshot.id(),
-                        file.truncated(), true);
-            } catch (WorkspaceAdminException e) {
-                throw e;
-            } catch (Exception e) {
-                log.warn("[WorkspaceRuntime] 读取 TOS 快照文件失败 agent={} user={} session={} path={}: {}",
-                        agentName, uid, sid, path, e.getMessage());
-                throw new WorkspaceAdminException(
-                        "读取运行态快照失败（" + snapshot.id() + "）: " + e.getMessage());
-            }
+            Path memoryRoot = runtimeMemoryRoot(harness, uid, sid);
+            ArchiveFile file = readLocalRuntimeFile(
+                    memoryRoot, path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
+            return new WorkspaceRuntimeViews.FileView(
+                    agentName, uid, sid, path, file.content(), file.sizeBytes(),
+                    file.modifiedAtMs(), "LOCAL", null, file.truncated(), true);
         }
 
         var file = workspaceAdmin.readFile(agentName, uid, path);
         return new WorkspaceRuntimeViews.FileView(
                 agentName, uid, sid, path, file.content(), file.size(),
                 null, "LOCAL", null, file.truncated(), true);
+    }
+
+    /**
+     * 解析框架真正写入 memory 的宿主目录。
+     *
+     * <p>HarnessAgent 的 workspace 是 {@code /work/workspace/<agent>}，再按 isolation scope
+     * 追加命名空间：SESSION → sessionId，USER → userId，AGENT/GLOBAL → 无前缀。
+     */
+    Path runtimeMemoryRoot(HarnessAgent harness, String userId, String sessionId) {
+        WorkspaceManager manager = harness.getWorkspaceManager();
+        Path agentRoot = manager == null || manager.getWorkspace() == null
+                ? null : manager.getWorkspace().toAbsolutePath().normalize();
+        if (agentRoot == null) {
+            throw new WorkspaceAdminException("该 agent 没有可用的工作区目录");
+        }
+        return runtimeMemoryRoot(agentRoot, sandboxProperties.getIsolationScope(), userId, sessionId);
+    }
+
+    static Path runtimeMemoryRoot(
+            Path agentRoot, IsolationScope isolationScope, String userId, String sessionId) {
+        Path root = agentRoot.toAbsolutePath().normalize();
+        IsolationScope scope = isolationScope == null ? IsolationScope.SESSION : isolationScope;
+        RuntimeContext context = RuntimeContext.builder()
+                .userId(userId)
+                .sessionId(sessionId)
+                .build();
+        List<String> namespace = scope.toNamespaceFactory().getNamespace(context);
+        for (String segment : namespace) {
+            if (segment == null || segment.isBlank()) {
+                continue;
+            }
+            if (segment.contains("/") || segment.contains("\\")
+                    || ".".equals(segment) || "..".equals(segment)) {
+                throw new WorkspaceAdminException("非法的运行态命名空间: " + segment);
+            }
+            Path next = root.resolve(segment).normalize();
+            if (!next.startsWith(root)) {
+                throw new WorkspaceAdminException("运行态命名空间越出工作区: " + segment);
+            }
+            root = next;
+        }
+        return root;
+    }
+
+    /** 从宿主工作区列出 MEMORY.md / memory/**，不暴露其他工作区文件。 */
+    static List<WorkspaceRuntimeViews.EntryRow> listLocalRuntime(Path memoryRoot, String directory) {
+        if (memoryRoot == null || !Files.isDirectory(memoryRoot, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        Path root = memoryRoot.toAbsolutePath().normalize();
+        if (directory == null || directory.isEmpty()) {
+            List<WorkspaceRuntimeViews.EntryRow> entries = new java.util.ArrayList<>();
+            Path memoryFile = root.resolve(MEMORY_FILE).normalize();
+            if (Files.isRegularFile(memoryFile, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    BasicFileAttributes attrs = Files.readAttributes(
+                            memoryFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    entries.add(new WorkspaceRuntimeViews.EntryRow(
+                            MEMORY_FILE, MEMORY_FILE, false, attrs.size(),
+                            attrs.lastModifiedTime().toMillis(), true));
+                } catch (IOException ignored) {
+                    // 文件在读取期间消失时按不存在处理。
+                }
+            }
+            Path memoryDir = root.resolve(MEMORY_DIR).normalize();
+            if (Files.isDirectory(memoryDir, LinkOption.NOFOLLOW_LINKS)) {
+                entries.add(new WorkspaceRuntimeViews.EntryRow(
+                        MEMORY_DIR, MEMORY_DIR, true, 0L, null, true));
+            }
+            entries.sort(ENTRY_ORDER);
+            return entries;
+        }
+        Path dir = safeResolve(root, directory);
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        List<WorkspaceRuntimeViews.EntryRow> entries = new java.util.ArrayList<>();
+        try (java.util.stream.Stream<Path> children = Files.list(dir)) {
+            for (Path child : children.toList()) {
+                if (Files.isSymbolicLink(child)) {
+                    continue;
+                }
+                BasicFileAttributes attrs = Files.readAttributes(
+                        child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                String name = child.getFileName().toString();
+                String childPath = directory + "/" + name;
+                if (!isRuntimePath(childPath, attrs.isDirectory())) {
+                    continue;
+                }
+                entries.add(new WorkspaceRuntimeViews.EntryRow(
+                        name, childPath, attrs.isDirectory(),
+                        attrs.isRegularFile() ? attrs.size() : 0L,
+                        attrs.lastModifiedTime().toMillis(), true));
+            }
+        } catch (IOException e) {
+            throw new WorkspaceAdminException(
+                    "列运行态目录失败: " + directory + "（" + e.getMessage() + "）");
+        }
+        entries.sort(ENTRY_ORDER);
+        return entries;
+    }
+
+    /** 从宿主工作区读取单个运行态文件，超过上限时截断。 */
+    static ArchiveFile readLocalRuntimeFile(Path memoryRoot, String path, int maxReadBytes) {
+        if (memoryRoot == null || !Files.isDirectory(memoryRoot, LinkOption.NOFOLLOW_LINKS)) {
+            throw new WorkspaceAdminException("运行态工作区中没有这个文件: " + path, true);
+        }
+        Path root = memoryRoot.toAbsolutePath().normalize();
+        Path file = safeResolve(root, path);
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new WorkspaceAdminException("运行态工作区中没有这个文件: " + path, true);
+        }
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(
+                    file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            try (InputStream input = Files.newInputStream(file)) {
+                int limit = Math.max(1, maxReadBytes);
+                byte[] all = input.readNBytes(limit + 1);
+                boolean truncated = all.length > limit;
+                int length = Math.min(all.length, limit);
+                return new ArchiveFile(
+                        new String(all, 0, length, StandardCharsets.UTF_8),
+                        Math.max(attrs.size(), 0L),
+                        attrs.lastModifiedTime().toMillis(),
+                        truncated);
+            }
+        } catch (IOException e) {
+            throw new WorkspaceAdminException(
+                    "读取运行态文件失败: " + path + "（" + e.getMessage() + "）");
+        }
+    }
+
+    private static Path safeResolve(Path root, String relativePath) {
+        Path resolved = root.resolve(relativePath).normalize();
+        if (!resolved.startsWith(root)) {
+            throw new WorkspacePathException("运行态路径越出工作区: " + relativePath);
+        }
+        return resolved;
     }
 
     private SnapshotRef resolveSnapshot(HarnessAgent harness, String userId, String sessionId) {
