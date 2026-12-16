@@ -47,8 +47,10 @@ import reactor.core.publisher.SignalType;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -140,6 +142,9 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      */
     private static final String TOOL_AGENT_SPAWN = "agent_spawn";
 
+    /** AgentScope 动态 Skill 的加载工具：它既是普通工具，也是激活 SkillToolGroup 的时点。 */
+    private static final String TOOL_LOAD_SKILL = "load_skill_through_path";
+
     /** 子 agent 派发标题里 label 的截断长度：标题列能装下 512 字符，但列表里太长的标题没法看。 */
     /**
      * 调用链路注册表 —— 页面侧的唯一数据来源。
@@ -199,7 +204,16 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     /** agent → 运行时工具名 → 本地工具/MCP/Skill 分类。 */
     private final Map<String, Map<String, ToolIdentity>> agentTools = new ConcurrentHashMap<>();
 
+    /** agent → SkillToolGroup 定义；用于在 Skill 加载完成时解释激活了哪些组和工具。 */
+    private final Map<String, List<SkillToolGroupBinding>> agentSkillGroups = new ConcurrentHashMap<>();
+
     public record ToolIdentity(String category, String resourceName) {
+    }
+
+    public record SkillToolGroupBinding(
+            String groupKey,
+            String skillName,
+            List<String> toolNames) {
     }
 
     private record ContextPolicyTelemetry(
@@ -250,6 +264,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             return;
         }
         agentTools.put(agentName, identities == null ? Map.of() : Map.copyOf(identities));
+    }
+
+    public void registerSkillToolGroups(String agentName, List<SkillToolGroupBinding> groups) {
+        if (agentName == null || agentName.isBlank()) {
+            return;
+        }
+        agentSkillGroups.put(agentName, groups == null ? List.of() : List.copyOf(groups));
     }
 
     /**
@@ -758,6 +779,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         Map<String, Integer> stageSeqByCallId = new ConcurrentHashMap<>();
         Map<String, String> toolNameByCallId = new ConcurrentHashMap<>();
         Map<String, ToolIdentity> toolIdentityByCallId = new ConcurrentHashMap<>();
+        Map<String, String> skillIdByCallId = new ConcurrentHashMap<>();
+        Map<String, String> skillPathByCallId = new ConcurrentHashMap<>();
+        AtomicReference<Set<String>> observedActivatedGroups =
+                new AtomicReference<>(activatedToolGroups(ctx));
         // 这次调用是"普通工具"还是"子 agent 派发" —— 结果回来时要按它决定要不要解析派发头。
         // 与阶段名的分流同源（都在下面那个 if 里定），所以不会出现"阶段名写成 SUBAGENT、
         // 收口时却按 ACTING 处理"的错配。
@@ -770,8 +795,6 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             // stage；这里只按工具名分流三件事：叫什么阶段、起什么标题、额外记什么入参。
             Map<String, Object> stageInput = toolCallInput(calls, call.getId());
             stageInput.put("agentSession", agentSession);
-            toolIdentityByCallId.put(call.getId(),
-                    toolIdentity(agent.getName(), call.getName(), stageInput));
             String phase;
             String title;
             if (TOOL_AGENT_SPAWN.equals(call.getName())) {
@@ -785,10 +808,21 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                 stageInput.put("targetAgent", targetAgent);
                 stageInput.put("label", label);
                 title = subagentTitle(targetAgent, label);
+            } else if (TOOL_LOAD_SKILL.equals(call.getName())) {
+                phase = PHASE_ACTING;
+                String skillId = argText(call, "skillId");
+                String path = argText(call, "path");
+                stageInput.put("skillId", skillId);
+                stageInput.put("skillPath", path);
+                skillIdByCallId.put(call.getId(), skillId);
+                skillPathByCallId.put(call.getId(), path);
+                title = "Skill 资源读取 · " + (skillId == null ? "未知 Skill" : skillId);
             } else {
                 phase = PHASE_ACTING;
                 title = "工具调用 · " + call.getName() + " · " + agent.getName();
             }
+            toolIdentityByCallId.put(call.getId(),
+                    toolIdentity(agent.getName(), call.getName(), stageInput));
             int callStageSeq = traceRegistry.beginStage(state == null ? null : state.traceRun, phase,
                     title, start, stageInput);
             if (callStageSeq > 0) {
@@ -836,6 +870,18 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         // 也不要写出没有起点、前端会整段丢弃的孤儿完成事件。
                         Integer callStageSeq = stageSeqByCallId.get(callId);
                         Map<String, Object> resultOutput = toolResultOutput(end, text, dataBlocks);
+                        if (TOOL_LOAD_SKILL.equals(toolNameByCallId.get(callId))) {
+                            Set<String> groupsAfter = activatedToolGroups(ctx);
+                            Set<String> groupsBefore = observedActivatedGroups.getAndSet(groupsAfter);
+                            enrichSkillLoadResult(
+                                    resultOutput,
+                                    agent.getName(),
+                                    skillIdByCallId.get(callId),
+                                    skillPathByCallId.get(callId),
+                                    groupsBefore,
+                                    groupsAfter,
+                                    end.getState() == null ? "UNKNOWN" : end.getState().name());
+                        }
                         if (PHASE_SUBAGENT.equals(phaseByCallId.get(callId))) {
                             // 这里才拿得到"这次派发到底怎么了"：结果文本由框架拼出来，形如
                             //   agent_key: … / agent_id: … / session_id: sub-… / status: <值> [/ task_id: task_…]
@@ -992,8 +1038,66 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             Object target = stageInput == null ? null : stageInput.get("targetAgent");
             return new ToolIdentity("SUBAGENT", target == null ? null : String.valueOf(target));
         }
+        if (TOOL_LOAD_SKILL.equals(toolName)) {
+            Object skillId = stageInput == null ? null : stageInput.get("skillId");
+            return new ToolIdentity("SKILL", skillId == null ? null : String.valueOf(skillId));
+        }
         return agentTools.getOrDefault(agentName, Map.of())
                 .getOrDefault(toolName, new ToolIdentity("LOCAL", null));
+    }
+
+    private static Set<String> activatedToolGroups(RuntimeContext ctx) {
+        if (ctx == null || ctx.getAgentState() == null
+                || ctx.getAgentState().getToolContext() == null) {
+            return Set.of();
+        }
+        return new LinkedHashSet<>(ctx.getAgentState().getToolContext().getActivatedGroups());
+    }
+
+    private void enrichSkillLoadResult(
+            Map<String, Object> output,
+            String agentName,
+            String skillId,
+            String path,
+            Set<String> groupsBefore,
+            Set<String> groupsAfter,
+            String resultState) {
+        List<SkillToolGroupBinding> bound = agentSkillGroups.getOrDefault(agentName, List.of())
+                .stream()
+                .filter(group -> group.skillName() != null && group.skillName().equals(skillId))
+                .toList();
+        Set<String> activatedGroups = new LinkedHashSet<>();
+        Set<String> newlyActivatedGroups = new LinkedHashSet<>();
+        Set<String> availableTools = new LinkedHashSet<>();
+        Set<String> newlyActivatedTools = new LinkedHashSet<>();
+        for (SkillToolGroupBinding group : bound) {
+            if (!groupsAfter.contains(group.groupKey())) {
+                continue;
+            }
+            activatedGroups.add(group.groupKey());
+            availableTools.addAll(group.toolNames());
+            if (!groupsBefore.contains(group.groupKey())) {
+                newlyActivatedGroups.add(group.groupKey());
+                newlyActivatedTools.addAll(group.toolNames());
+            }
+        }
+        boolean failed = !"SUCCESS".equals(resultState);
+        boolean alreadyActive = !failed && !activatedGroups.isEmpty()
+                && newlyActivatedGroups.isEmpty();
+        output.put("skillId", skillId);
+        output.put("skillPath", path);
+        output.put("skillResourceStatus", failed ? "FAILED" : "LOADED");
+        output.put("activeToolGroups", new ArrayList<>(activatedGroups));
+        output.put("newlyActivatedGroups", new ArrayList<>(newlyActivatedGroups));
+        output.put("availableTools", new ArrayList<>(availableTools));
+        output.put("newlyActivatedTools", new ArrayList<>(newlyActivatedTools));
+        output.put("alreadyActive", alreadyActive);
+        output.put("toolGroupActivationStatus", failed
+                ? "FAILED"
+                : bound.isEmpty() ? "NO_TOOL_GROUP"
+                : !newlyActivatedGroups.isEmpty() ? "ACTIVATED"
+                : !activatedGroups.isEmpty() ? "ALREADY_ACTIVE"
+                : "NOT_ACTIVATED");
     }
 
     private static String reasonOf(ModelCallEndEvent event) {

@@ -463,6 +463,10 @@ public final class AgentRunEventTranslator {
             return textOf(node.stage.input(), "targetAgent");
         }
         if (AgentTraceEvent.PHASE_ACTING.equals(node.stage.phase())) {
+            String skillId = textOf(node.stage.input(), "skillId");
+            if (skillId != null) {
+                return skillId;
+            }
             return toolNameOf(node);
         }
         return textOf(node.stage.output(), "model");
@@ -532,6 +536,22 @@ public final class AgentRunEventTranslator {
                 putIfPresent(metrics, "taskId", textOf(output, "taskId"));
                 putIfPresent(metrics, "childSession", textOf(output, "childSession"));
             }
+            if (textOf(output, "skillId") != null) {
+                putIfPresent(metrics, "skillId", textOf(output, "skillId"));
+                putIfPresent(metrics, "skillPath", textOf(output, "skillPath"));
+                putIfPresent(metrics, "skillResourceStatus",
+                        textOf(output, "skillResourceStatus"));
+                putJoined(metrics, "activeToolGroups", output.get("activeToolGroups"));
+                putJoined(metrics, "newlyActivatedGroups", output.get("newlyActivatedGroups"));
+                putJoined(metrics, "availableTools", output.get("availableTools"));
+                putJoined(metrics, "newlyActivatedTools", output.get("newlyActivatedTools"));
+                putIfPresent(metrics, "toolGroupActivationStatus",
+                        textOf(output, "toolGroupActivationStatus"));
+                Object alreadyActive = output.get("alreadyActive");
+                if (alreadyActive instanceof Boolean flag) {
+                    metrics.put("alreadyActive", flag);
+                }
+            }
         }
         // 后台任务交付（<system-reminder>）：标出"这一轮推理收到的不是用户消息，而是框架补的交付"。
         // 不标的话，推理节点的上下文里会凭空多出一段 XML，看着像用户发的。
@@ -546,6 +566,12 @@ public final class AgentRunEventTranslator {
     private static void putIfPresent(Map<String, Object> metrics, String key, String value) {
         if (value != null) {
             metrics.put(key, value);
+        }
+    }
+
+    private static void putJoined(Map<String, Object> metrics, String key, Object value) {
+        if (value instanceof List<?> list && !list.isEmpty()) {
+            metrics.put(key, String.join(", ", list.stream().map(String::valueOf).toList()));
         }
     }
 

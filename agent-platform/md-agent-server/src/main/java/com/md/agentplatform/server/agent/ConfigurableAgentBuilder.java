@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1044,7 +1045,11 @@ public class ConfigurableAgentBuilder {
      * 不能让 Skill 激活状态反过来控制它。两条绑定的并集仍成立，只是显式直接绑定的优先级更高。
      */
     void registerSkillToolGroups(Toolkit toolkit, AgentDefinition def) {
+        List<AgentRunTraceMiddleware.SkillToolGroupBinding> traceBindings = new ArrayList<>();
         if (def.getToolGroups().isEmpty()) {
+            if (runTraceMiddleware != null) {
+                runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
+            }
             return;
         }
         Map<String, List<ToolMeta>> catalog = toolCatalog.groupedByBeanName();
@@ -1076,9 +1081,14 @@ public class ConfigurableAgentBuilder {
                 for (String toolName : runtimeToolNames) {
                     toolkit.addToolToGroup(group.groupKey(), toolName);
                 }
+                traceBindings.add(new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                        group.groupKey(), group.skillName(), List.copyOf(runtimeToolNames)));
                 log.info("[Agent] {} 注册 SkillToolGroup: group={}, skill={}, tools={}",
                         def.getName(), group.groupKey(), group.skillName(), runtimeToolNames);
             }
+        }
+        if (runTraceMiddleware != null) {
+            runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
         }
     }
 

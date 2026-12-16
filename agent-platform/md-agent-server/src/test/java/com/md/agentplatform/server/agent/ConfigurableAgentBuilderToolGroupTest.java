@@ -5,6 +5,7 @@ import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
+import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import io.agentscope.core.tool.SkillToolGroup;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolGroup;
@@ -33,6 +34,8 @@ class ConfigurableAgentBuilderToolGroupTest {
 
         ConfigurableAgentBuilder builder = new ConfigurableAgentBuilder();
         ReflectionTestUtils.setField(builder, "toolCatalog", catalog);
+        AgentRunTraceMiddleware trace = mock(AgentRunTraceMiddleware.class);
+        ReflectionTestUtils.setField(builder, "runTraceMiddleware", trace);
 
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(new DemoTool());
@@ -56,6 +59,10 @@ class ConfigurableAgentBuilderToolGroupTest {
         assertTrue(skillGroup.containsTool("demo_tool"));
         assertFalse(skillGroup.containsTool("direct_tool"),
                 "Agent 直接绑定的工具始终可用，不应被 Skill 激活状态反向控制");
+        org.mockito.Mockito.verify(trace).registerSkillToolGroups(
+                "group-test",
+                List.of(new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                        "ops_group", "ops-skill", List.of("demo_tool"))));
     }
 
     static class DemoTool {

@@ -26,6 +26,8 @@ import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.ModelCallInput;
 import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.model.ChatUsage;
+import io.agentscope.core.state.AgentState;
+import io.agentscope.core.state.ToolContextState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -342,6 +344,91 @@ class AgentRunTraceMiddlewareTest {
         assertEquals("SUCCESS", completed.output().get("state"));
         assertEquals(24, completed.output().get("resultLength"));
         assertEquals("{\"rows\":[{\"name\":\"张三\"}]}", completed.output().get("result"));
+    }
+
+    @Test
+    void skillResourceReadShowsNewlyActivatedGroupsAndToolsOnTheExistingToolNode() {
+        ToolContextState toolContext = ToolContextState.builder().build();
+        AgentState agentState = AgentState.builder()
+                .sessionId("s-skill")
+                .userId("u-skill")
+                .toolContext(toolContext)
+                .build();
+        RuntimeContext ctx = RuntimeContext.builder()
+                .sessionId("s-skill")
+                .userId("u-skill")
+                .agentState(agentState)
+                .build();
+        middleware.registerSkillToolGroups("t_agent", List.of(
+                new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                        "ops_group", "ops-skill", List.of("demo_tool", "export_tool"))));
+        startRun(ctx);
+
+        ActingInput acting = new ActingInput(List.of(new ToolUseBlock(
+                "call-skill",
+                "load_skill_through_path",
+                Map.of("skillId", "ops-skill", "path", "SKILL.md"))));
+        middleware.onActing(agent, ctx, acting, in -> {
+                    toolContext.addActivatedGroups(List.of("ops_group"));
+                    return Flux.just(
+                            new ToolResultTextDeltaEvent(
+                                    "r-skill", "call-skill", "load_skill_through_path", "# ops"),
+                            new ToolResultEndEvent(
+                                    "r-skill", "call-skill", "load_skill_through_path",
+                                    ToolResultState.SUCCESS));
+                })
+                .blockLast();
+
+        AgentTraceRun run = newestRun();
+        AgentTraceEvent started = startedEvent(run, AgentTraceEvent.PHASE_ACTING);
+        AgentTraceEvent completed = completedEvent(run, started.seq());
+        assertTrue(started.title().startsWith("Skill 资源读取 · ops-skill"));
+        assertEquals("ops-skill", started.input().get("skillId"));
+        assertEquals("SKILL.md", started.input().get("skillPath"));
+        assertEquals("LOADED", completed.output().get("skillResourceStatus"));
+        assertEquals("ACTIVATED", completed.output().get("toolGroupActivationStatus"));
+        assertEquals(List.of("ops_group"), completed.output().get("activeToolGroups"));
+        assertEquals(List.of("ops_group"), completed.output().get("newlyActivatedGroups"));
+        assertEquals(List.of("demo_tool", "export_tool"), completed.output().get("newlyActivatedTools"));
+        assertEquals(false, completed.output().get("alreadyActive"));
+    }
+
+    @Test
+    void skillResourceReadDoesNotClaimToolGroupActivationWhenGroupWasAlreadyActive() {
+        ToolContextState toolContext = ToolContextState.builder()
+                .addActivatedGroup("ops_group")
+                .build();
+        AgentState agentState = AgentState.builder()
+                .sessionId("s-skill-existing")
+                .userId("u-skill")
+                .toolContext(toolContext)
+                .build();
+        RuntimeContext ctx = RuntimeContext.builder()
+                .sessionId("s-skill-existing")
+                .userId("u-skill")
+                .agentState(agentState)
+                .build();
+        middleware.registerSkillToolGroups("t_agent", List.of(
+                new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                        "ops_group", "ops-skill", List.of("demo_tool"))));
+        startRun(ctx);
+
+        middleware.onActing(agent, ctx, new ActingInput(List.of(new ToolUseBlock(
+                        "call-resource",
+                        "load_skill_through_path",
+                        Map.of("skillId", "ops-skill", "path", "references/guide.md")))),
+                in -> Flux.just(new ToolResultEndEvent(
+                        "r-resource", "call-resource", "load_skill_through_path",
+                        ToolResultState.SUCCESS)))
+                .blockLast();
+
+        AgentTraceEvent completed = completedEvent(
+                newestRun(), startedEvent(newestRun(), AgentTraceEvent.PHASE_ACTING).seq());
+        assertEquals("LOADED", completed.output().get("skillResourceStatus"));
+        assertEquals(List.of(), completed.output().get("newlyActivatedGroups"));
+        assertEquals(List.of(), completed.output().get("newlyActivatedTools"));
+        assertEquals("ALREADY_ACTIVE", completed.output().get("toolGroupActivationStatus"));
+        assertEquals(true, completed.output().get("alreadyActive"));
     }
 
     // ==================== 管道型 stage ====================

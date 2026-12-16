@@ -147,6 +147,38 @@ class AgentRunEventTranslatorTest {
         assertThat(events.get(2).parentPath()).isEqualTo("1");
     }
 
+    @Test
+    void skillResourceReadKeepsItsOwnFieldsSeparateFromToolGroupActivation() {
+        AgentTraceRun run = runningRun();
+        int stage = startStage(run, AgentTraceEvent.PHASE_ACTING,
+                "Skill 资源读取 · ops-skill", 100,
+                Map.of("tool", "load_skill_through_path",
+                        "skillId", "ops-skill",
+                        "skillPath", "references/guide.md"));
+        endStage(run, stage, AgentTraceEvent.PHASE_ACTING,
+                "Skill 资源读取 · ops-skill", 100, 30,
+                Map.of("state", "SUCCESS",
+                        "skillId", "ops-skill",
+                        "skillPath", "references/guide.md",
+                        "skillResourceStatus", "LOADED",
+                        "toolGroupActivationStatus", "ALREADY_ACTIVE",
+                        "activeToolGroups", List.of("ops_group"),
+                        "newlyActivatedGroups", List.of(),
+                        "newlyActivatedTools", List.of(),
+                        "alreadyActive", true));
+
+        AgentRunEvent completed = AgentRunEventTranslator.translate(run).stream()
+                .filter(event -> "tool.completed".equals(event.type()))
+                .findFirst().orElseThrow();
+
+        assertThat(completed.source()).isEqualTo("ops-skill");
+        assertThat(completed.payload().metrics())
+                .containsEntry("skillResourceStatus", "LOADED")
+                .containsEntry("toolGroupActivationStatus", "ALREADY_ACTIVE")
+                .containsEntry("activeToolGroups", "ops_group")
+                .containsEntry("alreadyActive", true);
+    }
+
     /**
      * 进行中的阶段必须出现在树上。
      *
