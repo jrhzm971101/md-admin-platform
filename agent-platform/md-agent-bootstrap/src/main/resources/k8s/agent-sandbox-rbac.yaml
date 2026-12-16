@@ -1,14 +1,14 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: md-agent-platform-sandbox
-  namespace: default
+  name: md-agent-platform
+  namespace: md-admin-platform
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: md-agent-platform-config-reader
-  namespace: default
+  namespace: md-admin-platform
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -18,15 +18,15 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: md-agent-platform-config-reader
-  namespace: default
+  namespace: md-admin-platform
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: md-agent-platform-config-reader
 subjects:
   - kind: ServiceAccount
-    name: md-agent-platform-sandbox
-    namespace: default
+    name: md-agent-platform
+    namespace: md-admin-platform
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -58,5 +58,5 @@ roleRef:
   name: md-agent-platform-sandbox-client
 subjects:
   - kind: ServiceAccount
-    name: md-agent-platform-sandbox
-    namespace: default
+    name: md-agent-platform
+    namespace: md-admin-platform
