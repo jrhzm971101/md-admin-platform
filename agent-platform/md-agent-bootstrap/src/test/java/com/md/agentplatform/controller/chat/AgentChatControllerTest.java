@@ -7,6 +7,7 @@ import com.md.agentplatform.model.alert.request.Text;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.model.chat.request.ChatRequest;
+import com.md.agentplatform.model.chat.response.ChatArtifactView;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
@@ -274,5 +275,21 @@ class AgentChatControllerTest {
         assertThat(frame.event()).isEqualTo("confirm");
         assertThat(frame.data()).contains("\"confirmationId\":\"cfm-1\"");
         assertThat(frame.data()).contains("\"toolCallId\":\"call-1\"");
+    }
+
+    @Test
+    void toSseSupportsPresignedArtifactFrame() {
+        String presigned = "https://jinran.tos-cn-beijing.volces.com/md-agent-platform%2Fchat-artifacts%2Fart-1%2Fcontent"
+                + "?X-Tos-Algorithm=TOS4-HMAC-SHA256&X-Tos-Expires=604800&X-Tos-Signature=abc";
+        ServerSentEvent<String> frame = controller.toSse(ChatStreamEvent.artifact(
+                new ChatArtifactView(
+                        "art-1", "turn-1", "结果.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        1234, "sha256", "READY", presigned,
+                        System.currentTimeMillis() + 600_000)));
+
+        assertThat(frame.event()).isEqualTo("artifact");
+        assertThat(frame.data()).contains("\"artifactId\":\"art-1\"");
+        assertThat(frame.data()).contains("\"downloadUrl\":\"" + presigned.replace("&", "&") + "\"");
     }
 }

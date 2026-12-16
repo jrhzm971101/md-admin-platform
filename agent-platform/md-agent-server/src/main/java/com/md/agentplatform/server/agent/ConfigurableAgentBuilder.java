@@ -322,10 +322,10 @@ public class ConfigurableAgentBuilder {
         applyFilesystem(builder, def);
         applySkillSourcePolicy(builder, def);
 
-        // 工具 bean / MCP 任一非空，或平台自动注入产物工具时，显式构建 toolkit。
+        // 工具 bean / MCP 任一非空，或平台为 HARNESS 自动注入产物工具时，显式构建 toolkit。
         // 注意：e2 等纯编排 HARNESS 没有直接工具，但必须有 artifact-upload-file 才能把
         // 沙箱内生成的文件上传到 TOS；HarnessAgent 会把 memory/filesystem/subagent 等内置工具
-        // 注册到这个 toolkit 上，不会因为传入自定义 toolkit 而丢失。
+        // 注册到这个 toolkit 上，不会因为传入自定义 toolkit 而丢失。普通 REACT Agent 不注入产物工具。
         if (hasToolkit(def) || applicationContext.containsBean("artifactExportTool")) {
             builder.toolkit(buildToolkit(def, permission));
         }
@@ -1037,14 +1037,18 @@ public class ConfigurableAgentBuilder {
     }
 
     /**
-     * 文件导出是平台级基础能力：TOS 基础设施存在时自动提供给全部已装配 Agent，
-     * 页面仍可在工具目录里看到它们。上下文缺失（例如非对话渠道）时工具本身会拒绝，
-     * 不会把文件错误归属给默认用户。显式声明过的 bean 不重复注册。
+     * 文件产物能力仅对 HARNESS Agent 自动开放：HARNESS 的沙箱里会产生任意文件，
+     * 需要 artifact-upload-file / artifact-export-* 把文件上传到 TOS 并回传预签名链接。
+     * 普通 REACT Agent 不自动注入，即使配置中误带 artifactExportTool 也会被过滤。
+     * 上下文缺失（例如非对话渠道）时工具本身会拒绝，不会把文件错误归属给默认用户。
      */
     private List<String> effectiveTools(AgentDefinition def) {
         LinkedHashSet<String> names = new LinkedHashSet<>(def.getTools());
-        if (applicationContext.containsBean("artifactExportTool")) {
+        if (def.getType() == AgentDefinition.Type.HARNESS
+                && applicationContext.containsBean("artifactExportTool")) {
             names.add("artifactExportTool");
+        } else {
+            names.remove("artifactExportTool");
         }
         return List.copyOf(names);
     }

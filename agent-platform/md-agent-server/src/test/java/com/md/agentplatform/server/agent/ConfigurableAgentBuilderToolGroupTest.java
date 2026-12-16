@@ -11,6 +11,7 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolGroup;
 import io.agentscope.core.tool.Toolkit;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -63,6 +64,31 @@ class ConfigurableAgentBuilderToolGroupTest {
                 "group-test",
                 List.of(new AgentRunTraceMiddleware.SkillToolGroupBinding(
                         "ops_group", "ops-skill", List.of("demo_tool"))));
+    }
+
+    @Test
+    void artifactToolsAreAutoBoundOnlyToHarnessAgents() {
+        ConfigurableAgentBuilder builder = new ConfigurableAgentBuilder();
+        ApplicationContext context = mock(ApplicationContext.class);
+        when(context.containsBean("artifactExportTool")).thenReturn(true);
+        ReflectionTestUtils.setField(builder, "applicationContext", context);
+
+        AgentDefinition harness = new AgentDefinition();
+        harness.setName("harness-agent");
+        harness.setType(AgentDefinition.Type.HARNESS);
+        harness.setTools(List.of("baseTool"));
+        List<String> harnessTools = ReflectionTestUtils.invokeMethod(
+                builder, "effectiveTools", harness);
+        assertTrue(harnessTools.contains("artifactExportTool"));
+
+        AgentDefinition react = new AgentDefinition();
+        react.setName("react-agent");
+        react.setType(AgentDefinition.Type.REACT);
+        react.setTools(List.of("baseTool", "artifactExportTool"));
+        List<String> reactTools = ReflectionTestUtils.invokeMethod(
+                builder, "effectiveTools", react);
+        assertFalse(reactTools.contains("artifactExportTool"),
+                "普通 REACT Agent 不应自动或显式绑定产物工具");
     }
 
     static class DemoTool {

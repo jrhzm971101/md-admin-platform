@@ -616,33 +616,28 @@ public class ChatStreamService {
                     runId, turnId, agentId, sessionId, userId, msgs.size());
 
             Flux<ChatStreamEvent> body = agentManager.stream(agentId, msgs, ctx)
-                    .<ChatStreamEvent>handle((event, sink) -> {
+                    // 一个上游事件可能产出多帧（例如工具结束帧 + 本轮上传的产物帧），
+                    // 不能用 handle：Reactor 的 fuseable handle 对同一个上游事件只允许 next 一次。
+                    .concatMap(event -> {
+                        List<ChatStreamEvent> out = new ArrayList<>(2);
                         if (event instanceof TextBlockDeltaEvent td) {
                             String delta = td.getDelta();
                             if (delta != null && !delta.isEmpty()) {
                                 streamedText.set(true);
-                                sink.next(ChatStreamEvent.delta(delta));
+                                out.add(ChatStreamEvent.delta(delta));
                             }
-                            return;
-                        }
-                        if (event instanceof ThinkingBlockDeltaEvent td) {
+                        } else if (event instanceof ThinkingBlockDeltaEvent td) {
                             if (td.getDelta() != null && !td.getDelta().isEmpty()) {
-                                sink.next(ChatStreamEvent.thinking(td.getDelta()));
+                                out.add(ChatStreamEvent.thinking(td.getDelta()));
                             }
-                            return;
-                        }
-                        if (event instanceof ToolCallStartEvent tc) {
-                            sink.next(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
+                        } else if (event instanceof ToolCallStartEvent tc) {
+                            out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
                                     ChatStreamEvent.TOOL_PHASE_START));
-                            return;
-                        }
-                        if (event instanceof ToolResultEndEvent te) {
-                            sink.next(ChatStreamEvent.tool(te.getToolCallId(), te.getToolCallName(),
+                        } else if (event instanceof ToolResultEndEvent te) {
+                            out.add(ChatStreamEvent.tool(te.getToolCallId(), te.getToolCallName(),
                                     ChatStreamEvent.TOOL_PHASE_END));
-                            emitArtifacts(artifacts, runId, emittedArtifacts, sink::next);
-                            return;
-                        }
-                        if (event instanceof RequireUserConfirmEvent confirm) {
+                            emitArtifacts(artifacts, runId, emittedArtifacts, out::add);
+                        } else if (event instanceof RequireUserConfirmEvent confirm) {
                             ApprovalMode approvalMode = approvalPolicyResolver == null
                                     ? ApprovalMode.SELF
                                     : approvalPolicyResolver.resolve(
@@ -657,15 +652,13 @@ public class ChatStreamService {
                                     confirm.getReplyId(),
                                     confirm.getToolCalls());
                             status.set(ChatStreamEvent.STATUS_WAITING);
-                            sink.next(ChatStreamEvent.confirm(
+                            out.add(ChatStreamEvent.confirm(
                                     pending.confirmationId(),
                                     pending.replyId(),
                                     confirmationTools(pending.toolCalls()),
                                     pending.expiresAtMs(),
                                     pending.approvalMode()));
-                            return;
-                        }
-                        if (event instanceof AgentResultEvent result) {
+                        } else if (event instanceof AgentResultEvent result) {
                             if (artifacts != null && result.getResult() != null) {
                                 artifacts.bindMessage(
                                         turnId,
@@ -679,10 +672,11 @@ public class ChatStreamService {
                                 String text = result.getResult().getTextContent();
                                 if (text != null && !text.isEmpty()) {
                                     streamedText.set(true);
-                                    sink.next(ChatStreamEvent.delta(text));
+                                    out.add(ChatStreamEvent.delta(text));
                                 }
                             }
                         }
+                        return Flux.fromIterable(out);
                     })
                     .onErrorResume(err -> {
                         if (executionCancelled(runId)) {
@@ -728,16 +722,20 @@ public class ChatStreamService {
         if (artifacts == null) {
             return;
         }
+        List<ChatArtifactView> ready;
         try {
-            for (ChatArtifactView artifact : artifacts.readyByRun(runId)) {
-                if (emitted.add(artifact.artifactId())) {
-                    consumer.accept(ChatStreamEvent.artifact(artifact));
-                }
-            }
+            ready = artifacts.readyByRun(runId);
         } catch (RuntimeException error) {
             // 文件本身已经安全落库；通知查询失败只影响当前连接，历史查询仍能恢复。
             log.warn("[Chat] 读取本轮输出文件失败 run={} err={}",
-                    runId, error.getClass().getSimpleName());
+                    runId, error.toString(), error);
+            return;
+        }
+        // 下游消费（包括 SSE 序列化）的异常不能被吞掉，否则页面会静默丢失文件卡片。
+        for (ChatArtifactView artifact : ready) {
+            if (emitted.add(artifact.artifactId())) {
+                consumer.accept(ChatStreamEvent.artifact(artifact));
+            }
         }
     }
 

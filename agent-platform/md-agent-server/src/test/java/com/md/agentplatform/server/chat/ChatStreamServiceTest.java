@@ -127,6 +127,49 @@ class ChatStreamServiceTest {
         assertEquals("art-1", events.get(2).data().get("artifactId"));
     }
 
+    @Test
+    void artifactIsEmittedImmediatelyWhenUploadToolEnds() {
+        AgentManager manager = stubManager(Flux.just(
+                new ToolCallStartEvent("r1", "call-upload", "artifact-upload-file"),
+                new ToolResultEndEvent("r1", "call-upload", "artifact-upload-file",
+                        ToolResultState.SUCCESS),
+                new TextBlockDeltaEvent("r1", "a1", "已上传")));
+        ChatStreamService service = new ChatStreamService(manager);
+        ArtifactService artifacts = mock(ArtifactService.class);
+        when(artifacts.readyByRun(anyString())).thenReturn(List.of(new ChatArtifactView(
+                "art-upload", "turn-1", "报告.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                123, "sha", "READY",
+                "https://jinran.tos-cn-beijing.volces.com/bucket/key?X-Tos-Signature=abc",
+                Long.MAX_VALUE)));
+        ReflectionTestUtils.setField(service, "artifactService", artifacts);
+
+        List<ChatStreamEvent> events = service.chat(AGENT, "上传", "s-artifact", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "tool", "tool", "artifact", "delta", "done"), types(events));
+        assertEquals("art-upload", events.get(3).data().get("artifactId"));
+        assertTrue(String.valueOf(events.get(3).data().get("downloadUrl")).startsWith("https://"));
+    }
+
+    @Test
+    void artifactLookupFailureDoesNotBreakCompletedChat() {
+        AgentManager manager = stubManager(Flux.just(
+                new TextBlockDeltaEvent("r1", "a1", "回答完成")));
+        ChatStreamService service = new ChatStreamService(manager);
+        ArtifactService artifacts = mock(ArtifactService.class);
+        when(artifacts.readyByRun(anyString())).thenThrow(new IllegalStateException("boom"));
+        ReflectionTestUtils.setField(service, "artifactService", artifacts);
+
+        List<ChatStreamEvent> events = service.chat(AGENT, "hi", "s-artifact", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "delta", "done"), types(events));
+        assertEquals(ChatStreamEvent.STATUS_DONE, events.get(2).data().get("status"));
+    }
+
     /**
      * userId 会成为 harness 工作区下的一级目录，消毒标准与会话键完全一致 ——
      * 一个带斜杠的值就能让这次对话的产物写到工作区外面去。

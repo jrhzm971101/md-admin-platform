@@ -3,12 +3,12 @@
 | 项目 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-15 |
-| 状态 | 阶段一已实现；阶段二至四按需继续 |
-| 适用范围 | 控制台对话、ReAct/Harness Agent、会话历史恢复 |
+| 状态 | 已实现：HARNESS 产物导出/任意沙箱文件上传 + TOS 预签名直链下载 |
+| 适用范围 | 控制台对话、HARNESS Agent、会话历史恢复 |
 | 前置能力 | `ChatStreamService` 的 SSE 对话、平台工具上下文注入、TOS、Sandbox、JWT/Agent 资源鉴权 |
-| 本期不包含 | 飞书/企微文件推送、在线编辑、文件预览器、任意 Sandbox 路径下载 |
+| 本期不包含 | 飞书/企微文件推送、在线编辑、文件预览器、沙箱 `/workspace` 之外的路径读取 |
 
-当前实现已完成阶段一的完整闭环：`artifact-export-text/json/csv` 自动装配到具备平台文件基础设施的 Agent，文件上传 TOS 后登记 MySQL，通过 SSE 推送文件卡片，下载经过后端鉴权代理，历史会话按 `turnId` 恢复。Office/PDF 导出与 Sandbox 文件发布仍属于后续阶段。
+当前实现已完成对话产物闭环：`artifact-export-text/json/csv` 与 `artifact-upload-file` 仅自动装配到 HARNESS Agent（普通 REACT Agent 不绑定）；文件上传 TOS 后登记 MySQL，通过 SSE 推送 `artifact` 帧。`downloadUrl` 优先返回 TOS 短时预签名直链，浏览器直连对象存储下载；预签名不可用时回落平台鉴权代理。历史会话按 `turnId` 恢复。
 
 ## 1. 目标与边界
 
@@ -17,10 +17,10 @@
 ```text
 用户提出任务
   -> Agent 调用平台文件工具
-  -> 平台生成或读取文件并上传 TOS
+  -> 平台生成文件，或将沙箱 `/workspace` 中已有文件上传 TOS
   -> MySQL 登记可下载的 Artifact
   -> SSE 推送 artifact 文件卡片
-  -> 前端通过鉴权接口下载
+  -> 前端直接使用 TOS 预签名链接下载（失败时回落鉴权代理）
   -> 刷新或重新打开会话后仍能看到并下载
 ```
 
@@ -149,7 +149,7 @@ Turn 到消息的绑定只保存 `turn_id`、持久化消息 ID、角色和顺�
 - `(status, expires_at_ms)`：过期和清理任务。
 - `operation_key` 唯一索引：同一次工具操作的重试不会重复登记。
 
-公开 API 永远不返回 bucket、storage key 或 TOS 签名。`artifact_id` 不是授权凭据，猜中 ID 也不能越过归属检查。
+公开 API 不返回 bucket、storage key 或 TOS 密钥；`downloadUrl` 返回的是单对象、短 TTL 的预签名 GET 链接（默认 7 天且不超过文件剩余保留期）。`artifact_id` 本身不是授权凭据，平台代理下载仍会重新校验归属。
 
 ### 5.3 TOS 对象布局
 
@@ -163,7 +163,7 @@ md-agent-platform/chat-artifacts/{artifact_id}/content
 
 ### 6.1 直接导出工具
 
-直接导出不依赖 Sandbox，ReAct 和 Harness 都可使用。工具名按用途区分，让模型能看清参数结构：
+直接导出不依赖 Sandbox，当前仅向 HARNESS Agent 自动开放。工具名按用途区分，让模型能看清参数结构：
 
 | 阶段 | 工具 | 输入与输出 |
 | --- | --- | --- |
@@ -180,11 +180,11 @@ CSV 对以 `= + - @` 开头的单元格默认按普通文本转义，避免电�
 
 ### 6.2 Harness 文件发布工具
 
-Harness 已经能在 Sandbox 内生成文件，但它不能因此自动获得下载权限。后续提供 `artifact-publish-sandbox-file`，模型只提交输出文件在工作区中的相对路径和可选的展示名。
+Harness 在 Sandbox（或工作区 PVC）内可生成任意文件。现提供 `artifact-upload-file`：模型只提交沙箱内路径（必须位于 `/workspace` 下）和可选展示文件名，平台通过 `SandboxFileTransfer` 直接读取文件字节并上传 TOS，不经过模型上下文或 Base64。
 
-允许范围固定为 `/workspace/outputs/**`。发布服务在 Sandbox 内解析真实路径，拒绝目录穿越、符号链接逃逸、设备文件、工作区配置和凭据目录。即使某个内部文件被复制到 `outputs`，也要经过文件类型、扩展名、大小和敏感文件名检查。
+工具保留原扩展名并按扩展名推导 MIME，受单文件/单轮/会话/用户额度与最大字节数限制。路径规范化拒绝 `..` 穿越到 `/workspace` 外；工作区配置、凭据目录等敏感位置不应被发布。任意文件发布已替代早期设想的 `artifact-publish-sandbox-file` 与固定 `outputs/**` 约定。
 
-发布工具读取的是当前 Turn 实际使用的活跃 Sandbox。Sandbox 中断或会话已释放时不能转去读取另一个用户的快照。首期不开放这项工具，等对象存储、流式下载和内容检查稳定后再启用。
+工具读取的是当前 Turn 实际使用的活跃 Sandbox / 工作区。Sandbox 中断或会话已释放时不能转去读取另一个用户的快照。
 
 ### 6.3 工具返回值
 
@@ -198,7 +198,7 @@ Harness 已经能在 Sandbox 内生成文件，但它不能因此自动获得下
   "mimeType": "text/csv",
   "sizeBytes": 4862,
   "sha256": "REPLACE_ME",
-  "downloadUrl": "/api/agents/ops-agent/chat/artifacts/art-20261215-REPLACE_ME/download"
+  "downloadUrl": "https://<bucket>.tos-cn-beijing.volces.com/...&X-Tos-Signature=..."
 }
 ```
 
@@ -350,7 +350,7 @@ interface ChatTurn {
 - `ChatStreamEvent`：增加 `artifact` 工厂方法，`run` 增加 `turnId`。
 - `ChatStreamService`：分配并传递 Turn 上下文，待确认恢复沿用 `turnId`，在工具结束和收口前查询、去重、推送 Artifact。
 - `PendingConfirmation`：持久化原始 `turnId`，恢复时与 `runId` 分开处理。
-- Agent 装配：ReAct 默认获得导出工具；Harness 后续增加发布工具；没有可信上下文时不暴露写文件工具。
+- Agent 装配：仅 HARNESS 自动获得 `artifact-export-*` 与 `artifact-upload-file`；普通 REACT Agent 不注入并过滤显式误配；没有可信上下文时不暴露写文件工具。
 - 新增 Artifact 领域、TOS 适配器、控制器、数据库迁移和后台清理任务。
 - 会话消息适配层：为平台新 Turn 提供稳定的 `turnId` 绑定，不改变旧消息的展示。
 
@@ -359,7 +359,7 @@ interface ChatTurn {
 - `features/chat/model.ts`：新增 Assistant Artifact 类型、Artifact 帧和 Turn 的 `turnId`。
 - `features/chat/useChat.ts`：处理新帧、按 Turn 和 Artifact ID 去重、确认恢复时保留挂载关系。
 - `features/chat/history.ts`：并行恢复文本与文件，按服务端 Turn 标识合并。
-- `features/chat/api.ts`：带认证地取得 Blob 并安全触发下载。
+- `features/chat/api.ts`：识别 `http(s)` 预签名直链后直接触发浏览器下载；相对路径仍保留鉴权代理下载。
 - `ChatPage.vue`：增加 Assistant 文件卡片、下载中、失败和过期状态；视觉可复用用户附件卡片，不改其数据模型。
 
 日志以 `requestId / runId / turnId / artifactId` 串联，不记录原文件内容或 TOS 凭证。指标至少包括生成成功数、失败分类、上传字节、超限拒绝、下载成功/拒绝、过期量和孤儿清理量。
@@ -368,7 +368,7 @@ interface ChatTurn {
 
 ### 阶段一：最小闭环
 
-实现稳定 Turn 标识、数据表、TOS Artifact Store、`artifact-export-text/json/csv`、`artifact` SSE、鉴权下载、前端文件卡片和历史恢复。完成本阶段后，用户可以在任意支持平台工具的 Agent 中稳定得到可下载文件。
+实现稳定 Turn 标识、数据表、TOS Artifact Store、`artifact-export-text/json/csv`、`artifact-upload-file`、`artifact` SSE、预签名直链/鉴权代理解析、前端文件卡片和历史恢复。对话帧转换使用 `concatMap` 支持工具结束帧与产物帧一对多输出，避免 `Flux.handle` 对单事件多次 `next` 抛 `Cannot emit more than one data`。
 
 进入实现前先做一个小验证：核对 AgentScope 状态存储对消息 ID/metadata 的保留方式，确定 Turn 与消息的绑定落点。这一步决定历史恢复的实现细节，不能用前端猜测替代。
 
@@ -386,7 +386,7 @@ interface ChatTurn {
 
 ## 14. 方案取舍
 
-**后端代理下载而非浏览器直连 TOS。** 代理增加少量带宽成本，但保留实时授权、撤销和审计能力，也避免把对象存储地址、签名算法和密钥配置暴露到前端。后续若使用短期签名，仍应先完成单对象、短 TTL、不可修改和撤销策略。
+**预签名直链优先，平台代理兜底。** 当前文件统一存私有 TOS，对象不可变、按 `artifact_id` 隔离，`downloadUrl` 返回单对象短 TTL 预签名 GET；大文件下载不占应用 Pod 带宽和连接。签名生成失败时回落平台鉴权代理，保留原有归属校验和可用性。
 
 **按格式提供工具而非一个万能 `write_file` 工具。** CSV、Excel 和 PDF 的安全性、参数结构和校验规则不同。明确工具让模型更容易正确调用，也避免把任意字节生成和任意宿主路径读写开放给模型。
 
