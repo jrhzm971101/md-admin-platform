@@ -15,6 +15,7 @@ import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.permission.CompiledAgentPermission;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
 import com.md.agentplatform.server.sandbox.MysqlSandboxExecutionGuard;
+import com.md.agentplatform.server.sandbox.SessionReusableKubernetesSandboxClient;
 import com.md.agentplatform.server.workspace.WorkspaceConfigService;
 import com.md.agentplatform.server.workspace.WorkspaceConfigSyncMiddleware;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
@@ -114,6 +115,11 @@ public class ConfigurableAgentBuilder {
     @Autowired(required = false)
     @Qualifier("agentSandboxExecutionGuard")
     private MysqlSandboxExecutionGuard agentSandboxExecutionGuard;
+
+    /** session 复用版 SandboxClient；sandbox 关闭或显式关闭 session-reuse 时可为空。 */
+    @Autowired(required = false)
+    @Qualifier("agentSandboxClient")
+    private SessionReusableKubernetesSandboxClient agentSandboxClient;
 
     /**
      * 全局运行过程记录中间件。本身无状态，可安全共享给所有 agent 与子 agent
@@ -432,15 +438,20 @@ public class ConfigurableAgentBuilder {
         sandbox.executionGuard(agentSandboxExecutionGuard.scopedToAgent(def.getName()));
         sandbox.workspaceProjectionEnabled(true);
         sandbox.workspaceProjectionRoots(sandboxProperties.getWorkspaceProjectionRoots());
+        if (sandboxProperties.isSessionReuse()) {
+            requireSandboxBean(agentSandboxClient, "agentSandboxClient");
+            sandbox.client(agentSandboxClient);
+        }
         if (notBlank(sandboxProperties.getRouterUrl())) {
             sandbox.apiUrl(sandboxProperties.getRouterUrl().trim());
         }
         builder.filesystem(sandbox);
-        log.info("[Agent] {} Harness 文件后端 = SANDBOX（ns={}, pool={}, scope={}, router={}）",
+        log.info("[Agent] {} Harness 文件后端 = SANDBOX（ns={}, pool={}, scope={}, reuse={}, router={}）",
                 def.getName(),
                 sandboxProperties.getNamespace(),
                 sandboxProperties.getWarmPoolName(),
                 sandboxProperties.getIsolationScope(),
+                sandboxProperties.isSessionReuse(),
                 notBlank(sandboxProperties.getRouterUrl())
                         ? sandboxProperties.getRouterUrl() : "port-forward");
         if ("REMOTE".equalsIgnoreCase(def.getFsBackend())) {

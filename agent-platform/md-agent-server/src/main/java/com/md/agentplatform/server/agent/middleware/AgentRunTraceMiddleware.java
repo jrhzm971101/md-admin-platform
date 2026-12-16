@@ -251,6 +251,42 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         }
     }
 
+    /**
+     * 在 Agent 执行前提前登记本次 run（页面对话入口用）。
+     *
+     * <p>runId 会先通过 run 帧发给前端；如果等 HARNESS 沙箱初始化完成后才由
+     * {@link #onAgent} 创建 trace，前端在初始化窗口内打开链路就会命中 404。这里提前创建
+     * trace run，并把对象挂到 {@link RuntimeContext}，后续 {@link #onAgent} 直接复用，
+     * 不重复创建根事件。
+     */
+    public AgentTraceRun startRunEarly(
+            Agent agent,
+            RuntimeContext ctx,
+            List<Msg> msgs,
+            String runId,
+            String source) {
+        if (agent == null || ctx == null || traceRegistry == null || runId == null || runId.isBlank()) {
+            return null;
+        }
+        AgentTraceRun existing = traceRegistry.live(runId);
+        AgentTraceRun run = existing != null
+                ? existing
+                : traceRegistry.start(
+                        agent.getName(),
+                        agentKind(agent),
+                        ctx.getSessionId(),
+                        ctx.getUserId(),
+                        describeMessages(msgs == null ? List.of() : msgs),
+                        runId,
+                        source,
+                        null,
+                        null,
+                        null,
+                        null);
+        AgentTraceRegistry.attachTraceRun(ctx, run);
+        return run;
+    }
+
     public void registerAgentResources(String agentName, List<String> skills, List<String> mcpServers) {
         if (agentName == null || agentName.isBlank()) {
             return;
@@ -532,8 +568,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 复制过来的（子 agent 的 ctx 由框架 builder(parentCtx) 派生），它属于父 run —— 照用会与父 run
         // 撞主键（Registry 会打一条 warn 再换新 id，能自愈，但每次都误报"调用方有 bug"是噪音）。
         String suggestedRunId = existing == null ? AgentTraceRegistry.peekRunId(ctx) : null;
-        RunState state = owner
-                ? new RunState(traceRegistry.start(agent.getName(), agentKind(agent), ctx.getSessionId(),
+        AgentTraceRun preRegistered = existing == null ? AgentTraceRegistry.peekTraceRun(ctx) : null;
+        AgentTraceRun traceRun = owner
+                ? (preRegistered != null
+                        && (suggestedRunId == null || suggestedRunId.equals(preRegistered.getRunId()))
+                        && agent.getName().equals(preRegistered.getAgentName())
+                        ? preRegistered
+                        : traceRegistry.start(agent.getName(), agentKind(agent), ctx.getSessionId(),
                         ctx.getUserId(), describeMessages(inMsgs), suggestedRunId,
                         AgentTraceRegistry.peekSource(ctx),
                         // 编排归属：只有工作流节点会写这两个值（见 AgentTraceRegistry.attachWorkflow）。
@@ -541,6 +582,9 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         AgentTraceRegistry.peekWorkflowRunId(ctx),
                         AgentTraceRegistry.peekWorkflowNodeKey(ctx),
                         parentRunId, asyncTaskId))
+                : null;
+        RunState state = owner
+                ? new RunState(traceRun)
                 : existing;
         if (owner) {
             ctx.put(RUN_STATE_KEY, state);

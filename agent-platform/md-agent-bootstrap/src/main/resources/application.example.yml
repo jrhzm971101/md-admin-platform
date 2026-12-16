@@ -246,6 +246,10 @@ agent-platform:
     router-url: ${SANDBOX_ROUTER_URL:http://sandbox-router-svc.md-agent-sandbox.svc.cluster.local:8080}
     kubeconfig-path: ${SANDBOX_KUBECONFIG_PATH:}
     isolation-scope: ${SANDBOX_ISOLATION_SCOPE:SESSION}
+    session-reuse: ${SANDBOX_SESSION_REUSE:true}
+    idle-timeout: ${SANDBOX_IDLE_TIMEOUT:30m}
+    idle-cleanup-interval-ms: ${SANDBOX_IDLE_CLEANUP_INTERVAL_MS:60000}
+    max-lifetime: ${SANDBOX_MAX_LIFETIME:24h}
     snapshot:
       exclude-paths:
         - code/

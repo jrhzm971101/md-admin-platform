@@ -43,25 +43,30 @@ public class AgentRunBootstrapTraceRecorder {
             return execution;
         }
         return execution.doOnError(failure -> {
-            if (traceRegistry.get(runId) != null) {
+            // 页面对话会在发出 run 帧前提前登记 trace；此时 live(runId) 已经存在（RUNNING），
+            // bootstrap 失败时必须把它收口成 FAILED，而不是像旧实现那样直接 return 留下假运行中。
+            AgentTraceRun live = traceRegistry.live(runId);
+            AgentTraceRun run = live != null
+                    ? live
+                    : traceRegistry.start(
+                            agent.getName(),
+                            agent instanceof HarnessAgent
+                                    ? AgentTraceRun.AGENT_KIND_HARNESS
+                                    : AgentTraceRun.AGENT_KIND_REACT,
+                            ctx.getSessionId(),
+                            ctx.getUserId(),
+                            Map.of(
+                                    "messageCount", messages == null ? 0 : messages.size(),
+                                    "bootstrapFailure", true),
+                            runId,
+                            AgentTraceRegistry.peekSource(ctx),
+                            AgentTraceRegistry.peekWorkflowRunId(ctx),
+                            AgentTraceRegistry.peekWorkflowNodeKey(ctx),
+                            null,
+                            null);
+            if (!AgentTraceRun.STATUS_RUNNING.equals(run.getStatus())) {
                 return;
             }
-            AgentTraceRun run = traceRegistry.start(
-                    agent.getName(),
-                    agent instanceof HarnessAgent
-                            ? AgentTraceRun.AGENT_KIND_HARNESS
-                            : AgentTraceRun.AGENT_KIND_REACT,
-                    ctx.getSessionId(),
-                    ctx.getUserId(),
-                    Map.of(
-                            "messageCount", messages == null ? 0 : messages.size(),
-                            "bootstrapFailure", true),
-                    runId,
-                    AgentTraceRegistry.peekSource(ctx),
-                    AgentTraceRegistry.peekWorkflowRunId(ctx),
-                    AgentTraceRegistry.peekWorkflowNodeKey(ctx),
-                    null,
-                    null);
             String summary = failure.getClass().getSimpleName()
                     + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
             traceRegistry.finish(

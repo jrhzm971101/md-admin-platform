@@ -113,6 +113,15 @@ public class AgentTraceRegistry {
     public static final String SOURCE_ATTR = "md.trace.source";
 
     /**
+     * RuntimeContext 属性键：调用方提前创建好的 {@link AgentTraceRun}。
+     *
+     * <p>页面对话需要先把 runId 回执给前端，但 HARNESS 的沙箱准备发生在 tracing 中间件之前。
+     * 为避免前端拿到 runId 后立刻查链路命中 404，ChatStreamService 会在发出 run 帧之前
+     * 先登记 trace，并把对象放进上下文；{@code AgentRunTraceMiddleware} 随后直接复用它。
+     */
+    public static final String TRACE_RUN_ATTR = "md.trace.run";
+
+    /**
      * 把「这次调用请用这个 runId」放进上下文。
      *
      * <p><b>谁需要它</b>：凡是"需要事先知道 runId"的调用方 —— 页面对话要把 id 回执给前端，
@@ -155,6 +164,19 @@ public class AgentTraceRegistry {
     /** 读出上下文里的来源；没有则返回 null。与 {@link #peekRunId} 一样，读它没有副作用。 */
     public static String peekSource(RuntimeContext ctx) {
         return ctx == null ? null : ctx.get(SOURCE_ATTR);
+    }
+
+    /** 把提前登记的 trace run 挂到上下文；为空时忽略。 */
+    public static void attachTraceRun(RuntimeContext ctx, AgentTraceRun run) {
+        if (ctx != null && run != null) {
+            ctx.put(TRACE_RUN_ATTR, run);
+        }
+    }
+
+    /** 读出上下文里提前登记的 trace run；没有则返回 null。 */
+    public static AgentTraceRun peekTraceRun(RuntimeContext ctx) {
+        Object value = ctx == null ? null : ctx.get(TRACE_RUN_ATTR);
+        return value instanceof AgentTraceRun run ? run : null;
     }
 
     /**
@@ -614,6 +636,16 @@ public class AgentTraceRegistry {
             log.warn("trace 归档明细读取失败, runId={}", runId, e);
             return null;
         }
+    }
+
+    /**
+     * 只查内存里的活跃 run，不回库。
+     *
+     * <p>用于「执行入口刚提前登记、tracing 中间件马上复用」以及 bootstrap 失败时补收口，
+     * 避免对尚未归档的新 run 做无意义的 DB 往返，也不会把历史已结束的同名 run 误当成活跃 run。
+     */
+    public AgentTraceRun live(String runId) {
+        return runId == null ? null : runs.get(runId);
     }
 
     public int size() {

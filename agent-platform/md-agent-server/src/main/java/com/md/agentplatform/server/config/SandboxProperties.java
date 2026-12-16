@@ -29,6 +29,23 @@ public class SandboxProperties {
     private String kubeconfigPath;
     private IsolationScope isolationScope = IsolationScope.SESSION;
     /**
+     * 是否让同一隔离槽（当前为 SESSION）的沙箱跨轮存活。
+     *
+     * <p>开启后，一次调用结束只关闭与沙箱的连接并刷新工作区快照，不删除 SandboxClaim；
+     * 下一轮直接 resume 同一个存活沙箱。空闲清理任务会在超过 {@link #idleTimeout}
+     * 没有使用时删除 claim，避免资源泄漏。
+     */
+    private boolean sessionReuse = true;
+    /** SESSION 沙箱的空闲存活时间；超过该时间没有任何使用会被清理任务删除。 */
+    private Duration idleTimeout = Duration.ofMinutes(30);
+    /** 空闲清理任务的轮询间隔（毫秒）。 */
+    private long idleCleanupIntervalMs = 60_000L;
+    /**
+     * 单个 SandboxClaim 的兜底最大生命周期；即使清理任务异常，Kubernetes controller
+     * 也会在到期后自动删除，避免永久占用节点资源。
+     */
+    private Duration maxLifetime = Duration.ofHours(24);
+    /**
      * 新 Sandbox 的初始投影。TOS 配置仓库会在 Agent 调用前按 revision 覆盖这些文件；
      * 保留宿主模板是从旧部署平滑迁移的兜底，TOS 中显式删除/tombstone 后仍会生效。
      */

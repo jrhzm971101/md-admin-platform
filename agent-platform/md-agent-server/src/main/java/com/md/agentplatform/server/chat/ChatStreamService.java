@@ -10,6 +10,7 @@ import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
@@ -104,6 +105,13 @@ public class ChatStreamService {
      */
     @Autowired(required = false)
     private ArtifactService artifactService;
+
+    /**
+     * 运行链路中间件：页面对话在发出 run 帧前先登记 trace，避免 HARNESS 沙箱初始化期间
+     * 前端拿到 runId 后立即打开链路命中 404。required=false 保持服务层单测可 new。
+     */
+    @Autowired(required = false)
+    private AgentRunTraceMiddleware runTraceMiddleware;
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
@@ -586,6 +594,17 @@ public class ChatStreamService {
                 for (Msg message : msgs) {
                     if (message.getRole() == MsgRole.USER) {
                         artifacts.bindMessage(turnId, runId, message.getId(), "USER");
+                    }
+                }
+            }
+            if (runTraceMiddleware != null) {
+                var agent = agentManager.get(agentId);
+                if (agent != null) {
+                    try {
+                        runTraceMiddleware.startRunEarly(agent, ctx, msgs, runId, source);
+                    } catch (RuntimeException e) {
+                        // 观测是旁路能力：提前登记失败不能阻断对话。
+                        log.warn("[Chat] 提前登记运行链路失败 run={} err={}", runId, e.toString());
                     }
                 }
             }

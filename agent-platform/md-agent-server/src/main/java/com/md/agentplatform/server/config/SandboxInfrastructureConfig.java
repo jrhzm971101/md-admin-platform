@@ -1,9 +1,12 @@
 package com.md.agentplatform.server.config;
 
 import com.md.agentplatform.server.sandbox.MysqlSandboxExecutionGuard;
+import com.md.agentplatform.server.sandbox.SandboxIdleCleanupJob;
+import com.md.agentplatform.server.sandbox.SessionReusableKubernetesSandboxClient;
 import com.md.agentplatform.server.sandbox.TosRemoteSnapshotClient;
 import com.volcengine.tos.TOSV2;
 import com.volcengine.tos.TOSV2ClientBuilder;
+import io.agentscope.extensions.sandbox.kubernetes.KubernetesSandboxClientOptions;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSnapshotSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import io.fabric8.kubernetes.client.Config;
@@ -81,6 +84,47 @@ public class SandboxInfrastructureConfig {
                 properties.getMysqlLock().getLeaseDuration(),
                 properties.getMysqlLock().getRetryInterval());
         return new MysqlSandboxExecutionGuard(dataSource, properties.getMysqlLock());
+    }
+
+    /**
+     * SESSION 复用版的 Kubernetes SandboxClient。
+     *
+     * <p>默认选项在这里统一注入：router 地址、kube client 以及兜底最大生命周期。
+     * {@link SessionReusableKubernetesSandboxClient} 会把 release 时的 terminate 改为
+     * closeConnection，让同一 session 的下一轮直接恢复存活 claim。
+     */
+    @Bean("agentSandboxClient")
+    public SessionReusableKubernetesSandboxClient agentSandboxClient(
+            SandboxProperties properties,
+            @Qualifier("agentSandboxKubernetesClient") KubernetesClient kubernetesClient) {
+        KubernetesSandboxClientOptions options = new KubernetesSandboxClientOptions();
+        options.setKubernetesClient(kubernetesClient);
+        options.setNamespace(properties.getNamespace());
+        options.setWarmPoolName(properties.getWarmPoolName());
+        options.setWorkspaceRoot(properties.getWorkspaceRoot());
+        options.setFileApiBaseDir(properties.getFileApiBaseDir());
+        options.setServerPort(properties.getServerPort());
+        if (properties.getRouterUrl() != null && !properties.getRouterUrl().isBlank()) {
+            options.setApiUrl(properties.getRouterUrl().trim());
+        }
+        if (properties.getMaxLifetime() != null
+                && properties.getMaxLifetime().toSeconds() > 0) {
+            options.setShutdownAfterSeconds(properties.getMaxLifetime().toSeconds());
+        }
+        log.info("[sandbox] SESSION reuse={}, idleTimeout={}, maxLifetime={}",
+                properties.isSessionReuse(),
+                properties.getIdleTimeout(),
+                properties.getMaxLifetime());
+        return new SessionReusableKubernetesSandboxClient(
+                options, kubernetesClient, properties);
+    }
+
+    /** 清理空闲 SESSION 沙箱；沙箱复用时必须由平台负责回收，否则 claim 会长期占用资源。 */
+    @Bean
+    public SandboxIdleCleanupJob sandboxIdleCleanupJob(
+            @Qualifier("agentSandboxKubernetesClient") KubernetesClient kubernetesClient,
+            SandboxProperties properties) {
+        return new SandboxIdleCleanupJob(kubernetesClient, properties);
     }
 
     private static void require(String value, String key) {
