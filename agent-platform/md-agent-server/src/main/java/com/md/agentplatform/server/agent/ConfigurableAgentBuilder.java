@@ -466,11 +466,15 @@ public class ConfigurableAgentBuilder {
     /**
      * HARNESS 的状态存储。
      *
-     * <p>agentscope 2.1 的 HarnessAgent 默认使用 EVENT_LOG 会话历史：该模式下 ReActAgent
-     * 只把 checkpoint 写进 SessionLogStore，不会走 stateStore。这里显式切回 LEGACY，
-     * 否则 md_agent_runtime.state_store 配了也不生效，会话不会留下记忆。
+     * <p>AgentScope 2.1 beta2 默认开启原生 Thread Journal，但它要求文件系统实现
+     * {@code journalStorage()}；当前 HARNESS 使用的 {@code SandboxBackedFilesystem}
+     * 不提供 durable session storage，开启后每次读取会话状态都会直接抛异常。
+     *
+     * <p>原生 Journal 仍处于 beta 阶段，本平台暂时统一关闭，继续使用 MySQL
+     * {@code AgentStateStore} 保存会话状态快照。
      */
     private void applyStateStore(HarnessAgent.Builder builder, AgentDefinition def) {
+        builder.journalEnabled(false);
         AgentStateStore store = resolveStateStore(def, sandboxProperties.isEnabled());
         if (store != null) {
             builder.stateStore(store);
