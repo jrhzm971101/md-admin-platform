@@ -322,8 +322,11 @@ public class ConfigurableAgentBuilder {
         applyFilesystem(builder, def);
         applySkillSourcePolicy(builder, def);
 
-        // 工具 bean / MCP 任一非空才显式给 toolkit：空 toolkit 会冲掉 harness 框架默认工具集
-        if (hasToolkit(def)) {
+        // 工具 bean / MCP 任一非空，或平台自动注入产物工具时，显式构建 toolkit。
+        // 注意：e2 等纯编排 HARNESS 没有直接工具，但必须有 artifact-upload-file 才能把
+        // 沙箱内生成的文件上传到 TOS；HarnessAgent 会把 memory/filesystem/subagent 等内置工具
+        // 注册到这个 toolkit 上，不会因为传入自定义 toolkit 而丢失。
+        if (hasToolkit(def) || applicationContext.containsBean("artifactExportTool")) {
             builder.toolkit(buildToolkit(def, permission));
         }
         if (notBlank(def.getDescription())) {

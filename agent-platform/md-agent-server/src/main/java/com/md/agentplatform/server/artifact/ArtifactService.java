@@ -70,6 +70,32 @@ public class ArtifactService {
             throw new ArtifactException(ArtifactException.Kind.INVALID, "文件内容不能为空");
         }
         String fileName = safeFileName(requestedFileName, extension);
+        return store(context, toolName, fileName, mimeType, content);
+    }
+
+    /**
+     * 保存从沙箱/工作区读取的任意文件，保留原扩展名并按扩展名推导 MIME 类型。
+     */
+    public ChatArtifactView createUploadedFile(
+            ArtifactToolContext context,
+            String toolName,
+            String requestedFileName,
+            byte[] content) {
+        requireContext(context);
+        if (content == null || content.length == 0) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID, "文件内容不能为空");
+        }
+        String fileName = safeFileNamePreservingExtension(requestedFileName);
+        String mimeType = mimeTypeForFileName(fileName);
+        return store(context, toolName, fileName, mimeType, content);
+    }
+
+    private ChatArtifactView store(
+            ArtifactToolContext context,
+            String toolName,
+            String fileName,
+            String mimeType,
+            byte[] content) {
         String sha256 = sha256(content);
         String operationKey = sha256(String.join("\u0000",
                 context.rootAgentName(),
@@ -115,7 +141,8 @@ public class ArtifactService {
         boolean uploaded = false;
         try {
             ArtifactObjectStore.StoredObject stored =
-                    objects.put(artifact.storageKey(), content, artifact.mimeType(), artifact.sha256());
+                    objects.put(artifact.storageKey(), content, artifact.mimeType(),
+                            artifact.sha256(), artifact.fileName());
             uploaded = true;
             long readyAt = System.currentTimeMillis();
             ArtifactRecord ready = repository.markReady(
@@ -227,12 +254,7 @@ public class ArtifactService {
         } else if (STATUS_DELETING.equals(status)) {
             status = STATUS_DELETED;
         }
-        String downloadUrl = STATUS_READY.equals(status)
-                ? "/api/agents/" + UriUtils.encodePathSegment(artifact.rootAgentName(), StandardCharsets.UTF_8)
-                + "/chat/artifacts/"
-                + UriUtils.encodePathSegment(artifact.artifactId(), StandardCharsets.UTF_8)
-                + "/download"
-                : null;
+        String downloadUrl = STATUS_READY.equals(status) ? downloadUrl(artifact, now) : null;
         return new ChatArtifactView(
                 artifact.artifactId(),
                 artifact.turnId(),
@@ -243,6 +265,32 @@ public class ArtifactService {
                 status,
                 downloadUrl,
                 artifact.expiresAtMs());
+    }
+
+    private String downloadUrl(ArtifactRecord artifact, long now) {
+        long ttlSeconds = properties.getPresignTtl() == null
+                ? 7L * 24 * 3600
+                : properties.getPresignTtl().toSeconds();
+        if (artifact.expiresAtMs() != null) {
+            long remaining = (artifact.expiresAtMs() - now) / 1000;
+            if (remaining > 0) {
+                ttlSeconds = Math.min(ttlSeconds, remaining);
+            }
+        }
+        try {
+            String direct = objects.presignedDownloadUrl(artifact.storageKey(), ttlSeconds);
+            if (!blank(direct)) {
+                return direct;
+            }
+        } catch (RuntimeException error) {
+            // 直链生成失败时回落平台代理，不因为预签名服务短暂异常让文件卡片消失。
+            log.warn("[Artifact] 生成直链失败，回落平台下载代理 artifact={} err={}",
+                    artifact.artifactId(), error.getMessage());
+        }
+        return "/api/agents/" + UriUtils.encodePathSegment(artifact.rootAgentName(), StandardCharsets.UTF_8)
+                + "/chat/artifacts/"
+                + UriUtils.encodePathSegment(artifact.artifactId(), StandardCharsets.UTF_8)
+                + "/download";
     }
 
     private String objectPrefix() {
@@ -262,6 +310,43 @@ public class ArtifactService {
         if (!ext.startsWith(".")) {
             ext = "." + ext;
         }
+        String name = sanitizeFileName(requested);
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && name.substring(dot).matches("\\.[A-Za-z0-9]{1,12}")) {
+            name = name.substring(0, dot);
+        }
+        if (name.isEmpty() || name.matches("[._ -]+")) {
+            name = "download";
+        }
+        int maxBase = Math.max(1, 120 - ext.length());
+        if (name.length() > maxBase) {
+            name = name.substring(0, maxBase).replaceAll("[. ]+$", "");
+        }
+        return name + ext;
+    }
+
+    static String safeFileNamePreservingExtension(String requested) {
+        String name = sanitizeFileName(requested);
+        if (name.isEmpty() || name.matches("[._ -]+")) {
+            return "download";
+        }
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && name.substring(dot).matches("\\.[A-Za-z0-9]{1,12}")) {
+            String ext = name.substring(dot).toLowerCase(Locale.ROOT);
+            String base = name.substring(0, dot).replaceAll("[. ]+$", "");
+            if (base.isEmpty()) {
+                base = "download";
+            }
+            int maxBase = Math.max(1, 120 - ext.length());
+            if (base.length() > maxBase) {
+                base = base.substring(0, maxBase).replaceAll("[. ]+$", "");
+            }
+            return (base.isEmpty() ? "download" : base) + ext;
+        }
+        return name.length() > 120 ? name.substring(0, 120).replaceAll("[. ]+$", "") : name;
+    }
+
+    private static String sanitizeFileName(String requested) {
         String name = Normalizer.normalize(requested == null ? "" : requested, Normalizer.Form.NFC);
         int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
         if (slash >= 0) {
@@ -275,18 +360,34 @@ public class ArtifactService {
         if (name.isEmpty() || name.equals(".") || name.equals("..")) {
             name = "download";
         }
-        int dot = name.lastIndexOf('.');
-        if (dot > 0 && name.substring(dot).matches("\\.[A-Za-z0-9]{1,12}")) {
-            name = name.substring(0, dot);
-        }
-        if (name.isEmpty() || name.matches("[._ -]+")) {
-            name = "download";
-        }
-        int maxBase = Math.max(1, 120 - ext.length());
-        if (name.length() > maxBase) {
-            name = name.substring(0, maxBase).replaceAll("[. ]+$", "");
-        }
-        return name + ext;
+        return name;
+    }
+
+    static String mimeTypeForFileName(String fileName) {
+        String lower = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
+        int dot = lower.lastIndexOf('.');
+        String ext = dot >= 0 ? lower.substring(dot) : "";
+        return switch (ext) {
+            case ".txt", ".log", ".conf", ".ini", ".properties", ".sql" -> "text/plain; charset=utf-8";
+            case ".md", ".markdown" -> "text/markdown; charset=utf-8";
+            case ".csv", ".tsv" -> "text/csv; charset=utf-8";
+            case ".json" -> "application/json; charset=utf-8";
+            case ".xml", ".yaml", ".yml" -> "text/plain; charset=utf-8";
+            case ".html", ".htm" -> "text/html; charset=utf-8";
+            case ".xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case ".xls" -> "application/vnd.ms-excel";
+            case ".docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case ".doc" -> "application/msword";
+            case ".pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case ".pdf" -> "application/pdf";
+            case ".zip" -> "application/zip";
+            case ".gz", ".tgz" -> "application/gzip";
+            case ".png" -> "image/png";
+            case ".jpg", ".jpeg" -> "image/jpeg";
+            case ".gif" -> "image/gif";
+            case ".svg" -> "image/svg+xml";
+            default -> "application/octet-stream";
+        };
     }
 
     private static String sha256(byte[] content) {

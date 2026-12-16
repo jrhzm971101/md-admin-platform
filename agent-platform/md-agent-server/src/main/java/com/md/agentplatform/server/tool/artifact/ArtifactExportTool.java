@@ -6,9 +6,15 @@ import com.md.agentplatform.server.agent.PlatformTool;
 import com.md.agentplatform.server.artifact.ArtifactException;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
+import com.md.agentplatform.server.config.ArtifactProperties;
+import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.util.JsonUtil;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
+import io.agentscope.harness.agent.sandbox.Sandbox;
+import io.agentscope.harness.agent.sandbox.SandboxAcquireResult;
+import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -40,9 +46,16 @@ public class ArtifactExportTool {
     private static final String CSV_MIME = "text/csv; charset=utf-8";
 
     private final ArtifactService artifacts;
+    private final SandboxProperties sandboxProperties;
+    private final ArtifactProperties artifactProperties;
 
-    public ArtifactExportTool(ArtifactService artifacts) {
+    public ArtifactExportTool(
+            ArtifactService artifacts,
+            SandboxProperties sandboxProperties,
+            ArtifactProperties artifactProperties) {
         this.artifacts = artifacts;
+        this.sandboxProperties = sandboxProperties;
+        this.artifactProperties = artifactProperties;
     }
 
     @Tool(
@@ -136,6 +149,113 @@ public class ArtifactExportTool {
         } catch (IllegalArgumentException error) {
             return failure(error.getMessage());
         }
+    }
+
+    /**
+     * 把沙箱或工作区内生成的任意文件上传到 TOS，并返回可直链下载的地址。
+     *
+     * <p>解决 execute/write_file 生成 xlsx、md、pdf 等文件后没有产物登记的问题；
+     * 二进制文件不经过模型，直接由沙箱文件 API 读取字节后上传。
+     */
+    @Tool(
+            name = "artifact-upload-file",
+            description = """
+                    把沙箱 /workspace 或 /workspace/子目录中的任意文件上传到对象存储，生成对话文件卡片和可直接下载的 TOS 链接。
+                    当 execute/write_file 等工具已经生成了 xlsx、md、csv、pdf、zip 等文件，或用户要求下载任意文件时使用。
+                    path 填沙箱内文件路径（如 /workspace/报告.xlsx 或 报告.xlsx）；fileName 可选，默认使用原文件名。
+                    不要用 base64 把二进制内容返回给模型。
+                    """,
+            readOnly = false)
+    public String uploadFile(
+            @ToolParam(name = "path", description = "沙箱内文件路径；绝对路径需在 /workspace 下，或传相对 /workspace 的路径", required = true)
+            String path,
+            @ToolParam(name = "fileName", description = "展示文件名；为空时使用文件本身的名字", required = false)
+            String fileName,
+            ArtifactToolContext context,
+            RuntimeContext runtimeContext) {
+        try {
+            byte[] content = readSandboxFile(runtimeContext, path);
+            if (content.length > artifactProperties.getMaxFileBytes()) {
+                throw new ArtifactException(ArtifactException.Kind.QUOTA,
+                        "文件超过单文件大小上限（" + artifactProperties.getMaxFileBytes() + " 字节）");
+            }
+            String displayName = fileName == null || fileName.isBlank()
+                    ? baseName(path)
+                    : fileName;
+            return success(artifacts.createUploadedFile(
+                    context, "artifact-upload-file", displayName, content));
+        } catch (ArtifactException error) {
+            return failure(error.getMessage());
+        } catch (Exception error) {
+            return failure("读取或上传文件失败: "
+                    + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
+        }
+    }
+
+    private byte[] readSandboxFile(RuntimeContext runtimeContext, String rawPath) throws Exception {
+        if (runtimeContext == null) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID, "当前调用缺少运行时上下文，无法读取沙箱文件");
+        }
+        SandboxAcquireResult acquired = runtimeContext.get(SandboxAcquireResult.class);
+        if (acquired == null || acquired.getSandbox() == null || acquired.isReleased()) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID, "当前没有活动沙箱，无法读取文件");
+        }
+        Sandbox sandbox = acquired.getSandbox();
+        if (!(sandbox instanceof SandboxFileTransfer transfer)) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID, "当前沙箱不支持文件读取");
+        }
+        String absolutePath = normalizeWorkspacePath(rawPath);
+        if (!transfer.supportsFileTransfer(absolutePath)) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID,
+                    "只能上传工作区 /workspace 内的文件: " + rawPath);
+        }
+        try {
+            return transfer.downloadFile(absolutePath);
+        } catch (Exception error) {
+            throw new ArtifactException(ArtifactException.Kind.UNAVAILABLE,
+                    "读取沙箱文件失败: " + (error.getMessage() == null
+                            ? error.getClass().getSimpleName() : error.getMessage()), error);
+        }
+    }
+
+    private String normalizeWorkspacePath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID, "文件路径不能为空");
+        }
+        String root = sandboxProperties.getWorkspaceRoot() == null
+                ? "/workspace" : sandboxProperties.getWorkspaceRoot().trim();
+        while (root.length() > 1 && root.endsWith("/")) {
+            root = root.substring(0, root.length() - 1);
+        }
+        if (!root.startsWith("/")) {
+            root = "/" + root;
+        }
+        String path = rawPath.trim().replace('\\', '/');
+        if (!path.startsWith("/")) {
+            path = root + "/" + path;
+        }
+        java.util.ArrayList<String> segments = new java.util.ArrayList<>();
+        for (String part : path.split("/")) {
+            if (part.isEmpty() || ".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                throw new ArtifactException(ArtifactException.Kind.INVALID, "文件路径不允许包含 ..");
+            }
+            segments.add(part);
+        }
+        String normalized = "/" + String.join("/", segments);
+        if (!normalized.startsWith(root + "/") || normalized.equals(root)) {
+            throw new ArtifactException(ArtifactException.Kind.INVALID,
+                    "只能上传工作区 " + root + " 内的文件: " + rawPath);
+        }
+        return normalized;
+    }
+
+    private static String baseName(String path) {
+        String normalized = path == null ? "" : path.trim().replace('\\', '/');
+        int slash = normalized.lastIndexOf('/');
+        return slash >= 0 ? normalized.substring(slash + 1) : normalized;
     }
 
     static String csv(List<String> headers, List<List<String>> rows) {

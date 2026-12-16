@@ -1,6 +1,8 @@
 package com.md.agentplatform.server.tool.artifact;
 
 import com.md.agentplatform.server.artifact.ArtifactService;
+import com.md.agentplatform.server.config.ArtifactProperties;
+import com.md.agentplatform.server.config.SandboxProperties;
 import io.agentscope.core.tool.Toolkit;
 import org.junit.jupiter.api.Test;
 
@@ -17,13 +19,17 @@ class ArtifactExportToolTest {
     @Test
     void registersThreeExportToolsWithoutLeakingTrustedContextToTheModel() {
         Toolkit toolkit = new Toolkit();
-        toolkit.registerTool(new ArtifactExportTool(mock(ArtifactService.class)));
+        toolkit.registerTool(new ArtifactExportTool(
+                mock(ArtifactService.class), new SandboxProperties(), new ArtifactProperties()));
 
         assertNotNull(toolkit.getTool("artifact-export-text"));
         assertNotNull(toolkit.getTool("artifact-export-json"));
         assertNotNull(toolkit.getTool("artifact-export-csv"));
+        assertNotNull(toolkit.getTool("artifact-upload-file"));
         assertFalse(toolkit.getTool("artifact-export-csv")
                 .getParameters().toString().contains("ArtifactToolContext"));
+        assertFalse(toolkit.getTool("artifact-upload-file")
+                .getParameters().toString().contains("RuntimeContext"));
     }
 
     @Test

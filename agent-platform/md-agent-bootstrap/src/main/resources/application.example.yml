@@ -282,6 +282,7 @@ agent-platform:
     max-files-per-session: ${CHAT_ARTIFACT_MAX_FILES_PER_SESSION:50}
     max-bytes-per-owner: ${CHAT_ARTIFACT_MAX_BYTES_PER_OWNER:1073741824}
     retention: ${CHAT_ARTIFACT_RETENTION:30d}
+    presign-ttl: ${CHAT_ARTIFACT_PRESIGN_TTL:7d}
 
   # 控制面元数据；建表脚本见 resources/db/control-plane-schema.sql
   control-plane-skill-database: agentscope

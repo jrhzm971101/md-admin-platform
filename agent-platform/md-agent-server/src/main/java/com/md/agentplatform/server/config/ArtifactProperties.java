@@ -21,4 +21,6 @@ public class ArtifactProperties {
     private int maxFilesPerSession = 50;
     private long maxBytesPerOwner = 1024L * 1024 * 1024;
     private Duration retention = Duration.ofDays(30);
+    /** TOS 预签名直链有效期；页面每次查询产物时会重新生成。 */
+    private Duration presignTtl = Duration.ofDays(7);
 }

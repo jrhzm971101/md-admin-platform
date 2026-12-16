@@ -47,8 +47,10 @@ class ArtifactServiceTest {
             ArtifactRepository.ReservationRequest request = invocation.getArgument(0);
             return record(request, ArtifactService.STATUS_UPLOADING);
         });
-        when(objects.put(anyString(), any(byte[].class), anyString(), anyString()))
+        when(objects.put(anyString(), any(byte[].class), anyString(), anyString(), anyString()))
                 .thenReturn(new ArtifactObjectStore.StoredObject("version-1", "etag-1"));
+        when(objects.presignedDownloadUrl(anyString(), anyLong()))
+                .thenReturn("https://tos.example/signed-download");
         when(repository.markReady(anyString(), anyString(), anyLong(), anyLong()))
                 .thenAnswer(invocation -> {
                     ArtifactRecord uploading = captureReservation();
@@ -72,8 +74,8 @@ class ArtifactServiceTest {
 
         assertEquals("报告.txt", view.fileName());
         assertEquals("READY", view.status());
-        assertNotNull(view.downloadUrl());
-        verify(objects).put(anyString(), any(byte[].class), anyString(), anyString());
+        assertEquals("https://tos.example/signed-download", view.downloadUrl());
+        verify(objects).put(anyString(), any(byte[].class), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -82,7 +84,7 @@ class ArtifactServiceTest {
             ArtifactRepository.ReservationRequest request = invocation.getArgument(0);
             return record(request, ArtifactService.STATUS_UPLOADING);
         });
-        when(objects.put(anyString(), any(byte[].class), anyString(), anyString()))
+        when(objects.put(anyString(), any(byte[].class), anyString(), anyString(), anyString()))
                 .thenThrow(new ArtifactException(
                         ArtifactException.Kind.UNAVAILABLE, "文件保存服务暂时不可用"));
 
@@ -118,6 +120,11 @@ class ArtifactServiceTest {
     void fileNameCannotEscapeObjectPathOrChangeFixedExtension() {
         assertEquals("report.txt", ArtifactService.safeFileName("../report.json", ".txt"));
         assertEquals("download.csv", ArtifactService.safeFileName("\r\n", ".csv"));
+        assertEquals("report.xlsx", ArtifactService.safeFileNamePreservingExtension("../report.XLSX"));
+        assertEquals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ArtifactService.mimeTypeForFileName("report.xlsx"));
+        assertEquals("text/markdown; charset=utf-8",
+                ArtifactService.mimeTypeForFileName("report.md"));
     }
 
     private ArtifactRecord captureReservation() {
