@@ -13,6 +13,7 @@ import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.ModelCallEndEvent;
+import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultStartEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import java.util.List;
 import java.util.Map;
@@ -139,6 +141,23 @@ class AgentRunTraceMiddlewareTest {
         assertEquals(AgentTraceRun.STATUS_CANCELLED, run.getStatus());
         assertEquals("USER_CANCELLED", run.getErrorCode());
         assertEquals(AgentTraceEvent.STATUS_CANCELLED, rootCompletedOf(run).status());
+    }
+
+    @Test
+    void cancelledRunKeepsPartialStreamedTextInTrace() {
+        RuntimeContext ctx = newContext("s1", "u1");
+        Sinks.Many<AgentEvent> events = Sinks.many().unicast().onBackpressureBuffer();
+        Disposable subscription = middleware
+                .onAgent(agent, ctx, new AgentInput(List.of()), in -> events.asFlux())
+                .subscribe();
+
+        events.tryEmitNext(new TextBlockDeltaEvent("r1", "b1", "半截回答"));
+        subscription.dispose();
+
+        AgentTraceRun run = newestRun();
+        assertEquals(AgentTraceRun.STATUS_CANCELLED, run.getStatus());
+        assertEquals("半截回答", rootCompletedOf(run).output().get("result"),
+                "用户停止后，链路的根节点结果必须保留已流出的半截正文");
     }
 
     @Test

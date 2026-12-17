@@ -1331,9 +1331,16 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
 
     /** 从 AgentResultEvent 里攒最终文本 —— 事件流是唯一来源，doFinally 之前拿不到。 */
     private static void collectResultText(AgentEvent event, StringBuilder sink) {
+        if (event instanceof TextBlockDeltaEvent delta && delta.getDelta() != null) {
+            // 运行中先攒正文增量：正常结束会被 AgentResultEvent 的完整正文覆盖；
+            // 用户中途停止时没有 AgentResultEvent，这段增量就是链路里可回看的半截输出。
+            sink.append(delta.getDelta());
+            return;
+        }
         if (event instanceof AgentResultEvent resultEvent
                 && resultEvent.getResult() != null
                 && resultEvent.getResult().getTextContent() != null) {
+            sink.setLength(0);
             sink.append(resultEvent.getResult().getTextContent());
         }
     }
