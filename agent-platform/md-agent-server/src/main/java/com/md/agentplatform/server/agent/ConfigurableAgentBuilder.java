@@ -49,8 +49,6 @@ import org.springframework.stereotype.Component;
 import reactor.core.scheduler.Schedulers;
 
 import javax.sql.DataSource;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -320,7 +318,6 @@ public class ConfigurableAgentBuilder {
                 .permissionContext(permission.context());
 
         applyFilesystem(builder, def);
-        applySkillSourcePolicy(builder, def);
 
         // 工具 bean / MCP 任一非空，或平台为 HARNESS 自动注入产物工具时，显式构建 toolkit。
         // 注意：e2 等纯编排 HARNESS 没有直接工具，但必须有 artifact-upload-file 才能把
@@ -351,57 +348,6 @@ public class ConfigurableAgentBuilder {
     }
 
     // ==================== HARNESS 文件后端 ====================
-
-    /**
-     * HARNESS 的技能来源治理：把框架的 4 层技能叠加压到「只来自页面选中的 skillNames」。
-     *
-     * <p>框架的技能源是 4 层叠加、<b>同名 later wins</b>（见 HarnessSkillMiddleware 类注释）。
-     * 本平台只保留 L2，其余三层全部不启用：
-     * <ol>
-     *   <li>L1 {@code projectGlobalSkillsDir} —— 不再接线，恒为无；</li>
-     *   <li>L2 页面选中的 {@code skillNames} → {@code NamedSkillRepository}(DB) —— <b>唯一保留的一层</b>；</li>
-     *   <li>L3 {@code <workspace>/skills} 本地目录 —— 用下面这行关掉；</li>
-     *   <li>L4 filesystem 命名空间视图的 {@code skills/} —— 用下面这行关掉。</li>
-     * </ol>
-     *
-     * <p>不关的后果实测过：{@code workspace/harness/<agent>/skills/<name>/SKILL.md} 会
-     * <b>静默覆盖</b> DB 里的同名技能 —— 页面上改了内容、跑起来还是旧的，且全程没有任何报错。
-     * 技能只在页面维护是明确约定，所以这里是<b>无条件</b>关闭，不看 DB 字段。工作区里已有的
-     * 技能文件只保留为历史数据，<b>不会删除，也不会再被加载</b>。
-     */
-    private void applySkillSourcePolicy(HarnessAgent.Builder builder, AgentDefinition def) {
-        builder.disableDefaultWorkspaceSkills();
-        logLegacyWorkspaceSkillsPresent(def);
-    }
-
-    /**
-     * 工作区里的历史技能目录只提示、不参与装配。
-     *
-     * <p>技能初始化已改为 MySQL 单源，L3 扫描也已关闭；但目录仍在盘上，容易被误认为
-     * "文件里的技能还在生效"。这里把目录名打出来，明确它是历史数据、不会被加载。
-     * <b>只读不改盘</b>：workspace 中的技能与 prompt 数据不允许删除。
-     */
-    private void logLegacyWorkspaceSkillsPresent(AgentDefinition def) {
-        Path skillsDir = Path.of(platformProperties.getWorkspaceRoot(),
-                resolveHarnessWorkspace(def), "skills");
-        if (!Files.isDirectory(skillsDir)) {
-            return;
-        }
-        try (var entries = Files.list(skillsDir)) {
-            List<String> leftovers = entries
-                    .filter(Files::isDirectory)
-                    .map(path -> path.getFileName().toString())
-                    .sorted()
-                    .toList();
-            if (!leftovers.isEmpty()) {
-                log.info("[Agent] {} 的工作区里存在历史技能目录 {}（{}）—— 已按 MySQL 单源策略忽略，"
-                                + "文件保留但不再参与加载。",
-                        def.getName(), skillsDir.toAbsolutePath(), leftovers);
-            }
-        } catch (IOException e) {
-            log.warn("[Agent] {} 检查工作区技能目录失败: {}", def.getName(), e.getMessage());
-        }
-    }
 
     /**
      * 工作区文件后端装配。
@@ -1165,8 +1111,9 @@ public class ConfigurableAgentBuilder {
     /**
      * 技能仓库的唯一装配路径：按 {@code skill-names} 从 MySQL 解析。
      *
-     * <p>{@code skills}（本地目录）是历史字段，装配期<b>完全忽略</b>：目录存不存在都不影响结果，
-     * 也不再有任何文件兜底。工作区里的技能文件只作为历史数据保留。
+     * <p>{@code skills}（本地目录）是历史字段，装配期忽略。REACT 只读 MySQL 技能库；
+     * HARNESS 另外保留框架工作区技能源（沙箱 {@code /workspace/skills} 经 TOS 工作区配置持久化），
+     * 同名时工作区技能优先于这里挂载的 MySQL 基线。
      *
      * <ul>
      *   <li>{@code skill-names} 非空 → 官方 MySQL 仓库外包一层名字白名单

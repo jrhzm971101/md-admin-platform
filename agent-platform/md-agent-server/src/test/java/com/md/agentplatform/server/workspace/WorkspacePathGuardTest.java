@@ -120,11 +120,11 @@ class WorkspacePathGuardTest {
         assertDoesNotThrow(() -> guard.assertManaged("tools.json"));
         assertDoesNotThrow(() -> guard.assertManaged("subagents/log.md"));
         assertDoesNotThrow(() -> guard.assertManaged("knowledge/x.md"));
+        // Agent 级自进化技能保存在工作区 skills/，由 Agent 写入并同步到 TOS。
+        assertDoesNotThrow(() -> guard.assertManaged("skills/a/SKILL.md"));
 
         // MEMORY.md 由框架运行时维护。页面可以看，但不能保存或删除。
         assertThrows(WorkspacePathException.class, () -> guard.assertManaged("MEMORY.md"));
-        // skills 已迁到「技能」页，工作区这份不再允许写 —— 否则又会变成"两份技能哪份生效"
-        assertThrows(WorkspacePathException.class, () -> guard.assertManaged("skills/a/SKILL.md"));
 
         // harness 运行时数据根：这个名字和 agent 概念撞名，最容易被误放进来
         assertThrows(WorkspacePathException.class,
@@ -176,10 +176,10 @@ class WorkspacePathGuardTest {
             assertDoesNotThrow(() -> guard.assertVisible(dir), "可见档应放行裸目录名: " + dir);
         }
 
-        // 可写档只放行可写目录：skills / memory / agents 这些仍要挡住
+        // 可写档放行 skills / subagents / knowledge；memory / agents 仍要挡住
         assertDoesNotThrow(() -> guard.assertManaged("subagents"));
         assertDoesNotThrow(() -> guard.assertManaged("knowledge"));
-        assertThrows(WorkspacePathException.class, () -> guard.assertManaged("skills"));
+        assertDoesNotThrow(() -> guard.assertManaged("skills"));
         assertThrows(WorkspacePathException.class, () -> guard.assertManaged("memory"));
         assertThrows(WorkspacePathException.class, () -> guard.assertManaged("code"));
 
@@ -190,7 +190,7 @@ class WorkspacePathGuardTest {
 
         // 两个「不抛异常」的判定必须和上面同一份白名单，否则列目录时 writable 徽标会说谎
         assertTrue(guard.isManaged("subagents"));
-        assertFalse(guard.isManaged("skills"));
+        assertTrue(guard.isManaged("skills"));
         assertFalse(guard.isManaged("MEMORY.md"));
         assertTrue(guard.isVisible("MEMORY.md"));
         assertTrue(guard.isVisible("skills"));
@@ -207,7 +207,8 @@ class WorkspacePathGuardTest {
 
         assertDoesNotThrow(() -> guard.assertWritableFile("AGENTS.md"));
         assertDoesNotThrow(() -> guard.assertWritableFile("subagents/planner.md"));
-        assertThrows(WorkspacePathException.class, () -> guard.assertWritableFile("skills/a/SKILL.md"));
+        assertThrows(WorkspacePathException.class, () -> guard.assertWritableFile("skills"));
+        assertDoesNotThrow(() -> guard.assertWritableFile("skills/a/SKILL.md"));
     }
 
     @Test

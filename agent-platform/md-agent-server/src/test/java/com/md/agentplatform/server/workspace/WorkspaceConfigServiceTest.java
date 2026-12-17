@@ -26,6 +26,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -109,6 +111,88 @@ class WorkspaceConfigServiceTest {
                 .singleElement()
                 .extracting(WorkspaceConfigViews.AgentRow::storageMode)
                 .isEqualTo("LOCAL");
+    }
+
+    @Test
+    void rootListingIncludesAgentOwnedSkillsDirectory() {
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of());
+
+        WorkspaceConfigViews.DirectoryView view =
+                service.list("writer", "AGENT", "writer", "");
+
+        assertThat(view.entries())
+                .extracting(WorkspaceConfigViews.EntryRow::name)
+                .contains("knowledge", "subagents", "skills");
+    }
+
+    @Test
+    void syncFromSandboxUploadsSelfEvolvedSkillsToTos() throws Exception {
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        SandboxFileTransfer transfer = (SandboxFileTransfer) sandbox;
+        when(sandbox.exec(any(), any(), any())).thenReturn(new ExecResult(
+                0,
+                "/workspace/skills/cmr-sync/SKILL.md\n"
+                        + "/workspace/skills/cmr-sync/references/run.md\n",
+                "",
+                false));
+        byte[] skill = "---\nname: cmr-sync\n---\nbody\n".getBytes(StandardCharsets.UTF_8);
+        byte[] reference = "# run\n".getBytes(StandardCharsets.UTF_8);
+        when(transfer.downloadFile("/workspace/skills/cmr-sync/SKILL.md")).thenReturn(skill);
+        when(transfer.downloadFile("/workspace/skills/cmr-sync/references/run.md"))
+                .thenReturn(reference);
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of());
+
+        int changed = service.syncFromSandbox("writer", sandbox);
+
+        assertThat(changed).isEqualTo(2);
+        verify(mapper, times(2)).insertFile(any(), eq("agent:writer"), anyLong());
+        verify(objectStore, times(2)).put(any(), any(), any(), any());
+        verify(mapper, times(2)).insertVersion(any());
+    }
+
+    @Test
+    void syncFromSandboxSkipsFileWithSameContent() throws Exception {
+        byte[] skill = "same-skill".getBytes(StandardCharsets.UTF_8);
+        WorkspaceConfigFileRow existing = file("skills/cmr-sync/SKILL.md", 1);
+        existing.setSha256(sha256(skill));
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of(existing));
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(sandbox.exec(any(), any(), any())).thenReturn(
+                new ExecResult(0, "/workspace/skills/cmr-sync/SKILL.md\n", "", false));
+        when(((SandboxFileTransfer) sandbox).downloadFile("/workspace/skills/cmr-sync/SKILL.md"))
+                .thenReturn(skill);
+
+        int changed = service.syncFromSandbox("writer", sandbox);
+
+        assertThat(changed).isZero();
+        verify(objectStore, never()).put(any(), any(), any(), any());
+    }
+
+    @Test
+    void syncFromSandboxTombstonesActiveSkillAfterArchiveMove() throws Exception {
+        WorkspaceConfigFileRow logical = file("skills/cmr-sync/SKILL.md", 1);
+        WorkspaceConfigCatalogRow catalog = new WorkspaceConfigCatalogRow();
+        catalog.setRevision(7L);
+        when(mapper.selectCatalogForUpdate("writer", "AGENT", "writer")).thenReturn(catalog);
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of(logical));
+        when(mapper.tombstoneFile(eq("writer"), eq("AGENT"), eq("writer"),
+                eq("skills/cmr-sync/SKILL.md"), anyLong(), eq("agent:writer"), anyLong()))
+                .thenReturn(1);
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(sandbox.exec(any(), any(), any())).thenReturn(new ExecResult(
+                0, "/workspace/skills/.archive/cmr-sync-20261217081500/SKILL.md\n", "", false));
+        when(((SandboxFileTransfer) sandbox).downloadFile(
+                "/workspace/skills/.archive/cmr-sync-20261217081500/SKILL.md"))
+                .thenReturn("archived".getBytes(StandardCharsets.UTF_8));
+
+        int changed = service.syncFromSandbox("writer", sandbox);
+
+        assertThat(changed).isGreaterThanOrEqualTo(2);
+        verify(mapper).tombstoneFile(eq("writer"), eq("AGENT"), eq("writer"),
+                eq("skills/cmr-sync/SKILL.md"), anyLong(), eq("agent:writer"), anyLong());
     }
 
     @Test
@@ -245,5 +329,14 @@ class WorkspaceConfigServiceTest {
         row.setDeleted(false);
         row.setSizeBytes(10L);
         return row;
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

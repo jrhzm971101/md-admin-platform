@@ -56,20 +56,20 @@ public class WorkspacePathGuard {
     /**
      * 页面可写的根级目录。
      *
-     * <p>刻意<b>不含 {@code skills}</b>：技能的唯一维护入口是「技能」页（内容在 agentscope 库），
-     * 工作区的 {@code skills/} 已废弃 —— harness 装配期也不再扫描它。页面若还允许写，
-     * 就等于把"两份技能到底哪份生效"这个问题重新制造出来。
+     * <p>{@code skills/} 存放 Agent 级自进化技能：Agent 通过 {@code skill_manage} 在沙箱中创建或
+     * 修改技能，平台在每轮调用结束后把该目录同步回本 Agent 的 TOS 工作区配置仓库，下一次调用前
+     * 再投影进沙箱。它按 Agent 维度共享和版本化，区别于平台统一的 MySQL 技能库。
      *
-     * <p>也刻意不含 {@code agents/}（harness 运行时数据根）与 {@code memory/}：它们的写入者是框架，
+     * <p>刻意不含 {@code agents/}（harness 运行时数据根）与 {@code memory/}：它们的写入者是框架，
      * 页面改完会被下一次写入静默覆盖，表现成"保存成功了但没生效"。这两者归到只读一档。
      */
-    private static final Set<String> MANAGED_ROOT_DIRS = Set.of("subagents", "knowledge");
+    private static final Set<String> MANAGED_ROOT_DIRS = Set.of("subagents", "knowledge", "skills");
 
     /**
      * 页面上「只读可见」的根级目录。
      *
-     * <p>读放开是为了能<b>看见</b>运行时产物（{@code memory/}、{@code agents/}、{@code plans/}）
-     * 与历史遗留目录（{@code skills/}）—— 排查"agent 当时到底读到了什么"只有这一条路。
+     * <p>读放开是为了能<b>看见</b>运行时产物（{@code memory/}、{@code agents/}、{@code plans/}），
+     * 排查"agent 当时到底读到了什么"只有这一条路。
      *
      * <p>注意这一档<b>只放开了读</b>：写不放开的原因见 {@link #MANAGED_ROOT_DIRS}，
      * 删也不放开（{@code WorkspaceAdminService#delete} 走的是 {@link #assertManaged}）。
@@ -77,7 +77,7 @@ public class WorkspacePathGuard {
      * 两页的职责，在文件管理页上再开一个入口，只会让人分不清该在哪一页动手。
      */
     private static final Set<String> READONLY_ROOT_DIRS =
-            Set.of("memory", "plans", "agents", "skills");
+            Set.of("memory", "plans", "agents");
 
     /** 可见目录 = 可写 ∪ 只读。求并集而不是再手写一份清单，避免两处漂移。 */
     private static final Set<String> VISIBLE_ROOT_DIRS =

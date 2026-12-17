@@ -13,7 +13,12 @@ import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import com.md.agentplatform.server.controlplane.store.mapper.AgentWorkspaceMapper;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.harness.agent.sandbox.ExecResult;
+import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,8 +52,11 @@ import java.util.stream.Stream;
 @Service
 public class WorkspaceConfigService {
 
+    private static final Logger log = LoggerFactory.getLogger(WorkspaceConfigService.class);
+
     public static final String EFFECTIVE_AT_NEXT_CALL = "NEXT_AGENT_CALL";
     private static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
+    private static final Pattern ARCHIVE_SUFFIX = Pattern.compile("-\\d{14}$");
     private static final Set<String> TEXT_EXTENSIONS = Set.of(
             ".md", ".txt", ".json", ".yaml", ".yml", ".xml", ".csv", ".properties");
 
@@ -226,15 +235,34 @@ public class WorkspaceConfigService {
             String actor,
             String changeNote,
             String versionAction) {
-        requireAgent(agentName);
-        Scope scope = scope(agentName, scopeType, scopeId);
-        String path = normalizeFile(rawPath);
-        pathGuard.assertWritableFile(path);
         if (content == null) {
             throw new WorkspaceConfigException(
                     WorkspaceConfigException.Kind.INVALID, "文件内容不能为 null");
         }
-        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        return saveBytesInternal(
+                agentName, scopeType, scopeId, rawPath,
+                content.getBytes(StandardCharsets.UTF_8),
+                expectedVersion, actor, changeNote, versionAction);
+    }
+
+    private WorkspaceConfigViews.SaveResult saveBytesInternal(
+            String agentName,
+            String scopeType,
+            String scopeId,
+            String rawPath,
+            byte[] bytes,
+            Long expectedVersion,
+            String actor,
+            String changeNote,
+            String versionAction) {
+        requireAgent(agentName);
+        Scope scope = scope(agentName, scopeType, scopeId);
+        String path = normalizeFile(rawPath);
+        pathGuard.assertWritableFile(path);
+        if (bytes == null) {
+            throw new WorkspaceConfigException(
+                    WorkspaceConfigException.Kind.INVALID, "文件内容不能为 null");
+        }
         if (bytes.length > maxConfigBytes()) {
             throw new WorkspaceConfigException(
                     WorkspaceConfigException.Kind.INVALID, "配置文件超过在线编辑上限");
@@ -497,6 +525,145 @@ public class WorkspaceConfigService {
         }
     }
 
+    /**
+     * 把 Agent 在沙箱中自进化的 {@code /workspace/skills} 同步回 Agent 级 TOS 配置仓库。
+     *
+     * <p>只写 {@code AGENT} scope，因此同一 Agent 的所有会话共享；内容版本化保存在 TOS，
+     * 页面可在工作区 {@code skills/} 下查看。下一次调用前 {@link #syncToSandbox} 会把它
+     * 投影回沙箱，配合框架的 writable skill repository 继续参与技能发现。
+     *
+     * <p>同步策略保守：
+     * <ul>
+     *   <li>新增/修改的文件按 sha256 去重后写入新 revision；</li>
+     *   <li>同一技能目录内被 {@code remove_file} 删除的文件会写 tombstone；</li>
+     *   <li>{@code skill_manage delete} 会把目录移到 {@code skills/.archive/<name>-<ts>/}，
+     *       只有看到对应归档时才清理正式目录，避免并发会话误删其他会话刚新增的技能。</li>
+     * </ul>
+     */
+    @Transactional
+    public int syncFromSandbox(String agentName, Sandbox sandbox) {
+        if (agentName == null || agentName.isBlank() || sandbox == null) {
+            return 0;
+        }
+        requireAgent(agentName);
+        if (!(sandbox instanceof SandboxFileTransfer transfer)) {
+            return 0;
+        }
+        String skillsRoot = sandboxProperties.getWorkspaceRoot() + "/skills";
+        String command = "if [ -d " + shellQuote(skillsRoot) + " ]; then find "
+                + shellQuote(skillsRoot) + " -type f -size -" + (maxConfigBytes() + 1L)
+                + "c 2>/dev/null | sort; fi";
+        ExecResult result;
+        try {
+            result = sandbox.exec(RuntimeContext.empty(), command, 20);
+        } catch (Exception e) {
+            log.warn("[Workspace] 扫描沙箱技能目录失败 agent={}: {}", agentName, e.getMessage());
+            return 0;
+        }
+        if (result == null || !result.ok()) {
+            log.warn("[Workspace] 扫描沙箱技能目录失败 agent={} output={}",
+                    agentName, result == null ? "null" : result.combinedOutput());
+            return 0;
+        }
+
+        String stdout = result.stdout() == null ? "" : result.stdout();
+        List<String> absoluteFiles = stdout.lines()
+                .map(String::trim)
+                .filter(line -> !line.isEmpty())
+                .toList();
+        List<WorkspaceConfigFileRow> rows = mapper.listFiles(agentName, "AGENT", agentName);
+        Map<String, WorkspaceConfigFileRow> active = new LinkedHashMap<>();
+        for (WorkspaceConfigFileRow row : rows) {
+            if (!Boolean.TRUE.equals(row.getDeleted())) {
+                active.put(row.getLogicalPath(), row);
+            }
+        }
+
+        String actor = agentActor(agentName);
+        Set<String> present = new HashSet<>();
+        Set<String> liveSkills = new HashSet<>();
+        Set<String> archivedSkills = new HashSet<>();
+        int synced = 0;
+        String prefix = skillsRoot + "/";
+        for (String absolute : absoluteFiles) {
+            if (!absolute.startsWith(prefix)) {
+                continue;
+            }
+            String relative = absolute.substring(prefix.length()).replace('\\', '/');
+            String path = "skills/" + relative;
+            try {
+                requirePathLength(pathGuard.validate(path));
+            } catch (WorkspacePathException e) {
+                log.warn("[Workspace] 跳过非法技能路径 agent={} path={}: {}",
+                        agentName, path, e.getMessage());
+                continue;
+            }
+            present.add(path);
+            String normalized = relative;
+            String first = normalized.contains("/")
+                    ? normalized.substring(0, normalized.indexOf('/')) : normalized;
+            if (".archive".equals(first)) {
+                int slash = normalized.indexOf('/');
+                if (slash >= 0 && slash + 1 < normalized.length()) {
+                    String rest = normalized.substring(slash + 1);
+                    String archived = rest.contains("/")
+                            ? rest.substring(0, rest.indexOf('/')) : rest;
+                    archivedSkills.add(ARCHIVE_SUFFIX.matcher(archived).replaceFirst(""));
+                }
+            } else if (!first.startsWith("_") && !first.startsWith(".")) {
+                liveSkills.add(first);
+            }
+
+            try {
+                byte[] bytes = transfer.downloadFile(absolute);
+                if (bytes.length > maxConfigBytes()) {
+                    log.warn("[Workspace] 跳过超大技能文件 agent={} path={} bytes={}",
+                            agentName, path, bytes.length);
+                    continue;
+                }
+                String hash = sha256(bytes);
+                WorkspaceConfigFileRow current = active.get(path);
+                if (current != null && hash.equals(current.getSha256())) {
+                    continue;
+                }
+                Long expectedVersion = current == null ? null : value(current.getEntityVersion());
+                saveBytesInternal(
+                        agentName, "AGENT", agentName, path, bytes, expectedVersion, actor,
+                        "Agent 自动沉淀技能文件", null);
+                synced += 1;
+            } catch (Exception e) {
+                log.warn("[Workspace] 同步技能文件失败 agent={} path={}: {}",
+                        agentName, path, e.getMessage());
+            }
+        }
+
+        for (Map.Entry<String, WorkspaceConfigFileRow> entry : active.entrySet()) {
+            String path = entry.getKey();
+            if (!path.startsWith("skills/") || present.contains(path)) {
+                continue;
+            }
+            String rest = path.substring("skills/".length());
+            if (rest.startsWith("_") || rest.startsWith(".") || !rest.contains("/")) {
+                continue;
+            }
+            String skillName = rest.substring(0, rest.indexOf('/'));
+            if (!liveSkills.contains(skillName) && !archivedSkills.contains(skillName)) {
+                continue;
+            }
+            try {
+                delete(agentName, "AGENT", agentName, path, actor);
+                synced += 1;
+            } catch (Exception e) {
+                log.warn("[Workspace] 清理沙箱已删除技能文件失败 agent={} path={}: {}",
+                        agentName, path, e.getMessage());
+            }
+        }
+        if (synced > 0) {
+            log.info("[Workspace] Agent 技能已同步到 TOS agent={} changed={}", agentName, synced);
+        }
+        return synced;
+    }
+
     private static void requireSandboxSuccess(
             io.agentscope.harness.agent.sandbox.ExecResult result, String operation) {
         if (result == null || !result.ok()) {
@@ -757,7 +924,7 @@ public class WorkspaceConfigService {
 
     private static boolean importable(String path) {
         if (path == null || path.isBlank() || path.contains("/")) {
-            return path != null && List.of("subagents", "knowledge").stream()
+            return path != null && List.of("subagents", "knowledge", "skills").stream()
                     .anyMatch(prefix -> path.startsWith(prefix + "/"));
         }
         String lower = path.toLowerCase(Locale.ROOT);
@@ -766,6 +933,14 @@ public class WorkspaceConfigService {
 
     private static String actor(String operator) {
         return operator == null || operator.isBlank() ? "console" : operator.trim();
+    }
+
+    private static String agentActor(String agentName) {
+        String raw = "agent:" + (agentName == null ? "" : agentName.trim());
+        if (raw.length() <= 120) {
+            return raw;
+        }
+        return "agent:" + sha256(raw.getBytes(StandardCharsets.UTF_8)).substring(0, 32);
     }
 
     private static long value(Long value) {
