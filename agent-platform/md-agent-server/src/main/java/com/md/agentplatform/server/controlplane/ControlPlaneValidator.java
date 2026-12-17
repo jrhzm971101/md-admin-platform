@@ -131,6 +131,7 @@ public class ControlPlaneValidator {
             return;
         }
         Set<String> seen = new HashSet<>();
+        boolean cycleReported = false;
         for (AgentSubAgentEntity row : rows) {
             String subName = row.getSubName();
             if (!isNotBlank(subName)) {
@@ -148,13 +149,35 @@ public class ControlPlaneValidator {
             AgentEntity subAgent = store.findAgent(subName);
             if (subAgent == null) {
                 problems.add("子 agent 不存在: " + subName);
-            } else if (parseType(subAgent.getAgentType()) != AgentDefinition.Type.REACT) {
-                // 子 agent 是"被派发的执行体"，只有能力单元（REACT）适合这个角色。
-                // 放开会引来"编排体套编排体"，而这里只挡了自引用，挡不住 A→B→A 这类环。
-                problems.add("子 agent 必须是 REACT 类型: " + subName
-                        + "（当前是 " + subAgent.getAgentType() + "）");
+            } else if (!cycleReported && reachesAgent(name, subName, new HashSet<>())) {
+                problems.add("子 agent 引用形成循环: " + name + " → " + subName);
+                cycleReported = true;
             }
         }
+    }
+
+    /**
+     * 子 agent 支持 REACT 与 HARNESS；Harness 也可以继续声明子 agent，因此保存前要阻止
+     * A→B→…→A 的递归引用。这里沿已保存声明做有界遍历，当前待保存的节点作为目标命中即报环。
+     */
+    private boolean reachesAgent(String target, String current, Set<String> visited) {
+        if (target.equals(current)) {
+            return true;
+        }
+        if (!isNotBlank(current) || !visited.add(current)) {
+            return false;
+        }
+        AgentDefinitionBundle bundle = store.loadAgentBundle(current);
+        if (bundle == null || bundle.getSubAgents() == null) {
+            return false;
+        }
+        for (AgentSubAgentEntity nested : bundle.getSubAgents()) {
+            if (isNotBlank(nested.getSubName())
+                    && reachesAgent(target, nested.getSubName(), visited)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ==================== 规则 7：类型与字段必须匹配 ====================

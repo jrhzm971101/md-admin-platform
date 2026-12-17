@@ -188,8 +188,8 @@ class MyBatisControlPlaneStoreIT {
     void agentBundleWithJsonColumnsSurvivesARoundTrip() {
         String child = PREFIX + "child";
         String parent = PREFIX + "parent";
-        // 子 agent 必须是 REACT（见 validateAgentContent）：HARNESS 是编排体，只能编排别人、不能被派发。
-        assertTrue(store.createAgent(newAgentBundle(child, "REACT"), "itest"), "子 agent 先建出来，供父 agent 引用");
+        // 子 agent 支持 REACT 与 HARNESS；这里用 HARNESS 验证声明表往返。
+        assertTrue(store.createAgent(newAgentBundle(child, "HARNESS"), "itest"), "HARNESS 子 agent 先建出来供父 agent 引用");
 
         AgentDefinitionBundle bundle = newAgentBundle(parent);
         // 两个子 agent：本地那个必须真实存在（见校验规则），远程那个只需要给得出端点。
@@ -303,7 +303,7 @@ class MyBatisControlPlaneStoreIT {
         assertTrue(store.createSkill(newSkillMeta(skillName2), "# itest2", Map.of(), "itest"));
         assertTrue(store.createSkill(newSkillMeta(skillName), "# itest\n正文", Map.of("a.md", "附件"), "itest"));
         assertTrue(store.createMcpServer(newMcp(mcpName), "itest"));
-        assertTrue(store.createAgent(newAgentBundle(childName, "REACT"), "itest"), "子 agent 必须是 REACT 才能被引用");
+        assertTrue(store.createAgent(newAgentBundle(childName, "REACT"), "itest"), "子 agent 先建出来供父 agent 引用");
 
         AgentDefinitionBundle parent = newAgentBundle(parentName);
         parent.getRef().setPromptKey(promptKey);
@@ -393,9 +393,7 @@ class MyBatisControlPlaneStoreIT {
     /**
      * 指定 agent-type 的束。
      *
-     * <p>存在的理由：{@code validateAgentContent} 要求「子 agent 必须是 REACT」，而上面那个默认造 HARNESS。
-     * 需要拿这个 agent 当别人子 agent 的用例（子 agent 表往返、引用反查）必须显式建 REACT，
-     * 否则会被校验直接拒掉 —— 那条规则本身是对的，不能让夹具去绕过它。
+     * <p>上面那个默认造 HARNESS；需要覆盖 REACT 子 agent 的用例显式传类型。
      */
     private static AgentDefinitionBundle newAgentBundle(String name, String agentType) {
         AgentEntity agent = new AgentEntity();

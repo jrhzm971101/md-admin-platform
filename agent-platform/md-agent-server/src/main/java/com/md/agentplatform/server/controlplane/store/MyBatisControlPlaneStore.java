@@ -634,6 +634,7 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
         bundle.setToolGroupKeys(new ArrayList<>(toolGroupKeys));
 
         Set<String> declared = new HashSet<>();
+        boolean cycleReported = false;
         for (AgentSubAgentEntity sub : nonNull(bundle.getSubAgents())) {
             String subName = sub.getSubName();
             if (isBlank(subName)) {
@@ -657,18 +658,34 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
             AgentEntity subAgent = agentMapper.selectById(subName);
             if (subAgent == null) {
                 problems.add("子 agent 不存在: " + subName);
-            } else if (!"REACT".equals(normalizeType(subAgent.getAgentType()))) {
-                // 子 agent 的定位是"被派发的执行体"，只有能力单元（REACT）适合这个角色。
-                // 放开会引来"编排体套编排体"，而现有校验只挡自引用（subName == agentName），
-                // 挡不住 A→B→A 这种环 —— 环 + 嵌套编排是最难排查的一类"跑着跑着就没反应"。
-                problems.add("子 agent 必须是 REACT 类型: " + subName
-                        + "（当前是 " + subAgent.getAgentType() + "）");
+            } else if (!cycleReported && reachesAgent(agentName, subName, new HashSet<>())) {
+                problems.add("子 agent 引用形成循环: " + agentName + " → " + subName);
+                cycleReported = true;
             }
         }
 
         if (!problems.isEmpty()) {
             throw new ControlPlaneValidationException(problems);
         }
+    }
+
+    private boolean reachesAgent(String target, String current, Set<String> visited) {
+        if (target.equals(current)) {
+            return true;
+        }
+        if (isBlank(current) || !visited.add(current)) {
+            return false;
+        }
+        List<AgentSubAgentEntity> rows = subAgentMapper.selectList(
+                Wrappers.<AgentSubAgentEntity>lambdaQuery()
+                        .eq(AgentSubAgentEntity::getAgentName, current));
+        for (AgentSubAgentEntity nested : nonNull(rows)) {
+            if (!Boolean.TRUE.equals(nested.getRemote())
+                    && reachesAgent(target, nested.getSubName(), visited)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 类型比对用的归一：抹平大小写与首尾空白，避免 "react" 被当成"换了一种类型"。 */
