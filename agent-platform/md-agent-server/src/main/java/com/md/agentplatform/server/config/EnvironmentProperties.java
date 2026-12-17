@@ -45,6 +45,12 @@ public class EnvironmentProperties {
         /** 命名空间；工具固定从环境目录读取，不允许为空。 */
         private String namespace;
         private String token;
+        /** CMR 控制台根地址，或完整的 /integrations/v1alpha1/namespaces 前缀。 */
+        private String imageRegistryUrl;
+        /** CMR Integration API 的 namespace（如 cmr），不是 Kubernetes namespace。 */
+        private String imageRegistryNamespace;
+        /** ImageRegistry 类型的 integration 名；未配置时使用 harbor。 */
+        private String imageRegistryIntegration;
     }
 
     @Data

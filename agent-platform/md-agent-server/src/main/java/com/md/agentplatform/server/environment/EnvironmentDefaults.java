@@ -86,7 +86,7 @@ public final class EnvironmentDefaults {
 
     private static GroupSeed k8s() {
         EnvGroupEntity group = group("k8s", "K8s", 20,
-                "集群地址、命名空间与访问令牌。get-pod-logs / get-component-pods 这类工具靠它查集群。");
+                "集群地址、命名空间、访问令牌与 CMR 镜像仓库入口。集群与镜像工具共用这里的令牌。");
         List<EnvGroupKeyEntity> keys = new ArrayList<>();
         keys.add(key("k8s", "url", "集群地址", "STRING", true, false, 10,
                 "https://cmr-uat-k8s.mindigitaltech.com/kubernetes/global",
@@ -95,6 +95,15 @@ public final class EnvironmentDefaults {
                 "命名空间；工具固定从环境目录读取，不能为空"));
         keys.add(key("k8s", "token", "访问令牌", "STRING", true, true, 20, "eyJhbGciOiJSUzI1NiIs...",
                 "ServiceAccount 的 Bearer Token。当前明文存储（调试期决定）"));
+        keys.add(key("k8s", "imageRegistryUrl", "CMR 镜像仓库入口", "STRING", true, false, 25,
+                "https://cmr-k8s.mindigitaltech.com",
+                "CMR 控制台根地址或完整的 /integrations/v1alpha1/namespaces 前缀；工具会自动补齐"));
+        keys.add(key("k8s", "imageRegistryNamespace", "CMR 命名空间", "STRING", true, false, 30,
+                "cmr",
+                "CMR Integration API 的 namespace；不是 Kubernetes namespace（如 cmr-uat）"));
+        keys.add(key("k8s", "imageRegistryIntegration", "镜像仓库 Integration", "STRING", false, false, 35,
+                "harbor",
+                "ImageRegistry 类型的 integration 名；留空时使用 harbor"));
         return new GroupSeed(group, keys);
     }
 

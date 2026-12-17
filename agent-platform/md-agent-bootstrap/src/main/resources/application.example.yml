@@ -182,6 +182,11 @@ agent-platform:
         diff-hard-chars: 20000
         token-cache-seconds: 3600
         token-expiry-skew-seconds: 60
+        image-registry:
+          page-size: 100
+          max-pages: 20
+          timeout-ms: 15000
+          max-error-body-chars: 500
       skywalking:
         timeline-spans: 500
         slow-spans: 15

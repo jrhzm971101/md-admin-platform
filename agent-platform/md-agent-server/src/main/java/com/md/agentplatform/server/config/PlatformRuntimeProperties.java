@@ -128,6 +128,11 @@ public class PlatformRuntimeProperties {
                 "tools.gitlab.diff-hard-files", t.getGitlab().getDiffHardFiles());
         notGreater("tools.gitlab.diff-default-chars", t.getGitlab().getDiffDefaultChars(),
                 "tools.gitlab.diff-hard-chars", t.getGitlab().getDiffHardChars());
+        positive("tools.image-registry.page-size", t.getImageRegistry().getPageSize());
+        positive("tools.image-registry.max-pages", t.getImageRegistry().getMaxPages());
+        positive("tools.image-registry.timeout-ms", t.getImageRegistry().getTimeoutMs());
+        positive("tools.image-registry.max-error-body-chars",
+                t.getImageRegistry().getMaxErrorBodyChars());
         positive("tools.skywalking.timeline-spans", t.getSkywalking().getTimelineSpans());
         positive("tools.grafana.query-series", t.getGrafana().getQuerySeries());
         positive("tools.grafana.query-points", t.getGrafana().getQueryPoints());
@@ -304,6 +309,7 @@ public class PlatformRuntimeProperties {
         private MySql mysql = new MySql();
         private Git git = new Git();
         private GitLab gitlab = new GitLab();
+        private ImageRegistry imageRegistry = new ImageRegistry();
         private SkyWalking skywalking = new SkyWalking();
         private Grafana grafana = new Grafana();
         private Nacos nacos = new Nacos();
@@ -355,6 +361,17 @@ public class PlatformRuntimeProperties {
         private int diffHardChars = 20_000;
         private long tokenCacheSeconds = 3_600;
         private long tokenExpirySkewSeconds = 60;
+    }
+
+    /** CMR 镜像查询与 Kubernetes 镜像更新共用的参数。 */
+    @Getter
+    @Setter
+    public static class ImageRegistry {
+        private int pageSize = 100;
+        /** 更新前按 tag 查制品时最多扫描的页数，避免无界翻页。 */
+        private int maxPages = 20;
+        private int timeoutMs = 15_000;
+        private int maxErrorBodyChars = 500;
     }
 
     @Getter

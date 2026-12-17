@@ -1,0 +1,56 @@
+package com.md.agentplatform.server.tool.container.image;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.tool.Tool;
+import io.agentscope.core.tool.ToolParam;
+import org.springframework.stereotype.Component;
+
+/** 查询 CMR 中已接入 ImageRegistry 的项目。 */
+@Component
+@PlatformTool
+public class GetImageProjects {
+
+    private final ImageRegistryClient client;
+
+    public GetImageProjects(ImageRegistryClient client) {
+        this.client = client;
+    }
+
+    @Tool(
+            name = "get-image-projects",
+            description = """
+                    查询指定环境的 CMR 镜像仓库项目。environment 选择环境，CMR 地址、namespace、
+                    integration 和 Bearer token 都由环境目录的 k8s 配置提供，不接受模型传入凭据。
+                    返回每个项目的 name、integration、address 与 labels；更新镜像时把项目 name
+                    传给 get-image-repositories。结果分页，hasMore=true 时用 page+1 继续查询。
+                    """,
+            readOnly = true)
+    public String list(
+            @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat", required = true)
+            String environment,
+            @ToolParam(name = "page", description = "页码，从 1 开始，默认 1", required = false) String page) {
+        String tool = "get-image-projects";
+        try {
+            String env = ImageToolJson.required(environment, "environment");
+            ImageRegistryClient.Page<ImageRegistryClient.ImageProject> result =
+                    client.listProjects(env, ImageToolJson.page(page));
+            ObjectNode out = ImageToolJson.success(tool, env);
+            out.set("pagination", ImageToolJson.pagination(
+                    result.page(), result.pageSize(), result.totalItems(), result.hasMore()));
+            ArrayNode projects = out.putArray("projects");
+            for (ImageRegistryClient.ImageProject project : result.items()) {
+                ObjectNode node = projects.addObject();
+                node.put("name", project.name());
+                node.put("integration", project.integration());
+                node.put("address", project.address());
+                ObjectNode labels = node.putObject("labels");
+                project.labels().forEach(labels::put);
+            }
+            return out.toString();
+        } catch (RuntimeException e) {
+            return ImageToolJson.failure(tool, e);
+        }
+    }
+}
