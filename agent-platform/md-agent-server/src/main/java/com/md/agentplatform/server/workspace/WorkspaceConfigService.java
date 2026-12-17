@@ -57,6 +57,9 @@ public class WorkspaceConfigService {
     public static final String EFFECTIVE_AT_NEXT_CALL = "NEXT_AGENT_CALL";
     private static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_\\-]{1,64}");
     private static final Pattern ARCHIVE_SUFFIX = Pattern.compile("-\\d{14}$");
+    private static final Pattern AGENT_REVISION = Pattern.compile("^a(\\d+):u\\d+$");
+    private static final String SYNC_MARKER_PREFIX = "__MD_SYNC_MARKER__";
+    private static final int MAX_SANDBOX_SYNC_FILES = 1_000;
     private static final Set<String> TEXT_EXTENSIONS = Set.of(
             ".md", ".txt", ".json", ".yaml", ".yml", ".xml", ".csv", ".properties");
 
@@ -526,18 +529,20 @@ public class WorkspaceConfigService {
     }
 
     /**
-     * 把 Agent 在沙箱中自进化的 {@code /workspace/skills} 同步回 Agent 级 TOS 配置仓库。
+     * 把 Agent 在沙箱中修改的受管工作区文件同步回 Agent 级 TOS 配置仓库。
      *
-     * <p>只写 {@code AGENT} scope，因此同一 Agent 的所有会话共享；内容版本化保存在 TOS，
-     * 页面可在工作区 {@code skills/} 下查看。下一次调用前 {@link #syncToSandbox} 会把它
-     * 投影回沙箱，配合框架的 writable skill repository 继续参与技能发现。
+     * <p>同步范围与工作区页面一致：{@code AGENTS.md}、{@code tools.json}、
+     * {@code knowledge/}、{@code subagents/}、{@code skills/}。正文仍写到 TOS，
+     * 当前版本与版本历史仍记在 MySQL；页面读取 TOS 配置，而不是某个沙箱。
      *
-     * <p>同步策略保守：
+     * <p>同步策略：
      * <ul>
      *   <li>新增/修改的文件按 sha256 去重后写入新 revision；</li>
-     *   <li>同一技能目录内被 {@code remove_file} 删除的文件会写 tombstone；</li>
+     *   <li>{@code knowledge/}、{@code subagents/} 内被删除的文件写 tombstone，
+     *       但只在沙箱 marker 仍对应当前 revision 时执行，避免并发页面编辑被旧沙箱误删；</li>
+     *   <li>根级文件 {@code AGENTS.md} / {@code tools.json} 只同步新增和修改，不自动删除；</li>
      *   <li>{@code skill_manage delete} 会把目录移到 {@code skills/.archive/<name>-<ts>/}，
-     *       只有看到对应归档时才清理正式目录，避免并发会话误删其他会话刚新增的技能。</li>
+     *       只有看到对应归档或技能仍在沙箱时才清理正式目录。</li>
      * </ul>
      */
     @Transactional
@@ -549,28 +554,48 @@ public class WorkspaceConfigService {
         if (!(sandbox instanceof SandboxFileTransfer transfer)) {
             return 0;
         }
-        String skillsRoot = sandboxProperties.getWorkspaceRoot() + "/skills";
-        String command = "if [ -d " + shellQuote(skillsRoot) + " ]; then find "
-                + shellQuote(skillsRoot) + " -type f -size -" + (maxConfigBytes() + 1L)
-                + "c 2>/dev/null | sort; fi";
+        String workspaceRoot = sandboxProperties.getWorkspaceRoot();
+        String command = sandboxSyncCommand(workspaceRoot);
         ExecResult result;
         try {
             result = sandbox.exec(RuntimeContext.empty(), command, 20);
         } catch (Exception e) {
-            log.warn("[Workspace] 扫描沙箱技能目录失败 agent={}: {}", agentName, e.getMessage());
+            log.warn("[Workspace] 扫描沙箱工作区失败 agent={}: {}", agentName, e.getMessage());
             return 0;
         }
         if (result == null || !result.ok()) {
-            log.warn("[Workspace] 扫描沙箱技能目录失败 agent={} output={}",
+            log.warn("[Workspace] 扫描沙箱工作区失败 agent={} output={}",
                     agentName, result == null ? "null" : result.combinedOutput());
             return 0;
         }
 
         String stdout = result.stdout() == null ? "" : result.stdout();
-        List<String> absoluteFiles = stdout.lines()
-                .map(String::trim)
-                .filter(line -> !line.isEmpty())
-                .toList();
+        String marker = "";
+        List<String> absoluteFiles = new ArrayList<>();
+        for (String raw : stdout.split("\\R")) {
+            String line = raw.trim();
+            if (line.startsWith(SYNC_MARKER_PREFIX)) {
+                marker = line.substring(SYNC_MARKER_PREFIX.length()).trim();
+            } else if (!line.isEmpty()) {
+                absoluteFiles.add(line);
+            }
+        }
+        if (absoluteFiles.size() > MAX_SANDBOX_SYNC_FILES) {
+            log.warn("[Workspace] 沙箱工作区文件过多，只同步前 {} 个 agent={} total={}",
+                    MAX_SANDBOX_SYNC_FILES, agentName, absoluteFiles.size());
+            absoluteFiles = new ArrayList<>(absoluteFiles.subList(0, MAX_SANDBOX_SYNC_FILES));
+        }
+
+        WorkspaceConfigCatalogRow catalog = mapper.findCatalog(agentName, "AGENT", agentName);
+        long currentRevision = value(catalog == null ? null : catalog.getRevision());
+        long markerRevision = parseMarkerRevision(marker);
+        boolean allowDeletes = markerRevision >= 0 && currentRevision <= markerRevision;
+        if (markerRevision >= 0 && currentRevision > markerRevision) {
+            log.info("[Workspace] 检测到运行期间有页面配置变更 agent={} marker=a{} current=a{}，"
+                            + "本轮跳过删除操作避免覆盖新配置",
+                    agentName, markerRevision, currentRevision);
+        }
+
         List<WorkspaceConfigFileRow> rows = mapper.listFiles(agentName, "AGENT", agentName);
         Map<String, WorkspaceConfigFileRow> active = new LinkedHashMap<>();
         for (WorkspaceConfigFileRow row : rows) {
@@ -581,43 +606,50 @@ public class WorkspaceConfigService {
 
         String actor = agentActor(agentName);
         Set<String> present = new HashSet<>();
+        Set<String> presentTopDirs = new HashSet<>();
         Set<String> liveSkills = new HashSet<>();
         Set<String> archivedSkills = new HashSet<>();
         int synced = 0;
-        String prefix = skillsRoot + "/";
+        String prefix = workspaceRoot.endsWith("/") ? workspaceRoot : workspaceRoot + "/";
         for (String absolute : absoluteFiles) {
             if (!absolute.startsWith(prefix)) {
                 continue;
             }
-            String relative = absolute.substring(prefix.length()).replace('\\', '/');
-            String path = "skills/" + relative;
+            String path = absolute.substring(prefix.length()).replace('\\', '/');
             try {
-                requirePathLength(pathGuard.validate(path));
+                path = pathGuard.validate(path);
+                pathGuard.assertWritableFile(path);
+                requirePathLength(path);
             } catch (WorkspacePathException e) {
-                log.warn("[Workspace] 跳过非法技能路径 agent={} path={}: {}",
+                log.warn("[Workspace] 跳过非法工作区路径 agent={} path={}: {}",
                         agentName, path, e.getMessage());
                 continue;
             }
             present.add(path);
-            String normalized = relative;
-            String first = normalized.contains("/")
-                    ? normalized.substring(0, normalized.indexOf('/')) : normalized;
-            if (".archive".equals(first)) {
-                int slash = normalized.indexOf('/');
-                if (slash >= 0 && slash + 1 < normalized.length()) {
-                    String rest = normalized.substring(slash + 1);
-                    String archived = rest.contains("/")
-                            ? rest.substring(0, rest.indexOf('/')) : rest;
-                    archivedSkills.add(ARCHIVE_SUFFIX.matcher(archived).replaceFirst(""));
+            if (path.contains("/")) {
+                presentTopDirs.add(path.substring(0, path.indexOf('/')));
+            }
+            if (path.startsWith("skills/")) {
+                String rest = path.substring("skills/".length());
+                String first = rest.contains("/")
+                        ? rest.substring(0, rest.indexOf('/')) : rest;
+                if (".archive".equals(first)) {
+                    int slash = rest.indexOf('/');
+                    if (slash >= 0 && slash + 1 < rest.length()) {
+                        String archivedPart = rest.substring(slash + 1);
+                        String archived = archivedPart.contains("/")
+                                ? archivedPart.substring(0, archivedPart.indexOf('/')) : archivedPart;
+                        archivedSkills.add(ARCHIVE_SUFFIX.matcher(archived).replaceFirst(""));
+                    }
+                } else if (!first.startsWith("_") && !first.startsWith(".")) {
+                    liveSkills.add(first);
                 }
-            } else if (!first.startsWith("_") && !first.startsWith(".")) {
-                liveSkills.add(first);
             }
 
             try {
                 byte[] bytes = transfer.downloadFile(absolute);
                 if (bytes.length > maxConfigBytes()) {
-                    log.warn("[Workspace] 跳过超大技能文件 agent={} path={} bytes={}",
+                    log.warn("[Workspace] 跳过超大工作区文件 agent={} path={} bytes={}",
                             agentName, path, bytes.length);
                     continue;
                 }
@@ -629,39 +661,88 @@ public class WorkspaceConfigService {
                 Long expectedVersion = current == null ? null : value(current.getEntityVersion());
                 saveBytesInternal(
                         agentName, "AGENT", agentName, path, bytes, expectedVersion, actor,
-                        "Agent 自动沉淀技能文件", null);
+                        "Agent 工作区变更自动同步", null);
                 synced += 1;
             } catch (Exception e) {
-                log.warn("[Workspace] 同步技能文件失败 agent={} path={}: {}",
+                log.warn("[Workspace] 同步工作区文件失败 agent={} path={}: {}",
                         agentName, path, e.getMessage());
             }
         }
 
         for (Map.Entry<String, WorkspaceConfigFileRow> entry : active.entrySet()) {
             String path = entry.getKey();
-            if (!path.startsWith("skills/") || present.contains(path)) {
+            if (present.contains(path)) {
                 continue;
             }
-            String rest = path.substring("skills/".length());
-            if (rest.startsWith("_") || rest.startsWith(".") || !rest.contains("/")) {
+            if ("AGENTS.md".equals(path) || "tools.json".equals(path)) {
                 continue;
             }
-            String skillName = rest.substring(0, rest.indexOf('/'));
-            if (!liveSkills.contains(skillName) && !archivedSkills.contains(skillName)) {
+            boolean shouldDelete = false;
+            if (path.startsWith("skills/")) {
+                String rest = path.substring("skills/".length());
+                if (!rest.startsWith("_") && !rest.startsWith(".")
+                        && rest.contains("/")) {
+                    String skillName = rest.substring(0, rest.indexOf('/'));
+                    shouldDelete = liveSkills.contains(skillName)
+                            || archivedSkills.contains(skillName);
+                }
+            } else if (allowDeletes
+                    && (path.startsWith("knowledge/") || path.startsWith("subagents/"))) {
+                String top = path.contains("/")
+                        ? path.substring(0, path.indexOf('/')) : path;
+                shouldDelete = presentTopDirs.contains(top);
+            }
+            if (!shouldDelete) {
                 continue;
             }
             try {
                 delete(agentName, "AGENT", agentName, path, actor);
                 synced += 1;
             } catch (Exception e) {
-                log.warn("[Workspace] 清理沙箱已删除技能文件失败 agent={} path={}: {}",
+                log.warn("[Workspace] 清理沙箱已删除工作区文件失败 agent={} path={}: {}",
                         agentName, path, e.getMessage());
             }
         }
         if (synced > 0) {
-            log.info("[Workspace] Agent 技能已同步到 TOS agent={} changed={}", agentName, synced);
+            log.info("[Workspace] Agent 工作区已同步到 TOS agent={} changed={}", agentName, synced);
         }
         return synced;
+    }
+
+    private String sandboxSyncCommand(String workspaceRoot) {
+        StringBuilder command = new StringBuilder();
+        String markerPath = workspaceRoot + "/.workspace-config-revision";
+        command.append("printf '").append(SYNC_MARKER_PREFIX).append("%s\\n' \"$(cat ")
+                .append(shellQuote(markerPath)).append(" 2>/dev/null || true)\"; ");
+        for (String dir : pathGuard.managedRootDirs()) {
+            String path = workspaceRoot + "/" + dir;
+            command.append("if [ -d ").append(shellQuote(path)).append(" ]; then find ")
+                    .append(shellQuote(path))
+                    .append(" -type f -size -").append(maxConfigBytes() + 1L)
+                    .append("c 2>/dev/null; fi; ");
+        }
+        for (String file : pathGuard.managedRootFiles()) {
+            String path = workspaceRoot + "/" + file;
+            command.append("if [ -f ").append(shellQuote(path))
+                    .append(" ]; then printf '%s\\n' ").append(shellQuote(path))
+                    .append("; fi; ");
+        }
+        return command.toString();
+    }
+
+    private static long parseMarkerRevision(String marker) {
+        if (marker == null || marker.isBlank()) {
+            return -1;
+        }
+        var matcher = AGENT_REVISION.matcher(marker.trim());
+        if (!matcher.matches()) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     private static void requireSandboxSuccess(

@@ -19,8 +19,8 @@ import java.util.function.Function;
  * Agent 调用前后同步工作区配置：
  * <ul>
  *   <li>调用前：把 TOS 当前 revision 的工作区配置投影进 Sandbox；</li>
- *   <li>调用后：把 Agent 通过 {@code skill_manage} 自沉淀的 {@code /workspace/skills} 写回
- *       当前 Agent 的 TOS 工作区配置仓库，供后续会话复用并在页面查看。</li>
+ *   <li>调用后：把 Agent 在沙箱中修改的受管工作区文件写回当前 Agent 的 TOS 工作区配置仓库，
+ *       供后续会话复用并在页面查看。</li>
  * </ul>
  */
 public final class WorkspaceConfigSyncMiddleware implements MiddlewareBase {
@@ -69,13 +69,13 @@ public final class WorkspaceConfigSyncMiddleware implements MiddlewareBase {
             Flux<AgentEvent> stream = next.apply(input);
             return stream
                     .concatWith(Flux.defer(() ->
-                            flushSkills(ctx, acquired.getSandbox()).thenMany(Flux.empty())))
+                            flushWorkspace(ctx, acquired.getSandbox()).thenMany(Flux.empty())))
                     .onErrorResume(error -> Flux.defer(() ->
-                            flushSkills(ctx, acquired.getSandbox()).thenMany(Flux.error(error))));
+                            flushWorkspace(ctx, acquired.getSandbox()).thenMany(Flux.error(error))));
         }));
     }
 
-    private Mono<Void> flushSkills(RuntimeContext ctx, io.agentscope.harness.agent.sandbox.Sandbox sandbox) {
+    private Mono<Void> flushWorkspace(RuntimeContext ctx, io.agentscope.harness.agent.sandbox.Sandbox sandbox) {
         if (Boolean.TRUE.equals(ctx.get(CONTEXT_FLUSHED))) {
             return Mono.empty();
         }
@@ -84,11 +84,11 @@ public final class WorkspaceConfigSyncMiddleware implements MiddlewareBase {
             try {
                 int changed = service.syncFromSandbox(agentName, sandbox);
                 if (changed > 0) {
-                    log.info("[Workspace] 本轮技能已沉淀到 TOS agent={} changed={}", agentName, changed);
+                    log.info("[Workspace] 本轮工作区变更已同步到 TOS agent={} changed={}", agentName, changed);
                 }
             } catch (Exception error) {
-                // 经验沉淀是旁路能力，同步失败不能覆盖本轮对话结果。
-                log.warn("[Workspace] 本轮技能同步失败 agent={} err={}", agentName, error.toString());
+                // 工作区回写是旁路能力，同步失败不能覆盖本轮对话结果。
+                log.warn("[Workspace] 本轮工作区同步失败 agent={} err={}", agentName, error.toString());
             }
         }).subscribeOn(Schedulers.boundedElastic()).then();
     }

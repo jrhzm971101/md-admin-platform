@@ -196,6 +196,65 @@ class WorkspaceConfigServiceTest {
     }
 
     @Test
+    void syncFromSandboxPersistsKnowledgeRenameAndTombstonesOldFile() throws Exception {
+        WorkspaceConfigFileRow old = file("knowledge/cmr-environment-service-description.md", 1);
+        WorkspaceConfigCatalogRow catalog = new WorkspaceConfigCatalogRow();
+        catalog.setRevision(9L);
+        when(mapper.findCatalog("writer", "AGENT", "writer")).thenReturn(catalog);
+        when(mapper.selectCatalogForUpdate("writer", "AGENT", "writer")).thenReturn(catalog);
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of(old));
+        when(mapper.tombstoneFile(eq("writer"), eq("AGENT"), eq("writer"),
+                eq("knowledge/cmr-environment-service-description.md"), anyLong(),
+                eq("agent:writer"), anyLong())).thenReturn(1);
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(sandbox.exec(any(), any(), any())).thenReturn(new ExecResult(
+                0,
+                "__MD_SYNC_MARKER__a9:u0\n"
+                        + "/workspace/knowledge/log-query-service-domain-knowledge.md\n",
+                "",
+                false));
+        byte[] content = "# 日志查询服务相关的领域知识\n".getBytes(StandardCharsets.UTF_8);
+        when(((SandboxFileTransfer) sandbox).downloadFile(
+                "/workspace/knowledge/log-query-service-domain-knowledge.md"))
+                .thenReturn(content);
+
+        int changed = service.syncFromSandbox("writer", sandbox);
+
+        assertThat(changed).isGreaterThanOrEqualTo(2);
+        verify(mapper).insertFile(any(), eq("agent:writer"), anyLong());
+        verify(mapper).tombstoneFile(eq("writer"), eq("AGENT"), eq("writer"),
+                eq("knowledge/cmr-environment-service-description.md"), anyLong(),
+                eq("agent:writer"), anyLong());
+    }
+
+    @Test
+    void syncFromSandboxSkipsDeletesWhenTosRevisionChangedDuringRun() throws Exception {
+        WorkspaceConfigFileRow old = file("knowledge/edited-on-page.md", 1);
+        WorkspaceConfigCatalogRow catalog = new WorkspaceConfigCatalogRow();
+        catalog.setRevision(9L);
+        when(mapper.findCatalog("writer", "AGENT", "writer")).thenReturn(catalog);
+        when(mapper.selectCatalogForUpdate("writer", "AGENT", "writer")).thenReturn(catalog);
+        when(mapper.listFiles("writer", "AGENT", "writer")).thenReturn(List.of(old));
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(sandbox.exec(any(), any(), any())).thenReturn(new ExecResult(
+                0,
+                "__MD_SYNC_MARKER__a7:u0\n/workspace/knowledge/new-from-agent.md\n",
+                "",
+                false));
+        when(((SandboxFileTransfer) sandbox).downloadFile("/workspace/knowledge/new-from-agent.md"))
+                .thenReturn("# new\n".getBytes(StandardCharsets.UTF_8));
+
+        int changed = service.syncFromSandbox("writer", sandbox);
+
+        assertThat(changed).isEqualTo(1);
+        verify(mapper).insertFile(any(), eq("agent:writer"), anyLong());
+        verify(mapper, never()).tombstoneFile(eq("writer"), eq("AGENT"), eq("writer"),
+                eq("knowledge/edited-on-page.md"), anyLong(), eq("agent:writer"), anyLong());
+    }
+
+    @Test
     void updateRequiresExpectedVersion() {
         WorkspaceConfigFileRow current = new WorkspaceConfigFileRow();
         current.setEntityVersion(2L);
