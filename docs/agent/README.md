@@ -34,6 +34,7 @@
 ## Conversation
 
 - [Chat output artifacts design](design/chat-output-artifacts.md)
+- [Chat progress and session-list presentation](design/chat-session-list-presentation.md)
 
 ## Context Management
 

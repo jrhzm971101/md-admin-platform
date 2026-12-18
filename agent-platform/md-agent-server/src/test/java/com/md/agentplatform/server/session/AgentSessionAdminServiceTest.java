@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -44,6 +45,7 @@ class AgentSessionAdminServiceTest {
         service = new AgentSessionAdminService(mapper, stateService);
         // 默认"这个库里没有任何记忆"，需要记忆的用例各自覆写。
         when(stateService.slotTables()).thenReturn(Map.of());
+        when(stateService.snapshotSlotIds()).thenReturn(Set.of());
     }
 
     // ==================== agent 是筛选维度，不是归属维度 ====================
@@ -131,6 +133,24 @@ class AgentSessionAdminServiceTest {
                 .stream().map(AgentSessionViews.Session::sessionId).toList();
     }
 
+    @Test
+    void 可回放会话只按完整的agentState快照筛选() {
+        when(mapper.aggregateSessions()).thenReturn(List.of(
+                aggregated("admin", "console-cancelled", 1, 0, 5, "e2", "console", 1L, 2L),
+                aggregated("admin", "console-complete", 1, 0, 5, "e2", "console", 2L, 3L)));
+        when(stateService.snapshotSlotIds()).thenReturn(Set.of("admin:console-complete"));
+
+        List<String> replayable = service
+                .list(null, null, null, null, null, null, true, 20, 0)
+                .items().stream().map(AgentSessionViews.Session::sessionId).toList();
+        List<String> withoutSnapshot = service
+                .list(null, null, null, null, null, null, false, 20, 0)
+                .items().stream().map(AgentSessionViews.Session::sessionId).toList();
+
+        assertEquals(List.of("console-complete"), replayable);
+        assertEquals(List.of("console-cancelled"), withoutSnapshot);
+    }
+
     /**
      * 状态库读不到时，列表必须照常返回，只是不带记忆标记。
      *
@@ -148,6 +168,30 @@ class AgentSessionAdminServiceTest {
         assertEquals(List.of(), row.stateTables());
         // GROUP_CONCAT 全为 NULL 时回 null → 空列表，而不是一个装着 "null" 的列表
         assertEquals(List.of(), row.sources());
+    }
+
+    @Test
+    void 会话行携带最新执行状态与结束时刻供列表显示运行进度() {
+        SessionAggregateRow running = aggregated(
+                "u1", "s1", 2, 0, 5, "a", "console", 1_000L, 9_000L);
+        running.setLatestRunId("run-2");
+        running.setLatestStatus("RUNNING");
+        running.setLatestEndedAtMs(null);
+        SessionAggregateRow done = aggregated(
+                "u1", "s2", 1, 0, 5, "a", "console", 1_000L, 8_000L);
+        done.setLatestRunId("run-1");
+        done.setLatestStatus("FAILED");
+        done.setLatestEndedAtMs(8_500L);
+        when(mapper.aggregateSessions()).thenReturn(List.of(running, done));
+
+        List<AgentSessionViews.Session> items =
+                service.list(null, null, null, null, null, null, 20, 0).items();
+
+        assertEquals("run-2", items.get(0).latestRunId());
+        assertEquals("running", items.get(0).latestStatus());
+        assertNull(items.get(0).latestEndedAtMs());
+        assertEquals("failed", items.get(1).latestStatus());
+        assertEquals(8_500L, items.get(1).latestEndedAtMs());
     }
 
     // ==================== 筛选口径 ====================
@@ -272,6 +316,9 @@ class AgentSessionAdminServiceTest {
         row.setSources(sources);
         row.setFirstMs(firstMs);
         row.setLastMs(lastMs);
+        row.setLatestRunId("run-" + sessionId);
+        row.setLatestStatus("SUCCESS");
+        row.setLatestEndedAtMs(lastMs + 100L);
         return row;
     }
 

@@ -3,18 +3,20 @@ package com.md.agentplatform.server.session;
 import com.md.agentplatform.model.session.response.AgentSessionViews;
 import com.md.agentplatform.model.session.response.SessionAggregateRow;
 import com.md.agentplatform.model.session.response.SessionRunRow;
+import com.md.agentplatform.model.trace.response.AgentRunStatus;
 
 import com.md.agentplatform.server.state.AgentStateAdminService;
 import com.md.agentplatform.model.state.response.AgentStateViews;
-import com.md.agentplatform.model.trace.response.AgentRunStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 会话视图的管理面：列出会话、看一个会话的执行时间线与记忆。
@@ -35,9 +37,9 @@ import java.util.Map;
  * 这里吞掉异常、只记日志、把标记降级成"无记忆" —— 与链路观测的既定原则一致
  * （观测是旁路能力，写不进去不该把业务搞挂）。反过来做的话，一个辅助标记就能让整页 500。
  *
- * <h2>三、为什么没有写操作</h2>
- * 会话是 run 的聚合结果，它本身不是一张表 —— 改一个会话等于改它底下的一批 run，
- * 而 run 是历史事实。要动记忆请去状态存储页（那里删的是状态，不是链路）。
+ * <h2>三、写操作只改标题元数据</h2>
+ * 会话仍是 run 的聚合结果，不修改底下的执行事实；右键重命名只写
+ * {@code md_chat_session_meta}，并要求人工标题永不被异步自动命名覆盖。
  */
 @Service
 public class AgentSessionAdminService {
@@ -58,6 +60,10 @@ public class AgentSessionAdminService {
 
     private final AgentSessionMapper mapper;
     private final AgentStateAdminService stateService;
+
+    /** 标题表尚未迁移时允许列表与对话继续工作，只是暂时没有自动名称。 */
+    @Autowired(required = false)
+    private ChatSessionTitleService titles;
 
     public AgentSessionAdminService(AgentSessionMapper mapper, AgentStateAdminService stateService) {
         this.mapper = mapper;
@@ -82,17 +88,34 @@ public class AgentSessionAdminService {
      *                因此只能在内存里过 —— 而且<b>必须在这里过</b>：会话是分页返回的，
      *                让页面自己在当页数据上筛，会让"共 57 个会话"与筛出来的条数互相矛盾，
      *                用户无法判断是筛完了还是没翻完。
+     * @param hasSnapshot 是否有可回放的 agent_state 快照：TRUE=只返回有快照的会话，
+     *                    FALSE=只返回没有快照的会话，null=不限。对话页最近会话用 TRUE，
+     *                    会话记录页保持 null，不隐藏取消或失败的真实执行记录。
      */
     public AgentSessionViews.SessionPage list(String agentId, String source, Long fromMs, Long toMs,
                                               String keyword, Boolean hasState, int limit, int offset) {
+        return list(agentId, source, fromMs, toMs, keyword, hasState, null, limit, offset);
+    }
+
+    public AgentSessionViews.SessionPage list(
+            String agentId,
+            String source,
+            Long fromMs,
+            Long toMs,
+            String keyword,
+            Boolean hasState,
+            Boolean hasSnapshot,
+            int limit,
+            int offset) {
         List<SessionAggregateRow> all = mapper.aggregateSessions();
         Map<String, List<String>> memories = memoriesBySlotId();
+        Set<String> snapshots = hasSnapshot == null ? Set.of() : snapshotSlots();
 
         String agentNeedle = blankToNull(agentId);
         String sourceNeedle = blankToNull(source);
         String needle = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
 
-        List<AgentSessionViews.Session> matched = new ArrayList<>();
+        List<PreparedSession> matched = new ArrayList<>();
         for (SessionAggregateRow row : all) {
             List<String> agents = split(row.getAgents());
             List<String> sources = split(row.getSources());
@@ -119,23 +142,71 @@ public class AgentSessionAdminService {
                 continue;
             }
 
-            List<String> tables = memories.getOrDefault(
-                    AgentStateAdminService.slotId(row.getUserId(), row.getSessionId()), List.of());
+            String slotId = AgentStateAdminService.slotId(row.getUserId(), row.getSessionId());
+            if (hasSnapshot != null && hasSnapshot != snapshots.contains(slotId)) {
+                continue;
+            }
+            List<String> tables = memories.getOrDefault(slotId, List.of());
             boolean remembered = !tables.isEmpty();
             /* 记忆筛选必须放在算出 tables 之后 —— 它是本层唯一要等跨库那一步回来才有答案的维度。 */
             if (hasState != null && hasState != remembered) {
                 continue;
             }
-            matched.add(new AgentSessionViews.Session(
-                    row.getUserId(), row.getSessionId(), row.getRuns(), row.getFailed(), row.getTokens(),
-                    agents, sources, row.getFirstMs(), row.getLastMs(), remembered, tables));
+            matched.add(new PreparedSession(row, agents, sources, remembered, tables));
         }
 
         int size = Math.max(1, Math.min(limit <= 0 ? DEFAULT_PAGE_SIZE : limit, MAX_PAGE_SIZE));
         int from = Math.max(0, Math.min(offset, matched.size()));
         int to = Math.min(from + size, matched.size());
+        List<PreparedSession> page = matched.subList(from, to);
+        Map<String, String> titleBySession = titles == null
+                ? Map.of()
+                : titleMap(page);
+        List<AgentSessionViews.Session> items = page.stream().map(item -> {
+            SessionAggregateRow row = item.row();
+            return new AgentSessionViews.Session(
+                    row.getUserId(), row.getSessionId(), row.getRuns(), row.getFailed(), row.getTokens(),
+                    item.agents(), item.sources(), row.getFirstMs(), row.getLastMs(),
+                    row.getLatestRunId(),
+                    row.getLatestStatus() == null ? null : AgentRunStatus.wire(row.getLatestStatus()),
+                    row.getLatestEndedAtMs(),
+                    titleBySession.get(ChatSessionTitleService.mapKey(
+                            row.getUserId(), row.getSessionId())),
+                    item.remembered(), item.tables());
+        }).toList();
         return new AgentSessionViews.SessionPage(
-                matched.size(), all.size(), new ArrayList<>(matched.subList(from, to)));
+                matched.size(), all.size(), items);
+    }
+
+    /** 用户右键重命名；人工标题优先级高于自动提炼。 */
+    public String renameSession(String userId, String sessionId, String title) {
+        if (titles == null) {
+            throw new IllegalStateException(
+                    "会话标题表尚未初始化，请先执行 chat-session-title-schema-2026-12-18.sql");
+        }
+        return titles.rename(userId, sessionId, title);
+    }
+
+    private record PreparedSession(
+            SessionAggregateRow row,
+            List<String> agents,
+            List<String> sources,
+            boolean remembered,
+            List<String> tables) {
+    }
+
+    /** 标题是展示增强，表还没迁移时列表退回“未命名会话”，不能把会话本身打挂。 */
+    private Map<String, String> titleMap(List<PreparedSession> page) {
+        try {
+            return titles.findTitles(page.stream()
+                    .map(item -> new ChatSessionTitleService.Key(
+                            item.row().getUserId(), item.row().getSessionId()))
+                    .toList());
+        } catch (RuntimeException error) {
+            log.warn("[Session] 读取会话标题失败，降级为未命名会话: {}",
+                    error.getClass().getSimpleName());
+            return Map.of();
+        }
     }
 
     // ==================================================================================
@@ -188,6 +259,15 @@ public class AgentSessionAdminService {
         } catch (RuntimeException e) {
             log.warn("[Session] 状态库读取失败，本次列表不带「记忆」标记", e);
             return Map.of();
+        }
+    }
+
+    private Set<String> snapshotSlots() {
+        try {
+            return stateService.snapshotSlotIds();
+        } catch (RuntimeException e) {
+            log.warn("[Session] 状态库读取失败，按无快照处理", e);
+            return Set.of();
         }
     }
 

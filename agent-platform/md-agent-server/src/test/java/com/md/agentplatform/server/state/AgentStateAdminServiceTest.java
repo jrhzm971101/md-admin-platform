@@ -179,6 +179,20 @@ class AgentStateAdminServiceTest {
         assertEquals(List.of("workwx_batch_agent"), tables.get("u2:s2"));
     }
 
+    @Test
+    void 可回放快照只按agent_state零号槽位筛选() {
+        when(mapper.listExistingTables("md_agent_state"))
+                .thenReturn(List.of(table("e2_teroubleshooting_agent")));
+        when(mapper.listSnapshotSlotTables(
+                "md_agent_state", List.of("e2_teroubleshooting_agent")))
+                .thenReturn(List.of(
+                        membership("admin:console-complete", "e2_teroubleshooting_agent")));
+
+        assertEquals(
+                java.util.Set.of("admin:console-complete"),
+                service.snapshotSlotIds());
+    }
+
     /**
      * 表名来自 information_schema，看起来"可信"，但它照样是要拼进 SQL 的串。
      * 白名单必须在拼之前生效 —— 这里连按表的查询都不该被调到。

@@ -46,4 +46,13 @@ public class SessionAggregateRow {
 
     /** 最近一次执行的开始时刻（epoch millis）。 */
     private long lastMs;
+
+    /** 最近一次执行的 runId；旧数据或空聚合时为 null。 */
+    private String latestRunId;
+
+    /** 最近一次执行的原始状态 RUNNING / SUCCESS / FAILED ...。 */
+    private String latestStatus;
+
+    /** 最近一次执行的结束时刻；仍在运行或旧数据为 null。 */
+    private Long latestEndedAtMs;
 }

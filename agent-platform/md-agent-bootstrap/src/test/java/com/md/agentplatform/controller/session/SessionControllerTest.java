@@ -38,12 +38,12 @@ class SessionControllerTest {
     void 列表把全部筛选参数透传给服务并返回页面形状() {
         /* hasState 走 Boolean：写成 String 接收的话 "false" 会变成非空字符串，
            在服务层被当成"有个值"从而走错分支，而 HTTP 上看起来完全正常。 */
-        when(service.list("workwx_batch_agent", "wecom", 1_000L, 2_000L, "abc", true, 20, 40))
+        when(service.list("workwx_batch_agent", "wecom", 1_000L, 2_000L, "abc", true, true, 20, 40))
                 .thenReturn(new AgentSessionViews.SessionPage(1, 3, List.of(session())));
 
         client.get()
                 .uri("/api/sessions?agentId=workwx_batch_agent&source=wecom&from=1000&to=2000"
-                        + "&keyword=abc&hasState=true&limit=20&offset=40")
+                        + "&keyword=abc&hasState=true&hasSnapshot=true&limit=20&offset=40")
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
@@ -59,12 +59,12 @@ class SessionControllerTest {
 
     @Test
     void 不带任何筛选参数时使用默认分页() {
-        when(service.list(null, null, null, null, null, null, 20, 0))
+        when(service.list(null, null, null, null, null, null, null, 10, 0))
                 .thenReturn(new AgentSessionViews.SessionPage(0, 0, List.of()));
 
         client.get().uri("/api/sessions").exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.items.length()").isEqualTo(0);
-        verify(service).list(null, null, null, null, null, null, 20, 0);
+        verify(service).list(null, null, null, null, null, null, null, 10, 0);
     }
 
     /**
@@ -89,10 +89,34 @@ class SessionControllerTest {
                 .expectStatus().isBadRequest();
     }
 
+    @Test
+    void 会话可以右键重命名且空名称被拒绝() {
+        when(service.renameSession("u1", "single-abc", "巡检问题排查"))
+                .thenReturn("巡检问题排查");
+
+        client.put().uri("/api/sessions/title")
+                .bodyValue(java.util.Map.of(
+                        "userId", "u1",
+                        "sessionId", "single-abc",
+                        "title", "巡检问题排查"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.title").isEqualTo("巡检问题排查");
+        verify(service).renameSession("u1", "single-abc", "巡检问题排查");
+
+        client.put().uri("/api/sessions/title")
+                .bodyValue(java.util.Map.of("sessionId", "single-abc", "title", " "))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
     private static AgentSessionViews.Session session() {
         return new AgentSessionViews.Session(
                 "wo7U1", "single-abc", 6, 1, 1_200,
                 List.of("deployment_agent", "workwx_batch_agent"), List.of("wecom"),
-                1_000L, 9_000L, true, List.of("workwx_batch_agent"));
+                1_000L, 9_000L, "run-latest", "running", null,
+                "巡检问题排查",
+                true, List.of("workwx_batch_agent"));
     }
 }

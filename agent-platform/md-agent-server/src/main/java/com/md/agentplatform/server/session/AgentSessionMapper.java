@@ -45,17 +45,26 @@ public interface AgentSessionMapper {
      * 一个会话最多被几个 agent 服务，实际远达不到；真撞上了只会让这一列少几个名字，
      * 不影响其它字段与筛选（服务层按 split 后的列表判断，不会因为截断把错的行放进来）。
      */
-    @Select("SELECT r.user_id AS userId, r.session_id AS sessionId,"
+    @Select("SELECT ranked.user_id AS userId, ranked.session_id AS sessionId,"
             + " COUNT(*) AS runs,"
-            + " SUM(CASE WHEN r.status = 'ERROR' THEN 1 ELSE 0 END) AS failed,"
-            + " COALESCE(SUM(r.input_tokens + r.output_tokens), 0) AS tokens,"
-            + " GROUP_CONCAT(DISTINCT r.agent_name ORDER BY r.agent_name) AS agents,"
-            + " GROUP_CONCAT(DISTINCT r.source ORDER BY r.source) AS sources,"
-            + " MIN(r.started_at_ms) AS firstMs,"
-            + " MAX(r.started_at_ms) AS lastMs"
-            + " FROM md_agent_run r"
-            + " WHERE r.session_id IS NOT NULL AND r.session_id <> ''"
-            + " GROUP BY r.user_id, r.session_id"
+            + " SUM(CASE WHEN ranked.status IN ('ERROR', 'FAILED') THEN 1 ELSE 0 END) AS failed,"
+            + " COALESCE(SUM(ranked.input_tokens + ranked.output_tokens), 0) AS tokens,"
+            + " GROUP_CONCAT(DISTINCT ranked.agent_name ORDER BY ranked.agent_name) AS agents,"
+            + " GROUP_CONCAT(DISTINCT ranked.source ORDER BY ranked.source) AS sources,"
+            + " MIN(ranked.started_at_ms) AS firstMs,"
+            + " MAX(ranked.started_at_ms) AS lastMs,"
+            + " MAX(CASE WHEN ranked.run_order = 1 THEN ranked.run_id END) AS latestRunId,"
+            + " MAX(CASE WHEN ranked.run_order = 1 THEN ranked.status END) AS latestStatus,"
+            + " MAX(CASE WHEN ranked.run_order = 1 THEN ranked.ended_at_ms END) AS latestEndedAtMs"
+            + " FROM ("
+            + "   SELECT r.*, ROW_NUMBER() OVER ("
+            + "     PARTITION BY r.user_id, r.session_id"
+            + "     ORDER BY r.started_at_ms DESC, r.run_id DESC"
+            + "   ) AS run_order"
+            + "   FROM md_agent_run r"
+            + "   WHERE r.session_id IS NOT NULL AND r.session_id <> ''"
+            + " ) ranked"
+            + " GROUP BY ranked.user_id, ranked.session_id"
             + " ORDER BY lastMs DESC")
     List<SessionAggregateRow> aggregateSessions();
 

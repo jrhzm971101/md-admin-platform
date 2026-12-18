@@ -23,11 +23,12 @@ import java.util.Map;
  * <p>词表刻意取小，每一种都对应前端一个明确动作：
  * <ul>
  *   <li>{@code run}      —— 首帧，回执本次生效的 agent / session / 开始时刻</li>
- *   <li>{@code delta}    —— 答案正文增量，前端按到达顺序拼接（不重排、不去重）</li>
+ *   <li>{@code delta}    —— 模型临时文本增量；可能只是调用工具前的说明，不保证是最终答案</li>
  *   <li>{@code thinking} —— 思考增量，与答案分开走，页面上折叠或直接忽略</li>
  *   <li>{@code tool}     —— 工具调用的开始 / 结束，用来显示「正在做什么」</li>
  *   <li>{@code confirm}  —— 工具调用等待当前用户确认</li>
  *   <li>{@code artifact} —— 平台已保存并登记的可下载文件</li>
+ *   <li>{@code final}    —— OnAgent 最终结果，只有在 AgentResultEvent 到达时才确认</li>
  *   <li>{@code resource} —— RAG 命中的知识库图片/视频资源（带短期 TOS 预览地址）</li>
  *   <li>{@code result}   —— RAG 问答的完整结构化结果，供历史和评测使用</li>
  *   <li>{@code done}     —— 收口，带最终状态与耗时；正常与异常都会来这一帧</li>
@@ -43,7 +44,7 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
 
     /** 首帧：本次调用的回执。 */
     public static final String TYPE_RUN = "run";
-    /** 答案正文增量。 */
+    /** 模型临时文本增量；调用工具后应被当作过程说明，而不是最终答案。 */
     public static final String TYPE_DELTA = "delta";
     /** 思考增量。 */
     public static final String TYPE_THINKING = "thinking";
@@ -53,6 +54,8 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
     public static final String TYPE_CONFIRM = "confirm";
     /** Assistant 已生成的平台文件。 */
     public static final String TYPE_ARTIFACT = "artifact";
+    /** OnAgent 最终结果；这是页面唯一应按正式答案展示的正文。 */
+    public static final String TYPE_FINAL = "final";
     /** RAG 命中的知识库图片/视频资源。与 Agent 生成的 artifact 语义分开。 */
     public static final String TYPE_RESOURCE = "resource";
     /** RAG 流结束时的完整结构化结果，供历史落盘和离线评测复用。 */
@@ -109,11 +112,18 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
         return new ChatStreamEvent(TYPE_RUN, data);
     }
 
-    /** 答案增量。 */
+    /** 模型临时文本增量。 */
     public static ChatStreamEvent delta(String text) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("text", text);
         return new ChatStreamEvent(TYPE_DELTA, data);
+    }
+
+    /** OnAgent 最终结果。前端收到后以正式结论替换此前的临时文本。 */
+    public static ChatStreamEvent finalAnswer(String text) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("text", text);
+        return new ChatStreamEvent(TYPE_FINAL, data);
     }
 
     /** 思考增量。 */
@@ -130,10 +140,18 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
      * 页面要靠 id 才能把「结束了哪一个」对上号。
      */
     public static ChatStreamEvent tool(String callId, String name, String phase) {
+        return tool(callId, name, phase, null);
+    }
+
+    /** 工具调用状态；结束帧附带工具结果状态，供页面生成低亮度过程摘要。 */
+    public static ChatStreamEvent tool(String callId, String name, String phase, String state) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("callId", callId);
         data.put("name", name);
         data.put("phase", phase);
+        if (state != null) {
+            data.put("state", state);
+        }
         return new ChatStreamEvent(TYPE_TOOL, data);
     }
 

@@ -139,6 +139,23 @@ public interface AgentStateMapper {
                                           @Param("tables") List<String> tables);
 
     /**
+     * 只查真正可回放的上下文快照：必须存在 agent_state/0。
+     *
+     * <p>取消中的会话可能只留下 action_* 状态行；这些记录对执行审计有用，但拿不到
+     * 对话上下文。对话页最近会话不能把它们当成可点击回放的会话。
+     */
+    @Select("<script>"
+            + "<foreach collection='tables' item='table' separator=' UNION ALL '>"
+            + "SELECT DISTINCT session_id AS slotId, #{table} AS tableName"
+            + " FROM `${database}`.`${table}`"
+            + " WHERE state_key = 'agent_state' AND item_index = 0"
+            + " AND session_id IS NOT NULL AND session_id &lt;&gt; ''"
+            + "</foreach>"
+            + "</script>")
+    List<StateSlotTableRow> listSnapshotSlotTables(@Param("database") String database,
+                                                  @Param("tables") List<String> tables);
+
+    /**
      * 按会话聚合的列表。
      *
      * <p>刻意<b>不</b>分页、也<b>不</b>查 state_data：

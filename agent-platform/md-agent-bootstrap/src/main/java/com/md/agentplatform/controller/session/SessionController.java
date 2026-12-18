@@ -2,10 +2,17 @@ package com.md.agentplatform.controller.session;
 
 import com.md.agentplatform.server.session.AgentSessionAdminService;
 import com.md.agentplatform.model.session.response.AgentSessionViews;
+import com.md.agentplatform.model.session.request.SessionTitleUpdateRequest;
+import com.md.agentplatform.model.session.response.SessionTitleView;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -63,9 +70,11 @@ public class SessionController {
             @RequestParam(name = "to", required = false) Long to,
             @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "hasState", required = false) Boolean hasState,
+            @RequestParam(name = "hasSnapshot", required = false) Boolean hasSnapshot,
             @RequestParam(name = "limit", defaultValue = "10") int limit,
             @RequestParam(name = "offset", defaultValue = "0") int offset) {
-        return blocking(() -> service.list(agentId, source, from, to, keyword, hasState, limit, offset));
+        return blocking(() -> service.list(
+                agentId, source, from, to, keyword, hasState, hasSnapshot, limit, offset));
     }
 
     /**
@@ -79,6 +88,20 @@ public class SessionController {
             @RequestParam(name = "userId", required = false) String userId,
             @RequestParam(name = "sessionId") String sessionId) {
         return blocking(() -> service.detail(userId, sessionId));
+    }
+
+    /** 左栏右键重命名。人工标题优先级高于异步 LLM 自动名称。 */
+    @PutMapping("/title")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<SessionTitleView> rename(@RequestBody SessionTitleUpdateRequest request) {
+        if (request == null || request.sessionId() == null || request.sessionId().isBlank()) {
+            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "sessionId 不能为空"));
+        }
+        if (request.title() == null || request.title().isBlank()) {
+            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "会话名称不能为空"));
+        }
+        return blocking(() -> new SessionTitleView(service.renameSession(
+                request.userId(), request.sessionId(), request.title())));
     }
 
     /**

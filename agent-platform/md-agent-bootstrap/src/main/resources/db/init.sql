@@ -1600,4 +1600,18 @@ CREATE TABLE IF NOT EXISTS `md_chat_artifact_quota`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='Artifact 主体额度';
 
+CREATE TABLE IF NOT EXISTS `md_chat_session_meta`
+(
+    `owner_id`       VARCHAR(255) NOT NULL COMMENT '会话所属用户；空串表示 NULL',
+    `session_id`     VARCHAR(255) NOT NULL,
+    `title`          VARCHAR(120) NOT NULL,
+    `title_source`   VARCHAR(16)  NOT NULL COMMENT 'AUTO | USER',
+    `title_status`   VARCHAR(16)  NOT NULL COMMENT 'PENDING | READY | FAILED',
+    `created_at_ms`  BIGINT       NOT NULL,
+    `updated_at_ms`  BIGINT       NOT NULL,
+    PRIMARY KEY (`owner_id`, `session_id`),
+    KEY `idx_chat_session_title_updated` (`updated_at_ms`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='对话会话标题与重命名来源';
+
 -- 初始化完成。

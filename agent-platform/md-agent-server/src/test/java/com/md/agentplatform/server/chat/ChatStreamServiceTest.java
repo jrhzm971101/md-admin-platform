@@ -258,7 +258,7 @@ class ChatStreamServiceTest {
     // ==================================================================================
 
     @Test
-    void textDeltasBecomeDeltaFramesBetweenRunAndDone() {
+    void modelDeltasStayTemporaryAndAgentResultIsTheOnlyFinalFrame() {
         ChatStreamService service = serviceWith(
                 new TextBlockDeltaEvent("r1", "b1", "你好"),
                 new TextBlockDeltaEvent("r1", "b1", "，世界"),
@@ -266,14 +266,14 @@ class ChatStreamServiceTest {
 
         List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-1", null).collectList().block();
 
-        assertEquals(List.of("run", "delta", "delta", "done"), types(frames));
+        assertEquals(List.of("run", "delta", "delta", "final", "done"), types(frames));
         assertEquals("你好", frames.get(1).data().get("text"));
-        // 已经流过增量时，AgentResultEvent 不能把整段再补一遍 —— 否则页面上会出现两份回答
-        assertEquals(4, frames.size(), "整段结果在流过增量时不该再发一次: " + types(frames));
+        // OnAgent 最终结果单独成 final；delta 只是可能属于中间过程的临时文本。
+        assertEquals("你好，世界", frames.get(3).data().get("text"));
         // 首帧带回生效的会话键，前端靠它让第 2 轮落回同一个会话
         assertEquals("s-1", frames.get(0).data().get("sessionId"));
         assertEquals(AGENT, frames.get(0).data().get("agentId"));
-        assertEquals(ChatStreamEvent.STATUS_DONE, frames.get(3).data().get("status"));
+        assertEquals(ChatStreamEvent.STATUS_DONE, frames.get(4).data().get("status"));
     }
 
     /**
@@ -286,7 +286,7 @@ class ChatStreamServiceTest {
 
         List<ChatStreamEvent> frames = service.chat(AGENT, "hi", null, null).collectList().block();
 
-        assertEquals(List.of("run", "delta", "done"), types(frames));
+        assertEquals(List.of("run", "final", "done"), types(frames));
         assertEquals("完整回答", frames.get(1).data().get("text"));
     }
 
@@ -307,6 +307,7 @@ class ChatStreamServiceTest {
         assertEquals("k8s_check", frames.get(1).data().get("name"));
         assertEquals(ChatStreamEvent.TOOL_PHASE_START, frames.get(1).data().get("phase"));
         assertEquals(ChatStreamEvent.TOOL_PHASE_END, frames.get(2).data().get("phase"));
+        assertEquals(ToolResultState.SUCCESS.name(), frames.get(2).data().get("state"));
     }
 
     @Test

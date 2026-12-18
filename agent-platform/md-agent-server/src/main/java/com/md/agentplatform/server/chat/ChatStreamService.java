@@ -14,6 +14,7 @@ import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
+import com.md.agentplatform.server.session.ChatSessionTitleService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
@@ -39,6 +40,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
@@ -105,6 +107,10 @@ public class ChatStreamService {
      */
     @Autowired(required = false)
     private ArtifactService artifactService;
+
+    /** 首轮对话建立标题占位并投递异步 LLM 命名；不可用时不影响真实对话。 */
+    @Autowired(required = false)
+    private ChatSessionTitleService sessionTitles;
 
     /**
      * 运行链路中间件：页面对话在发出 run 帧前先登记 trace，避免 HARNESS 沙箱初始化期间
@@ -195,7 +201,23 @@ public class ChatStreamService {
             throw new IllegalArgumentException("消息内容不能为空");
         }
         List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).content(content).build());
-        return execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
+        Flux<ChatStreamEvent> stream =
+                execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
+        ChatSessionTitleService titles = sessionTitles;
+        if (titles == null) {
+            return stream;
+        }
+        String firstMessage = msgs.get(0).getTextContent();
+        return Mono.fromRunnable(() -> {
+                    try {
+                        titles.ensureAutoTitle(userId, sessionId, firstMessage);
+                    } catch (RuntimeException error) {
+                        log.warn("[Chat] 建立会话标题失败 session={} err={}",
+                                sessionId, error.getClass().getSimpleName());
+                    }
+                })
+                .subscribeOn(Schedulers.boundedElastic())
+                .thenMany(stream);
     }
 
     /**
@@ -609,7 +631,6 @@ public class ChatStreamService {
                 }
             }
 
-            AtomicBoolean streamedText = new AtomicBoolean(false);
             Set<String> emittedArtifacts = new HashSet<>();
             AtomicReference<String> status = new AtomicReference<>(ChatStreamEvent.STATUS_DONE);
             log.info("[Chat] 开始 run={} turn={} agent={} session={} user={} messages={}",
@@ -623,7 +644,6 @@ public class ChatStreamService {
                         if (event instanceof TextBlockDeltaEvent td) {
                             String delta = td.getDelta();
                             if (delta != null && !delta.isEmpty()) {
-                                streamedText.set(true);
                                 out.add(ChatStreamEvent.delta(delta));
                             }
                         } else if (event instanceof ThinkingBlockDeltaEvent td) {
@@ -634,8 +654,11 @@ public class ChatStreamService {
                             out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
                                     ChatStreamEvent.TOOL_PHASE_START));
                         } else if (event instanceof ToolResultEndEvent te) {
-                            out.add(ChatStreamEvent.tool(te.getToolCallId(), te.getToolCallName(),
-                                    ChatStreamEvent.TOOL_PHASE_END));
+                            out.add(ChatStreamEvent.tool(
+                                    te.getToolCallId(),
+                                    te.getToolCallName(),
+                                    ChatStreamEvent.TOOL_PHASE_END,
+                                    te.getState() == null ? null : te.getState().name()));
                             emitArtifacts(artifacts, runId, emittedArtifacts, out::add);
                         } else if (event instanceof RequireUserConfirmEvent confirm) {
                             ApprovalMode approvalMode = approvalPolicyResolver == null
@@ -666,13 +689,14 @@ public class ChatStreamService {
                                         result.getResult().getId(),
                                         "ASSISTANT");
                             }
-                            if (!streamedText.get()
-                                    && !ChatStreamEvent.STATUS_WAITING.equals(status.get())
+                            if (!ChatStreamEvent.STATUS_WAITING.equals(status.get())
                                     && result.getResult() != null) {
                                 String text = result.getResult().getTextContent();
                                 if (text != null && !text.isEmpty()) {
-                                    streamedText.set(true);
-                                    out.add(ChatStreamEvent.delta(text));
+                                    // OnAgent 的最终结果与中间 reasoning 文本语义不同：
+                                    // 即使前面流过临时 delta，这里也明确切到 final，
+                                    // 让前端只把最终结果作为正式结论展示。
+                                    out.add(ChatStreamEvent.finalAnswer(text));
                                 }
                             }
                         }

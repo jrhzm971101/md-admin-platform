@@ -49,6 +49,14 @@ public final class AgentSessionViews {
             long firstMs,
             /** 最近一次执行（epoch millis）。 */
             long lastMs,
+            /** 最近一次执行的 runId。 */
+            String latestRunId,
+            /** 最近一次执行状态：running | success | failed | cancelled | timeout | rejected。 */
+            String latestStatus,
+            /** 最近一次执行的结束时刻；运行中为 null。 */
+            Long latestEndedAtMs,
+            /** 可读会话名称；旧会话可能没有标题，前端显示“未命名会话”。 */
+            String title,
             /** 状态库里还有没有这个会话的记忆（= 下一次对话还记不记得前面说过什么）。 */
             boolean hasState,
             /** 有记忆时落在哪几张状态表里；没有则为空列表。 */

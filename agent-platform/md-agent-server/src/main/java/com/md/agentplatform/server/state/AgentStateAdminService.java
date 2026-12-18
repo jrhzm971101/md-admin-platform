@@ -20,9 +20,11 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -207,19 +209,7 @@ public class AgentStateAdminService {
      */
     public Map<String, List<String>> slotTables() {
         String db = database();
-        List<String> tables = new ArrayList<>();
-        for (StateTableRow row : mapper.listExistingTables(db)) {
-            String table = row.getTableName();
-            /*
-             * 表名虽然来自 information_schema，仍然过一遍白名单。
-             * 动态 SQL 的闸门只此一处（见类注释），将来若有人把别的来源接进来，
-             * 这一行是唯一还能拦住它的地方 —— 少了它，拼进 SQL 的就成了调用方给的串。
-             */
-            if (table == null || !SAFE_TABLE.matcher(table).matches()) {
-                continue;
-            }
-            tables.add(table);
-        }
+        List<String> tables = existingStateTables(db);
         if (tables.isEmpty()) {
             return Map.of();
         }
@@ -233,6 +223,43 @@ public class AgentStateAdminService {
             }
         }
         return result;
+    }
+
+    /**
+     * 有可回放 agent_state 快照的 slotId 集合。
+     *
+     * <p>与 {@link #slotTables()} 的区别是只认 {@code state_key='agent_state'} 且
+     * {@code item_index=0}，不能把只有 action 审计行的未完成会话当成可回放历史。
+     */
+    public Set<String> snapshotSlotIds() {
+        String db = database();
+        List<String> tables = existingStateTables(db);
+        if (tables.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> result = new HashSet<>();
+        for (StateSlotTableRow row : mapper.listSnapshotSlotTables(db, tables)) {
+            if (row.getSlotId() != null && !row.getSlotId().isBlank()) {
+                result.add(row.getSlotId());
+            }
+        }
+        return Set.copyOf(result);
+    }
+
+    private List<String> existingStateTables(String db) {
+        List<String> tables = new ArrayList<>();
+        for (StateTableRow row : mapper.listExistingTables(db)) {
+            String table = row.getTableName();
+            /*
+             * 表名虽然来自 information_schema，仍然过一遍白名单。
+             * 动态 SQL 的闸门只此一处（见类注释），将来若有人把别的来源接进来，
+             * 这一行是唯一还能拦住它的地方 —— 少了它，拼进 SQL 的就成了调用方给的串。
+             */
+            if (table != null && SAFE_TABLE.matcher(table).matches()) {
+                tables.add(table);
+            }
+        }
+        return tables;
     }
 
     /**
