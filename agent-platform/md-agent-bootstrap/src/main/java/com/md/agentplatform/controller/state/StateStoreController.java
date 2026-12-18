@@ -105,8 +105,10 @@ public class StateStoreController {
     public Mono<List<AgentStateViews.Message>> messages(
             @RequestParam("table") String table,
             @RequestParam("slotId") String slotId,
-            @RequestParam(value = "limit", defaultValue = "200") int limit) {
-        return blocking(() -> service.messages(table, slotId, limit));
+            @RequestParam(value = "limit", defaultValue = "200") int limit,
+            @RequestParam(value = "offset", defaultValue = "0") int offset,
+            @RequestParam(value = "before", required = false) String before) {
+        return blocking(() -> service.messages(table, slotId, limit, offset, before));
     }
 
     /**

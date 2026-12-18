@@ -385,6 +385,15 @@ public class AgentStateAdminService {
      * 比当成服务端故障更准确 —— 页面拿到的文案也会是"解析失败"而不是"服务器错误"。
      */
     public List<AgentStateViews.Message> messages(String table, String slotId, int limit) {
+        return messages(table, slotId, limit, 0, null);
+    }
+
+    public List<AgentStateViews.Message> messages(
+            String table,
+            String slotId,
+            int limit,
+            int offset,
+            String beforeMessageId) {
         String db = requireTable(table);
         requireSlot(slotId);
 
@@ -402,10 +411,19 @@ public class AgentStateAdminService {
                 // context 缺失或不是数组：当成"这个会话还没有消息"，不是错误。
                 return List.of();
             }
-            int from = Math.max(0, context.size() - cap);
+            int endExclusive = Math.max(0, context.size() - Math.max(0, offset));
+            if (beforeMessageId != null && !beforeMessageId.isBlank()) {
+                for (int i = 0; i < context.size(); i++) {
+                    if (beforeMessageId.equals(context.get(i).path("id").asText(""))) {
+                        endExclusive = i;
+                        break;
+                    }
+                }
+            }
+            int from = Math.max(0, endExclusive - cap);
             List<JsonNode> selected = new ArrayList<>();
             List<String> messageIds = new ArrayList<>();
-            for (int i = from; i < context.size(); i++) {
+            for (int i = from; i < endExclusive; i++) {
                 JsonNode node = context.get(i);
                 selected.add(node);
                 String messageId = node.path("id").asText("");

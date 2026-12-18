@@ -435,6 +435,25 @@ class AgentStateAdminServiceTest {
         assertEquals("第三条", messages.get(1).text());
     }
 
+    @Test
+    void 会话回放支持游标向前加载() {
+        when(mapper.countTable("md_agent_state", "t")).thenReturn(1);
+        when(mapper.selectStateData("md_agent_state", "t", "u:s", "agent_state", 0))
+                .thenReturn("{\"context\":["
+                        + "{\"id\":\"m1\",\"role\":\"USER\",\"content\":[{\"type\":\"text\",\"text\":\"第一条\"}]},"
+                        + "{\"id\":\"m2\",\"role\":\"ASSISTANT\",\"content\":[{\"type\":\"text\",\"text\":\"第二条\"}]},"
+                        + "{\"id\":\"m3\",\"role\":\"USER\",\"content\":[{\"type\":\"text\",\"text\":\"第三条\"}]},"
+                        + "{\"id\":\"m4\",\"role\":\"ASSISTANT\",\"content\":[{\"type\":\"text\",\"text\":\"第四条\"}]}"
+                        + "]}");
+
+        List<AgentStateViews.Message> messages =
+                service.messages("t", "u:s", 2, 0, "m4");
+
+        assertEquals(2, messages.size());
+        assertEquals("第二条", messages.get(0).text());
+        assertEquals("第三条", messages.get(1).text());
+    }
+
     /** 没有 agent_state 槽位 = 这个会话没跑过或没开状态存储，页面要能区分它和"空会话"。 */
     @Test
     void 会话没有agent_state槽位时回404() {
