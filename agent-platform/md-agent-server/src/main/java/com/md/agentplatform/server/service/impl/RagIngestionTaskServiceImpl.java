@@ -111,9 +111,10 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         try {
             RagResourceStorage storage = storageProvider.getIfAvailable();
             mediaType = probeMediaType(uploadedFile, safeName);
+            String stagingName = stagingFileName(safeName);
             if (storage != null) {
                 String prefix = trimSlash(multimodalProperties.getTosPrefix());
-                String key = prefix + "/ingestion-staging/" + taskId + "/" + safeName;
+                String key = prefix + "/ingestion-staging/" + taskId + "/" + stagingName;
                 storage.put(uploadedFile, key, mediaType, fileName);
                 sourceKind = "TOS";
                 sourceRef = key;
@@ -421,7 +422,7 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
                 .toAbsolutePath()
                 .normalize()
                 .resolve(taskId)
-                .resolve(safeFileName(fileName));
+                .resolve(stagingFileName(fileName));
     }
 
     private RagResourceStorage storage() {
@@ -519,6 +520,20 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
             return "document.txt";
         }
         return safe.length() <= 180 ? safe : safe.substring(safe.length() - 180);
+    }
+
+    /**
+     * 本地暂存和对象存储的内部路径只使用 ASCII 文件名，避免容器 POSIX locale
+     * 无法编码中文路径；原始文件名仍保存在任务展示字段和文档标题中。
+     */
+    private static String stagingFileName(String fileName) {
+        String extension = RagTextUtils.extension(fileName).replaceAll("[^a-z0-9]", "");
+        if (extension.isBlank()) {
+            extension = "bin";
+        } else if (extension.length() > 16) {
+            extension = extension.substring(0, 16);
+        }
+        return "source." + extension;
     }
 
     private static String probeMediaType(Path path, String fileName) {

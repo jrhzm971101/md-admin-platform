@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -46,11 +47,14 @@ class RagIngestionTaskServiceImplTest {
         List<RagIngestionTaskStatus> stages = new ArrayList<>();
         when(ingestion.ingestPath(
                 any(Path.class),
-                eq("async.txt"),
+                eq("异步文档.txt"),
                 eq("user-1"),
                 eq("张三"),
                 any(RagIngestionProgress.class)))
                 .thenAnswer(invocation -> {
+                    Path stagingPath = invocation.getArgument(0);
+                    assertEquals("source.txt", stagingPath.getFileName().toString());
+                    assertFalse(stagingPath.toString().contains("异步文档"));
                     RagIngestionProgress progress = invocation.getArgument(4);
                     for (RagIngestionTaskStatus stage : List.of(
                             RagIngestionTaskStatus.PARSING,
@@ -61,7 +65,7 @@ class RagIngestionTaskServiceImplTest {
                         progress.stage(stage, "stage-" + stage.name());
                     }
                     return new RagIngestionResult(
-                            true, "doc-1", "async.txt", 3, "入库成功");
+                            true, "doc-1", "异步文档.txt", 3, "入库成功");
                 });
         @SuppressWarnings("unchecked")
         ObjectProvider<RagResourceStorage> storageProvider = mock(ObjectProvider.class);
@@ -81,11 +85,12 @@ class RagIngestionTaskServiceImplTest {
                     new RagMultimodalProperties(),
                     ingestion,
                     executor);
-            Path uploaded = Files.writeString(tempDir.resolve("source.txt"), "异步文档");
+            Path uploaded = Files.writeString(tempDir.resolve("source-input.txt"), "异步文档");
 
             RagIngestionTaskView task =
-                    service.enqueueUpload(uploaded, "async.txt", "user-1", "张三");
+                    service.enqueueUpload(uploaded, "异步文档.txt", "user-1", "张三");
             assertEquals(RagIngestionTaskStatus.QUEUED, task.status());
+            assertEquals("异步文档.txt", task.sourceName());
 
             RagIngestionTaskView finished = awaitTerminal(service, task.taskId());
             assertEquals(RagIngestionTaskStatus.SUCCEEDED, finished.status());
@@ -96,8 +101,13 @@ class RagIngestionTaskServiceImplTest {
                     RagIngestionTaskStatus.ANALYZING_MEDIA,
                     RagIngestionTaskStatus.EMBEDDING,
                     RagIngestionTaskStatus.INDEXING));
-            assertTrue(Files.notExists(
-                    tempDir.resolve("staging").resolve(task.taskId()).resolve("async.txt")));
+            Path stagingFile =
+                    tempDir.resolve("staging").resolve(task.taskId()).resolve("source.txt");
+            long cleanupDeadline = System.currentTimeMillis() + 2_000;
+            while (Files.exists(stagingFile) && System.currentTimeMillis() < cleanupDeadline) {
+                Thread.sleep(20);
+            }
+            assertTrue(Files.notExists(stagingFile));
         } finally {
             executor.shutdown();
         }
