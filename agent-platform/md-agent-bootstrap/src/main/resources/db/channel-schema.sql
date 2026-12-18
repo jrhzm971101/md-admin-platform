@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS `md_channel`
     `channel_id`        VARCHAR(128) NOT NULL COMMENT '渠道唯一名（运行时注册键，也是页面主键）',
     `channel_type`      VARCHAR(32)  NOT NULL COMMENT 'wecom | feishu，决定用哪个适配器工厂装配',
     `display_name`      VARCHAR(128) NOT NULL COMMENT '展示名。必填：页面列表首列取它，channel_id 降为次要素引；不参与装配、不参与唯一键',
-    `description`       VARCHAR(1024)         DEFAULT NULL COMMENT '用途说明，仅控制面用，不进装配',
+    `description`       VARCHAR(1024)         DEFAULT NULL COMMENT '下游机器人及用途说明，供页面和 Agent 选择渠道时读取，不参与装配',
     `owner_id`          VARCHAR(64)           DEFAULT NULL COMMENT '归属人（对齐官方 ChannelConfigEntry.ownerId）',
     `default_agent_id`  VARCHAR(128)          DEFAULT NULL COMMENT '兜底 agent；NULL = 用网关主 agent',
     `dm_scope`          VARCHAR(32)           DEFAULT NULL COMMENT '单聊会话键范围；NULL = 官方默认 MAIN',

@@ -19,7 +19,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -396,6 +398,184 @@ public class ChannelRuntime {
     /** 当前运行中的渠道数（健康检查用）。 */
     public int runningCount() {
         return live.size();
+    }
+
+    /**
+     * 当前已装配的渠道 ID，按类型过滤（type 为空表示全部），供工具解析默认目标。
+     *
+     * <p>这里不额外过滤 {@link ChannelAdapter#isAlive()}：连接短暂抖动时适配器仍然存在，
+     * 后续主动发送可以由适配器等待重连；只有适配器根本未装配时才算“未运行”。
+     */
+    public List<String> liveChannelIds(String channelType) {
+        String expected = channelType == null || channelType.isBlank()
+                ? null : channelType.trim();
+        return live.values().stream()
+                .map(LiveChannel::adapter)
+                .filter(java.util.Objects::nonNull)
+                .filter(adapter -> expected == null || expected.equals(adapter.channelType()))
+                .map(ChannelAdapter::channelId)
+                .filter(java.util.Objects::nonNull)
+                .sorted()
+                .toList();
+    }
+
+    /**
+     * 查询当前可供 Agent 主动发送的安全渠道清单。
+     *
+     * <p>只返回已启用、已装配、具备主动发送能力且至少支持一种主动消息类型的渠道；
+     * 短暂断连的渠道会保留并标记为 {@link AgentChannelView#AVAILABILITY_RECONNECTING}，
+     * 发送时由适配器等待重连。凭据和绑定规则不会进入返回值。
+     *
+     * @param channelType 可选类型过滤，如 {@code wecom-bot}
+     * @param keyword     可选关键字，匹配 channelId、displayName、description、channelType
+     */
+    public List<AgentChannelView> listOutboundChannels(String channelType, String keyword) {
+        String expectedType = trimToNull(channelType);
+        String query = trimToNull(keyword);
+        List<AgentChannelView> result = new ArrayList<>();
+        for (ChannelDefinitionBundle bundle : store.loadAllChannelBundles()) {
+            ChannelEntity channel = bundle == null ? null : bundle.channel();
+            if (channel == null || !isEnabled(channel)) {
+                continue;
+            }
+            String id = trimToNull(channel.getChannelId());
+            String type = trimToNull(channel.getChannelType());
+            if (id == null || type == null) {
+                continue;
+            }
+            if (expectedType != null && !expectedType.equalsIgnoreCase(type)) {
+                continue;
+            }
+            LiveChannel liveChannel = live.get(id);
+            if (liveChannel == null || !(liveChannel.adapter() instanceof OutboundChannel outbound)) {
+                continue;
+            }
+            List<String> supported = new ArrayList<>();
+            if (outbound.supports(OutboundMessage.MSG_TYPE_MARKDOWN)) {
+                supported.add(OutboundMessage.MSG_TYPE_MARKDOWN);
+            }
+            if (outbound.supports(OutboundMessage.MSG_TYPE_TEXT)) {
+                supported.add(OutboundMessage.MSG_TYPE_TEXT);
+            }
+            if (supported.isEmpty()) {
+                continue;
+            }
+
+            String displayName = trimToNull(channel.getDisplayName());
+            if (displayName == null) {
+                displayName = id;
+            }
+            String description = channel.getDescription() == null ? "" : channel.getDescription().trim();
+            ChannelTypeDescriptor descriptor = registry.find(type)
+                    .map(ChannelAdapterFactory::descriptor).orElse(null);
+            String typeLabel = descriptor == null ? type : descriptor.label();
+            if (!matchesKeyword(query, id, displayName, description, type, typeLabel)) {
+                continue;
+            }
+            String availability = liveChannel.adapter().isAlive()
+                    ? AgentChannelView.AVAILABILITY_READY
+                    : AgentChannelView.AVAILABILITY_RECONNECTING;
+            result.add(new AgentChannelView(
+                    id, displayName, description, type, typeLabel, availability, supported));
+        }
+        result.sort(Comparator
+                .comparing(AgentChannelView::displayName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(AgentChannelView::channelId));
+        return List.copyOf(result);
+    }
+
+    private static boolean matchesKeyword(String query, String... values) {
+        if (query == null) {
+            return true;
+        }
+        String needle = query.toLowerCase(Locale.ROOT);
+        for (String value : values) {
+            if (value != null && value.toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /**
+     * 按 channelId 主动发送消息。
+     *
+     * <p>渠道生命周期和类型能力由运行时统一判断，短暂断线的等待与重连策略由具体适配器负责；
+     * 不存在/停用/未运行/不支持主动发送都返回明确的 {@link ChannelSendResult}，工具层不再猜测
+     * “没抛异常就是成功”。
+     */
+    public ChannelSendResult sendMessage(String channelId, OutboundMessage message) {
+        long start = System.currentTimeMillis();
+        String id = channelId == null ? "" : channelId.trim();
+        if (message == null) {
+            return ChannelSendResult.failure(
+                    id, null, null, null, null,
+                    ChannelSendResult.ERROR_INVALID_ARGUMENT, "message 不能为空",
+                    System.currentTimeMillis() - start);
+        }
+        String msgType = message.msgType();
+        String chatId = message.chatId();
+        String chatType = message.chatType();
+        if (id.isEmpty()) {
+            return ChannelSendResult.failure(
+                    id, null, chatId, chatType, msgType,
+                    ChannelSendResult.ERROR_INVALID_ARGUMENT, "channelId 不能为空",
+                    System.currentTimeMillis() - start);
+        }
+
+        ChannelDefinitionBundle bundle = store.loadChannelBundle(id);
+        if (bundle == null || bundle.channel() == null) {
+            return ChannelSendResult.failure(
+                    id, null, chatId, chatType, msgType,
+                    ChannelSendResult.ERROR_CHANNEL_NOT_FOUND, "渠道不存在: " + id,
+                    System.currentTimeMillis() - start);
+        }
+        ChannelEntity channel = bundle.channel();
+        String channelType = channel.getChannelType();
+        if (!isEnabled(channel)) {
+            return ChannelSendResult.failure(
+                    id, channelType, chatId, chatType, msgType,
+                    ChannelSendResult.ERROR_CHANNEL_DISABLED, "渠道未启用: " + id,
+                    System.currentTimeMillis() - start);
+        }
+        LiveChannel liveChannel = live.get(id);
+        if (liveChannel == null || liveChannel.adapter() == null) {
+            String error = errors.get(id);
+            return ChannelSendResult.failure(
+                    id, channelType, chatId, chatType, msgType,
+                    ChannelSendResult.ERROR_CHANNEL_NOT_RUNNING,
+                    "渠道未运行" + (error == null || error.isBlank() ? "" : ": " + error),
+                    System.currentTimeMillis() - start);
+        }
+        ChannelAdapter adapter = liveChannel.adapter();
+        if (!(adapter instanceof OutboundChannel outbound)) {
+            return ChannelSendResult.failure(
+                    id, channelType, chatId, chatType, msgType,
+                    ChannelSendResult.ERROR_OUTBOUND_UNSUPPORTED, "该渠道类型不支持主动发送",
+                    System.currentTimeMillis() - start);
+        }
+        if (!outbound.supports(msgType)) {
+            return ChannelSendResult.failure(
+                    id, channelType, chatId, chatType, msgType,
+                    ChannelSendResult.ERROR_MSG_TYPE_UNSUPPORTED,
+                    "该渠道不支持消息类型: " + msgType,
+                    System.currentTimeMillis() - start);
+        }
+        ChannelSendResult result = outbound.send(message);
+        return result == null
+                ? ChannelSendResult.failure(
+                        id, channelType, chatId, chatType, msgType,
+                        ChannelSendResult.ERROR_SEND_FAILED, "渠道未返回发送结果",
+                        System.currentTimeMillis() - start)
+                : result;
     }
 
     private void fail(String channelId, String reason) {

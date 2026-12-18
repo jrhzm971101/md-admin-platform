@@ -4,7 +4,10 @@ package com.md.agentplatform.server.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -25,7 +28,7 @@ import java.util.Set;
  *       api-url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send
  *       timeout-ms: 10000
  *       endpoints:
- *         # 值可以是 webhook key，也可以是完整 URL（完整 URL 按原样使用）
+ *         # 值可以是 webhook key，也可以是完整 URL
  *         default: 96e90e39-47e5-4919-9cf6-f397b9c59abe
  *         git-report: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
  * </pre>
@@ -53,13 +56,13 @@ public class WeComWebhookProperties {
     /**
      * 解析可直接 POST 的 webhook 地址。
      *
-     * @param endpoint 登记表里的名字；也允许直接传完整 URL；为空取 {@link #DEFAULT_ENDPOINT}
-     * @return 完整 URL；名字不存在或未配置 key 时返回 {@code null}
+     * @param endpoint 登记表里的名字；也允许传与已配置 endpoint 同主机的完整 URL；为空取 {@link #DEFAULT_ENDPOINT}
+     * @return 完整 URL；名字不存在、未配置 key 或 URL 主机不在白名单时返回 {@code null}
      */
     public String resolveUrl(String endpoint) {
         String name = (endpoint == null || endpoint.isBlank()) ? DEFAULT_ENDPOINT : endpoint.trim();
         if (isHttpUrl(name)) {
-            return name;
+            return isAllowedUrl(name) ? name : null;
         }
         String spec = endpoints.get(name);
         if (spec == null || spec.isBlank()) {
@@ -67,7 +70,7 @@ public class WeComWebhookProperties {
         }
         String trimmed = spec.trim();
         if (isHttpUrl(trimmed)) {
-            return trimmed;
+            return isAllowedUrl(trimmed) ? trimmed : null;
         }
         return trimTrailingSlash(apiUrl) + "?key=" + trimmed;
     }
@@ -79,6 +82,65 @@ public class WeComWebhookProperties {
 
     private static boolean isHttpUrl(String value) {
         return value.startsWith("http://") || value.startsWith("https://");
+    }
+
+    /**
+     * 允许直接传 URL，但只允许与 api-url 或已登记 endpoint 同协议、主机、端口和接口路径，
+     * 避免模型通过 endpoint 参数把 webhook 正文和 key 发到任意外部主机、其他接口或降级到 HTTP。
+     */
+    private boolean isAllowedUrl(String value) {
+        try {
+            URI uri = URI.create(value);
+            if (uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
+                return false;
+            }
+            String candidateEndpoint = normalizedEndpoint(uri);
+            if (candidateEndpoint == null) {
+                return false;
+            }
+            Set<String> allowedEndpoints = new LinkedHashSet<>();
+            addEndpoint(allowedEndpoints, apiUrl);
+            for (String spec : endpoints.values()) {
+                if (spec != null && isHttpUrl(spec.trim())) {
+                    addEndpoint(allowedEndpoints, spec.trim());
+                }
+            }
+            return allowedEndpoints.contains(candidateEndpoint);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static void addEndpoint(Set<String> endpoints, String url) {
+        try {
+            String endpoint = normalizedEndpoint(URI.create(url));
+            if (endpoint != null) {
+                endpoints.add(endpoint);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // 配置本身不是合法 URL 时忽略，不扩大白名单。
+        }
+    }
+
+    private static String normalizedEndpoint(URI uri) {
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) {
+            return null;
+        }
+        String normalizedScheme = scheme.toLowerCase(Locale.ROOT);
+        if (!"http".equals(normalizedScheme) && !"https".equals(normalizedScheme)) {
+            return null;
+        }
+        int port = uri.getPort();
+        if (port == -1) {
+            port = "https".equals(normalizedScheme) ? 443 : 80;
+        }
+        String path = uri.getRawPath();
+        if (path == null || path.isEmpty()) {
+            path = "/";
+        }
+        return normalizedScheme + "://" + host.toLowerCase(Locale.ROOT) + ":" + port + path;
     }
 
     private static String trimTrailingSlash(String url) {

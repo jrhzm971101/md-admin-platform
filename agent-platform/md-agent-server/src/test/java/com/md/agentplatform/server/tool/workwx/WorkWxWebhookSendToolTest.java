@@ -1,7 +1,5 @@
 package com.md.agentplatform.server.tool.workwx;
 
-import com.md.agentplatform.model.alert.request.Text;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.config.WeComWebhookProperties;
@@ -10,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.web.client.RestTemplate;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 企微群机器人 Webhook 工具测试 —— 覆盖最容易出错的三处纯逻辑：
@@ -203,10 +204,51 @@ class WorkWxWebhookSendToolTest {
 
         assertEquals("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc",
                 props.resolveUrl("git-report"), "值本身是完整 URL 时按原样使用");
-        assertEquals("https://example.com/hook?key=x", props.resolveUrl("https://example.com/hook?key=x"),
-                "也允许直接传 URL 当 endpoint");
+        assertEquals("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=direct",
+                props.resolveUrl("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=direct"),
+                "直接传 URL 只允许与已配置 webhook 同主机");
+        assertNull(props.resolveUrl("https://example.com/hook?key=x"),
+                "任意第三方主机必须被拒绝，避免 SSRF / key 泄露");
+        assertNull(props.resolveUrl("http://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=direct"),
+                "不能通过 HTTP 降级绕过 HTTPS 配置");
+        assertNull(props.resolveUrl("https://qyapi.weixin.qq.com:8443/cgi-bin/webhook/send?key=direct"),
+                "不能通过同主机不同端口访问其他服务");
+        assertNull(props.resolveUrl("https://qyapi.weixin.qq.com/cgi-bin/other?key=direct"),
+                "不能调用同主机上的其他接口");
         assertNull(props.resolveUrl("not-configured"), "未登记的名字返回 null，由工具报错提示");
         assertNull(new WeComWebhookProperties().resolveUrl(null), "未配置时不静默拼出空 key");
+    }
+
+    @Test
+    void oversizedContentFailsBeforeHttpCall() {
+        WeComWebhookProperties props = new WeComWebhookProperties();
+        props.getEndpoints().put("default", "test-key");
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        WorkWxWebhookSendTool tool = new WorkWxWebhookSendTool(props, restTemplate);
+
+        JsonNode result = JsonUtil.parse(tool.send(
+                "x".repeat(2049), "text", "default", null, null, null));
+
+        assertFalse(result.path("success").asBoolean());
+        assertTrue(result.path("errmsg").asText().contains("超过上限"));
+        verifyNoInteractions(restTemplate);
+    }
+
+    @Test
+    void contentLimitsFollowMessageType() {
+        assertEquals(2048, WorkWxWebhookSendTool.maxContentBytes("text"));
+        assertEquals(4096, WorkWxWebhookSendTool.maxContentBytes("markdown"));
+        assertEquals(4096, WorkWxWebhookSendTool.maxContentBytes("markdown_v2"));
+    }
+
+    @Test
+    void endpointDisplayAndNetworkErrorsDoNotExposeWebhookKey() {
+        assertEquals("https://qyapi.weixin.qq.com/cgi-bin/webhook/send",
+                WorkWxWebhookSendTool.displayEndpoint(
+                        "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret"));
+        assertEquals("default", WorkWxWebhookSendTool.displayEndpoint("default"));
+        assertEquals("I/O error: key=***&x=1",
+                WorkWxWebhookSendTool.redactSecrets("I/O error: key=secret&x=1"));
     }
 
     // ==================== 配置绑定 ====================

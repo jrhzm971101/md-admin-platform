@@ -51,6 +51,10 @@ public class ChannelEntity implements GovernedRow {
     /** 展示名；空则页面直接显示 channel_id。 */
     private String displayName;
 
+    /**
+     * 下游描述：说明该渠道对应哪个机器人以及适用场景，供管理页面和 Agent 选择渠道时读取。
+     * 不参与渠道装配。
+     */
     private String description;
 
     /** 归属人，对齐官方 {@code ChannelConfigEntry.ownerId}。 */

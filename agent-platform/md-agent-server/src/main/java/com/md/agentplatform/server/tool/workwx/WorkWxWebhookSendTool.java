@@ -1,7 +1,5 @@
 package com.md.agentplatform.server.tool.workwx;
 
-import com.md.agentplatform.model.alert.request.Text;
-
 import com.md.agentplatform.server.agent.PlatformTool;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -9,7 +7,6 @@ import com.md.agentplatform.server.config.WeComWebhookProperties;
 import com.md.agentplatform.server.util.JsonUtil;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,9 +17,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,8 +61,9 @@ public class WorkWxWebhookSendTool {
     /** markdown_v2 消息类型：语法更全，但不支持 @。 */
     static final String MSGTYPE_MARKDOWN_V2 = "markdown_v2";
 
-    /** 企微单条消息内容上限（字节），超过会被截断。 */
-    private static final int MAX_CONTENT_BYTES = 4096;
+    /** 企微单条消息内容上限（字节）。 */
+    static final int MAX_TEXT_BYTES = 2048;
+    static final int MAX_MARKDOWN_BYTES = 4096;
 
     /** @所有人 在 text 消息 mentioned_list 里的写法。 */
     private static final String MENTION_ALL = "@all";
@@ -71,17 +71,24 @@ public class WorkWxWebhookSendTool {
     /** @所有人 在 markdown 正文里的写法。 */
     private static final String MENTION_ALL_INLINE = "<@all>";
 
-    private RestTemplate restTemplate;
+    private final WeComWebhookProperties properties;
+    private final RestTemplate restTemplate;
 
     @Autowired
-    private WeComWebhookProperties properties;
+    public WorkWxWebhookSendTool(WeComWebhookProperties properties) {
+        this(properties, createRestTemplate(properties));
+    }
 
-    @PostConstruct
-    void init() {
+    WorkWxWebhookSendTool(WeComWebhookProperties properties, RestTemplate restTemplate) {
+        this.properties = properties;
+        this.restTemplate = restTemplate;
+    }
+
+    private static RestTemplate createRestTemplate(WeComWebhookProperties properties) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(properties.getTimeoutMs());
         factory.setReadTimeout(properties.getTimeoutMs());
-        this.restTemplate = new RestTemplate(factory);
+        return new RestTemplate(factory);
     }
 
     @Tool(
@@ -93,11 +100,13 @@ public class WorkWxWebhookSendTool {
                     这是唯一能 @ 到人的推送方式（智能机器人 workwx-send-msg 不支持 @，不要用它做提醒）。
 
                     参数说明:
-                    - content: 消息内容（必填）。msgtype=markdown 时按企微 markdown 语法书写
+                    - content: 消息内容（必填）。text 最多 2048 字节，markdown / markdown_v2 最多 4096 字节。
+                      msgtype=markdown 时按企微 markdown 语法书写
                       （支持 ## 标题、**加粗**、> 引用、- 列表、[文字](url)、表格、<font color="comment|info|warning">彩色</font>）
                     - msgtype: 消息类型（选填，默认 markdown），可选 text / markdown / markdown_v2
                     - endpoint: 目标群（选填，默认 default）。取值见 workwx-registry 技能的群登记表：
-                      可以是登记表里的群名（如 default，由配置解析），也可以直接传完整 webhook 地址
+                      优先传登记表里的群名；如传完整 URL，协议、主机、端口和接口路径必须与已配置
+                      webhook 相同，不能指向任意地址
                     - mentionedUserIds: 要 @ 的成员 userid，多个用逗号分隔（选填，建议用 text 消息）
                     - mentionedMobiles: 要 @ 的成员手机号，多个用逗号分隔（选填，建议用 text 消息）
                     - mentionAll: 是否 @所有人（选填，默认 false）
@@ -114,7 +123,7 @@ public class WorkWxWebhookSendTool {
     public String send(
             @ToolParam(name = "content", description = "要发送的消息内容；msgtype=markdown 时为企微 markdown 文本") String content,
             @ToolParam(name = "msgtype", description = "消息类型，可选 text / markdown / markdown_v2，默认 markdown") String msgtype,
-            @ToolParam(name = "endpoint", description = "目标群名（见 workwx-registry 技能的群登记表）或完整 webhook 地址，默认 default") String endpoint,
+            @ToolParam(name = "endpoint", description = "目标群名（见 workwx-registry 技能的群登记表），或与已配置 webhook 同协议、主机、端口、接口路径的完整 URL；默认 default") String endpoint,
             @ToolParam(name = "mentionedUserIds", description = "要 @ 的成员 userid，多个用逗号分隔（text 消息生效）") String mentionedUserIds,
             @ToolParam(name = "mentionedMobiles", description = "要 @ 的成员手机号，多个用逗号分隔（text 消息生效）") String mentionedMobiles,
             @ToolParam(name = "mentionAll", description = "是否 @所有人，默认 false") Boolean mentionAll
@@ -123,18 +132,20 @@ public class WorkWxWebhookSendTool {
         String type = normalizeMsgtype(msgtype);
         String endpointName = (endpoint == null || endpoint.isBlank())
                 ? WeComWebhookProperties.DEFAULT_ENDPOINT : endpoint.trim();
+        String displayEndpoint = displayEndpoint(endpointName);
 
         if (content == null || content.isBlank()) {
-            return result(false, -1, "参数缺失: content 必填", endpointName, type,
+            return result(false, -1, "参数缺失: content 必填", displayEndpoint, type,
                     List.of(), null, null, 0, "", System.currentTimeMillis() - t0);
         }
 
         String url = properties.resolveUrl(endpointName);
         if (url == null) {
             return result(false, -1,
-                    "配置缺失: endpoint=" + endpointName + " 未配置 webhook 地址",
-                    endpointName, type, List.of(), null, null, 0,
-                    "请配置 agent-platform.messaging.wecom-webhook.endpoints；已登记: "
+                    "配置缺失或 endpoint 不被允许: " + displayEndpoint,
+                    displayEndpoint, type, List.of(), null, null, 0,
+                    "请先配置 agent-platform.messaging.wecom-webhook.endpoints；"
+                            + "也允许与已配置 webhook 同协议、主机、端口、接口路径的 URL。已登记: "
                             + properties.endpointNames(),
                     System.currentTimeMillis() - t0);
         }
@@ -164,9 +175,14 @@ public class WorkWxWebhookSendTool {
         }
 
         int contentBytes = body.getBytes(StandardCharsets.UTF_8).length;
-        if (contentBytes > MAX_CONTENT_BYTES) {
-            warnings.add("正文 " + contentBytes + " 字节，超过企微上限 " + MAX_CONTENT_BYTES
-                    + " 字节，可能被截断");
+        int maxBytes = maxContentBytes(type);
+        if (contentBytes > maxBytes) {
+            return result(false, -1,
+                    "content 超过上限：当前 " + contentBytes + " 字节，"
+                            + type + " 消息上限 " + maxBytes + " 字节",
+                    displayEndpoint, type, mentions, null, warnings, contentBytes,
+                    "请缩短内容后再发送，避免企微截断或返回参数错误",
+                    System.currentTimeMillis() - t0);
         }
 
         ObjectNode payload = buildPayload(type, body, userIds, mobiles, all);
@@ -178,13 +194,20 @@ public class WorkWxWebhookSendTool {
                     url, new HttpEntity<>(JsonUtil.stringify(payload), headers), String.class);
             responseBody = response.getBody();
         } catch (ResourceAccessException e) {
-            return result(false, -1, "网络异常: " + e.getMessage(), endpointName, type,
+            return result(false, -1, "网络异常: " + redactSecrets(e.getMessage()),
+                    displayEndpoint, type,
                     mentions, null, warnings, contentBytes,
                     "请检查服务器到 qyapi.weixin.qq.com 的网络连通性", System.currentTimeMillis() - t0);
         } catch (HttpStatusCodeException e) {
             return result(false, e.getStatusCode().value(),
-                    "HTTP " + e.getStatusCode().value(), endpointName, type,
-                    mentions, null, warnings, contentBytes, e.getResponseBodyAsString(),
+                    "HTTP " + e.getStatusCode().value(), displayEndpoint, type,
+                    mentions, null, warnings, contentBytes,
+                    redactSecrets(e.getResponseBodyAsString()),
+                    System.currentTimeMillis() - t0);
+        } catch (RestClientException e) {
+            return result(false, -1, "请求异常: " + redactSecrets(e.getMessage()),
+                    displayEndpoint, type, mentions, null, warnings, contentBytes,
+                    "请检查 webhook 地址与服务器网络配置",
                     System.currentTimeMillis() - t0);
         }
 
@@ -196,13 +219,13 @@ public class WorkWxWebhookSendTool {
                 errcode = parsed.path("errcode").asInt(-1);
                 errmsg = parsed.path("errmsg").asText("");
             } catch (RuntimeException e) {
-                logger.warn("[WxWebhook] 响应体解析失败: {}", responseBody);
+                logger.warn("[WxWebhook] 响应体解析失败 bytes={}", responseBody.length());
             }
         }
         boolean success = errcode == 0;
-        logger.info("[WxWebhook] 推送完成 success={} endpoint={} msgtype={} errcode={} mentions={} 耗时:{}ms",
-                success, endpointName, type, errcode, mentions, System.currentTimeMillis() - t0);
-        return result(success, errcode, errmsg, endpointName, type, mentions, null, warnings,
+        logger.info("[WxWebhook] 推送完成 success={} endpoint={} msgtype={} errcode={} mentionCount={} 耗时:{}ms",
+                success, displayEndpoint, type, errcode, mentions.size(), System.currentTimeMillis() - t0);
+        return result(success, errcode, errmsg, displayEndpoint, type, mentions, null, warnings,
                 contentBytes, success ? "" : describeError(errcode),
                 System.currentTimeMillis() - t0);
     }
@@ -221,6 +244,35 @@ public class WorkWxWebhookSendTool {
             case "markdown_v2", "md_v2" -> MSGTYPE_MARKDOWN_V2;
             default -> value;
         };
+    }
+
+    static int maxContentBytes(String msgtype) {
+        return MSGTYPE_TEXT.equals(msgtype) ? MAX_TEXT_BYTES : MAX_MARKDOWN_BYTES;
+    }
+
+    /** endpoint 若是完整 URL，展示时去掉 query，避免 webhook key 进入日志和模型上下文。 */
+    static String displayEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.isBlank()) {
+            return "";
+        }
+        String value = endpoint.trim();
+        if (!value.startsWith("http://") && !value.startsWith("https://")) {
+            return value;
+        }
+        try {
+            URI uri = URI.create(value);
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            return uri.getScheme() + "://" + uri.getRawAuthority() + path;
+        } catch (IllegalArgumentException e) {
+            return "webhook-url";
+        }
+    }
+
+    static String redactSecrets(String message) {
+        if (message == null) {
+            return "";
+        }
+        return message.replaceAll("(?i)(key=)[^&\\s]+", "$1***");
     }
 
     /**
