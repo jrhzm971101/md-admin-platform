@@ -12,6 +12,7 @@ import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -39,7 +40,11 @@ public class WorkWxSendMsgTool {
 
     private final ChannelRuntime channelRuntime;
 
-    public WorkWxSendMsgTool(ChannelRuntime channelRuntime) {
+    /**
+     * ChannelRuntime 构造期会间接装配 AgentGatewayRuntime，而 AgentManager 扫描工具 Bean 时又会
+     * 创建本类；这里延迟解析运行时，避免工具发现阶段形成启动循环依赖。
+     */
+    public WorkWxSendMsgTool(@Lazy ChannelRuntime channelRuntime) {
         this.channelRuntime = channelRuntime;
     }
 
