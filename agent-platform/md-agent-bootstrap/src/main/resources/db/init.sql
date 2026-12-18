@@ -1614,4 +1614,44 @@ CREATE TABLE IF NOT EXISTS `md_chat_session_meta`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='对话会话标题与重命名来源';
 
+CREATE TABLE IF NOT EXISTS `md_chat_archive_turn`
+(
+    `turn_id`          VARCHAR(160) NOT NULL,
+    `agent_name`       VARCHAR(255) NOT NULL,
+    `owner_id`         VARCHAR(255) NOT NULL,
+    `session_id`       VARCHAR(255) NOT NULL,
+    `status`           VARCHAR(16)  NOT NULL,
+    `first_run_id`     VARCHAR(128) NOT NULL,
+    `latest_run_id`    VARCHAR(128) NOT NULL,
+    `created_at_ms`    BIGINT       NOT NULL,
+    `updated_at_ms`    BIGINT       NOT NULL,
+    PRIMARY KEY (`turn_id`),
+    KEY `idx_archive_turn_conversation`
+        (`agent_name`, `owner_id`, `session_id`, `created_at_ms`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='对话归档 Turn 状态';
+
+CREATE TABLE IF NOT EXISTS `md_chat_archive_message`
+(
+    `archive_id`          BIGINT       NOT NULL AUTO_INCREMENT,
+    `message_id`          VARCHAR(96)  NOT NULL,
+    `turn_id`             VARCHAR(160)          DEFAULT NULL,
+    `agent_name`          VARCHAR(255) NOT NULL,
+    `owner_id`            VARCHAR(255) NOT NULL,
+    `session_id`          VARCHAR(255) NOT NULL,
+    `role`                VARCHAR(16)  NOT NULL,
+    `kind`                VARCHAR(24)  NOT NULL,
+    `content`             MEDIUMTEXT   NOT NULL,
+    `content_format`      VARCHAR(16)  NOT NULL,
+    `run_id`              VARCHAR(128)          DEFAULT NULL,
+    `context_message_id`  VARCHAR(160)          DEFAULT NULL,
+    `created_at_ms`       BIGINT       NOT NULL,
+    PRIMARY KEY (`archive_id`),
+    UNIQUE KEY `uk_archive_message_id` (`message_id`),
+    KEY `idx_archive_message_conversation`
+        (`agent_name`, `owner_id`, `session_id`, `archive_id`),
+    KEY `idx_archive_message_turn` (`turn_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='用户可见对话的追加式消息归档';
+
 -- 初始化完成。

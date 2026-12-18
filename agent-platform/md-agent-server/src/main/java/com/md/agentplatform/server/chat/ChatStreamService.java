@@ -112,6 +112,10 @@ public class ChatStreamService {
     @Autowired(required = false)
     private ChatSessionTitleService sessionTitles;
 
+    /** 用户可见消息的追加式归档；与可压缩的 AgentState.context 分开。 */
+    @Autowired(required = false)
+    private ChatMessageArchiveService messageArchive;
+
     /**
      * 运行链路中间件：页面对话在发出 run 帧前先登记 trace，避免 HARNESS 沙箱初始化期间
      * 前端拿到 runId 后立即打开链路命中 404。required=false 保持服务层单测可 new。
@@ -610,6 +614,7 @@ public class ChatStreamService {
                     .put(AgentTraceRegistry.SOURCE_ATTR, source)
                     .build();
             ArtifactService artifacts = artifactService;
+            ChatMessageArchiveService archive = messageArchive;
             if (artifacts != null) {
                 ctx.put(ArtifactToolContext.class, new ArtifactToolContext(
                         agentId, agentId, userId, sessionId, turnId, runId));
@@ -618,6 +623,22 @@ public class ChatStreamService {
                         artifacts.bindMessage(turnId, runId, message.getId(), "USER");
                     }
                 }
+            }
+            if (archive != null
+                    && AgentTraceRun.SOURCE_CONSOLE.equals(source)
+                    && (inheritedTurnId == null || inheritedTurnId.isBlank())) {
+                Msg firstUser = msgs.stream()
+                        .filter(message -> message.getRole() == MsgRole.USER)
+                        .findFirst()
+                        .orElse(null);
+                archive.beginTurn(
+                        turnId,
+                        agentId,
+                        userId,
+                        sessionId,
+                        runId,
+                        firstUser == null ? "" : firstUser.getTextContent(),
+                        firstUser == null ? null : firstUser.getId());
             }
             if (runTraceMiddleware != null) {
                 var agent = agentManager.get(agentId);
@@ -652,13 +673,15 @@ public class ChatStreamService {
                             }
                         } else if (event instanceof ToolCallStartEvent tc) {
                             out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
-                                    ChatStreamEvent.TOOL_PHASE_START));
+                                    ChatStreamEvent.TOOL_PHASE_START, null,
+                                    toolKind(tc.getToolCallName())));
                         } else if (event instanceof ToolResultEndEvent te) {
                             out.add(ChatStreamEvent.tool(
                                     te.getToolCallId(),
                                     te.getToolCallName(),
                                     ChatStreamEvent.TOOL_PHASE_END,
-                                    te.getState() == null ? null : te.getState().name()));
+                                    te.getState() == null ? null : te.getState().name(),
+                                    toolKind(te.getToolCallName())));
                             emitArtifacts(artifacts, runId, emittedArtifacts, out::add);
                         } else if (event instanceof RequireUserConfirmEvent confirm) {
                             ApprovalMode approvalMode = approvalPolicyResolver == null
@@ -675,6 +698,9 @@ public class ChatStreamService {
                                     confirm.getReplyId(),
                                     confirm.getToolCalls());
                             status.set(ChatStreamEvent.STATUS_WAITING);
+                            if (archive != null) {
+                                archive.markWaiting(turnId, runId);
+                            }
                             out.add(ChatStreamEvent.confirm(
                                     pending.confirmationId(),
                                     pending.replyId(),
@@ -693,6 +719,19 @@ public class ChatStreamService {
                                     && result.getResult() != null) {
                                 String text = result.getResult().getTextContent();
                                 if (text != null && !text.isEmpty()) {
+                                    if (archive != null
+                                            && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
+                                        // 归档提交必须先于 final/done；失败时整轮进入 error，
+                                        // 不能出现“页面显示成功、刷新后没有回答”的分叉。
+                                        archive.completeTurn(
+                                                turnId,
+                                                agentId,
+                                                userId,
+                                                sessionId,
+                                                runId,
+                                                text,
+                                                result.getResult().getId());
+                                    }
                                     // OnAgent 的最终结果与中间 reasoning 文本语义不同：
                                     // 即使前面流过临时 delta，这里也明确切到 final，
                                     // 让前端只把最终结果作为正式结论展示。
@@ -705,11 +744,19 @@ public class ChatStreamService {
                     .onErrorResume(err -> {
                         if (executionCancelled(runId)) {
                             status.set(ChatStreamEvent.STATUS_CANCELLED);
+                            if (archive != null
+                                    && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
+                                archive.finishTurn(turnId, runId, "CANCELLED");
+                            }
                             log.info("[Chat] 用户取消导致执行异常收口 run={} err={}",
                                     runId, err.getClass().getSimpleName());
                             return Flux.empty();
                         }
                         status.set(ChatStreamEvent.STATUS_ERROR);
+                        if (archive != null
+                                && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
+                            archive.finishTurn(turnId, runId, "FAILED");
+                        }
                         String summary = err.getClass().getSimpleName()
                                 + (err.getMessage() == null ? "" : ": " + err.getMessage());
                         log.error("[Chat] 失败 run={} agent={} session={} err={}",
@@ -761,6 +808,20 @@ public class ChatStreamService {
                 consumer.accept(ChatStreamEvent.artifact(artifact));
             }
         }
+    }
+
+    /**
+     * Harness 的子 Agent 调度在框架里就是普通工具，但主页面应把它识别为关键节点，
+     * 只提示“开始/返回”，不能把工具结果正文直接渲染成答案。
+     */
+    private static String toolKind(String toolName) {
+        if ("agent_spawn".equals(toolName)
+                || "wait_async_results".equals(toolName)
+                || "task_output".equals(toolName)
+                || "task_list".equals(toolName)) {
+            return "subagent";
+        }
+        return null;
     }
 
     private String finalStatus(String runId, String current) {

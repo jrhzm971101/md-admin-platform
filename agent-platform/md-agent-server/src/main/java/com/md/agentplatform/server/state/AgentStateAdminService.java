@@ -491,6 +491,9 @@ public class AgentStateAdminService {
                     ? Map.of() : artifactService.turnIdsByMessageIds(messageIds);
             List<AgentStateViews.Message> messages = new ArrayList<>();
             for (JsonNode node : selected) {
+                if (isFrameworkSynthetic(node)) {
+                    continue;
+                }
                 String messageId = node.path("id").asText("");
                 messages.add(message(node, messageId, turnIds.getOrDefault(messageId, "")));
             }
@@ -530,6 +533,22 @@ public class AgentStateAdminService {
                 node.path("timestamp").asText(""),
                 messageId,
                 turnId);
+    }
+
+    /**
+     * 压缩摘要和框架 reminder 都是给模型的合成背景，不是用户发送的消息。
+     * 旧历史回放仍可能读到 context，因此这里按框架正式字段过滤，不能按正文关键字猜。
+     */
+    private static boolean isFrameworkSynthetic(JsonNode node) {
+        String name = node.path("name").asText("");
+        if ("__compaction_summary__".equals(name)) {
+            return true;
+        }
+        JsonNode metadata = node.path("metadata");
+        if (metadata.path("synthetic").asBoolean(false)) {
+            return true;
+        }
+        return metadata.has("context.covered_messages");
     }
 
     /**

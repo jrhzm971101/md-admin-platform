@@ -6,6 +6,7 @@ import com.md.agentplatform.model.session.response.SessionRunRow;
 import com.md.agentplatform.model.trace.response.AgentRunStatus;
 
 import com.md.agentplatform.server.state.AgentStateAdminService;
+import com.md.agentplatform.server.chat.ChatMessageArchiveService;
 import com.md.agentplatform.model.state.response.AgentStateViews;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,6 +65,9 @@ public class AgentSessionAdminService {
     /** 标题表尚未迁移时允许列表与对话继续工作，只是暂时没有自动名称。 */
     @Autowired(required = false)
     private ChatSessionTitleService titles;
+
+    @Autowired(required = false)
+    private ChatMessageArchiveService messageArchive;
 
     public AgentSessionAdminService(AgentSessionMapper mapper, AgentStateAdminService stateService) {
         this.mapper = mapper;
@@ -185,6 +189,19 @@ public class AgentSessionAdminService {
                     "会话标题表尚未初始化，请先执行 chat-session-title-schema-2026-12-18.sql");
         }
         return titles.rename(userId, sessionId, title);
+    }
+
+    /** 历史对话只读追加式归档；模型上下文压缩不会改变这里。 */
+    public List<AgentStateViews.Message> archivedMessages(
+            String agentName,
+            String userId,
+            String sessionId,
+            int limit,
+            String beforeMessageId) {
+        if (messageArchive == null) {
+            return List.of();
+        }
+        return messageArchive.messages(agentName, userId, sessionId, limit, beforeMessageId);
     }
 
     private record PreparedSession(

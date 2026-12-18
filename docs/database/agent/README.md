@@ -8,7 +8,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `init.sql` | 全新环境初始化：46 张业务表 + 运行时数据库 |
+| `init.sql` | 全新环境初始化：48 张业务表 + 运行时数据库 |
 | `runtime-execution-schema-2026-12-04.sql` | 既有库补建运行执行状态机与租约表；可重复执行 |
 | `runtime-confirmation-schema-2026-12-04.sql` | 既有库补建待审批工具调用工单表；可重复执行 |
 | `context-policy-config-upgrade-2026-12-04.sql` | 既有库补充上下文策略、辅助模型和简化记忆 Flush 字段；增量 DDL，不幂等 |
@@ -19,6 +19,7 @@
 | `analytics-schema-2026-12-09.sql` | 模型/工具用量事实、模型配额和平台审计；可重复执行 |
 | `chat-artifact-schema-2026-12-15.sql` | 对话输出文件元数据、Turn 消息绑定和主体额度，同时为确认工单补 `turn_id`；可重复执行 |
 | `chat-session-title-schema-2026-12-18.sql` | 对话会话的可读名称、异步生成状态和人工重命名来源；可重复执行 |
+| `chat-message-archive-schema-2026-12-18.sql` | 独立于可变 AgentState.context 的追加式用户/最终回答归档；可重复执行 |
 | `seed.example.sql` | 可选种子数据：默认模型 + 示例渠道（含占位符） |
 
 ## 初始化步骤
@@ -53,6 +54,7 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform \
 | 运营分析（4） | `md_model_call_fact` `md_tool_call_fact` `md_audit_log` `md_model_quota` |
 | 对话文件（3） | `md_chat_turn_message` `md_chat_artifact` `md_chat_artifact_quota` |
 | 会话标题（1） | `md_chat_session_meta` |
+| 对话归档（2） | `md_chat_archive_turn` `md_chat_archive_message` |
 
 ## 由框架自动建表
 

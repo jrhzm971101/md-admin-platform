@@ -140,17 +140,28 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
      * 页面要靠 id 才能把「结束了哪一个」对上号。
      */
     public static ChatStreamEvent tool(String callId, String name, String phase) {
-        return tool(callId, name, phase, null);
+        return tool(callId, name, phase, null, null);
     }
 
     /** 工具调用状态；结束帧附带工具结果状态，供页面生成低亮度过程摘要。 */
     public static ChatStreamEvent tool(String callId, String name, String phase, String state) {
+        return tool(callId, name, phase, state, null);
+    }
+
+    /**
+     * @param kind 过程类型；子 Agent 关键节点为 {@code subagent}，普通工具为空
+     */
+    public static ChatStreamEvent tool(
+            String callId, String name, String phase, String state, String kind) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("callId", callId);
         data.put("name", name);
         data.put("phase", phase);
         if (state != null) {
             data.put("state", state);
+        }
+        if (kind != null) {
+            data.put("kind", kind);
         }
         return new ChatStreamEvent(TYPE_TOOL, data);
     }

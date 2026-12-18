@@ -3,6 +3,7 @@ package com.md.agentplatform.controller.session;
 // 测试与被测控制器同包同模块：控制器改了而契约测试没跟上，在模块边界上直接可见。
 import com.md.agentplatform.server.session.AgentSessionAdminService;
 import com.md.agentplatform.model.session.response.AgentSessionViews;
+import com.md.agentplatform.model.state.response.AgentStateViews;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
@@ -109,6 +110,21 @@ class SessionControllerTest {
                 .bodyValue(java.util.Map.of("sessionId", "single-abc", "title", " "))
                 .exchange()
                 .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void 对话历史接口读取追加式归档() {
+        when(service.archivedMessages("demo", "u1", "s1", 40, null))
+                .thenReturn(List.of(new AgentStateViews.Message(
+                        "ASSISTANT", "最终结论", "", List.of(), "2026-12-18T01:02:03Z",
+                        "arc-a", "turn-1")));
+
+        client.get().uri("/api/sessions/messages?agentId=demo&userId=u1&sessionId=s1&limit=40")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$[0].text").isEqualTo("最终结论")
+                .jsonPath("$[0].messageId").isEqualTo("arc-a");
     }
 
     private static AgentSessionViews.Session session() {

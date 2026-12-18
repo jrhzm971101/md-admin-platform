@@ -311,6 +311,22 @@ class ChatStreamServiceTest {
     }
 
     @Test
+    void subagentDispatchIsOnlyAKeyNodeAndNeverBecomesAResultFrame() {
+        ChatStreamService service = serviceWith(
+                new ToolCallStartEvent("r1", "call-sub", "agent_spawn"),
+                new ToolResultEndEvent("r1", "call-sub", "agent_spawn", ToolResultState.SUCCESS),
+                new AgentResultEvent(msg("主 Agent 最终结论")));
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-sub", null)
+                .collectList().block();
+
+        assertEquals(List.of("run", "tool", "tool", "final", "done"), types(frames));
+        assertEquals("subagent", frames.get(1).data().get("kind"));
+        assertEquals("subagent", frames.get(2).data().get("kind"));
+        assertEquals("主 Agent 最终结论", frames.get(3).data().get("text"));
+    }
+
+    @Test
     void confirmationEventBecomesConfirmFrameAndWaitingDone() {
         ToolUseBlock toolCall = new ToolUseBlock(
                 "call-1", "delete_pod", Map.of("environment", "prod"));

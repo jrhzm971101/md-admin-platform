@@ -456,6 +456,25 @@ class AgentStateAdminServiceTest {
         }
     }
 
+    @Test
+    void 会话回放过压缩摘要与框架合成消息() {
+        when(mapper.countTable("md_agent_state", "t")).thenReturn(1);
+        when(mapper.selectStateData("md_agent_state", "t", "u:s", "agent_state", 0))
+                .thenReturn("{\"context\":["
+                        + "{\"role\":\"USER\",\"name\":\"__compaction_summary__\","
+                        + "\"content\":[{\"type\":\"text\",\"text\":\"You are continuing a conversation that has been summarized\"}]},"
+                        + "{\"role\":\"USER\",\"metadata\":{\"synthetic\":true},"
+                        + "\"content\":[{\"type\":\"text\",\"text\":\"<system-reminder>后台任务完成</system-reminder>\"}]},"
+                        + "{\"role\":\"USER\",\"content\":[{\"type\":\"text\",\"text\":\"真实用户消息\"}]},"
+                        + "{\"role\":\"ASSISTANT\",\"content\":[{\"type\":\"text\",\"text\":\"真实最终回答\"}]}"
+                        + "]}");
+
+        List<AgentStateViews.Message> messages = service.messages("t", "u:s", 200);
+
+        assertEquals(List.of("真实用户消息", "真实最终回答"),
+                messages.stream().map(AgentStateViews.Message::text).toList());
+    }
+
     /** 只给最近 limit 条：一条跑了一年的定时任务会话有几千条消息，全给没有意义。 */
     @Test
     void 会话回放只取最近若干条() {

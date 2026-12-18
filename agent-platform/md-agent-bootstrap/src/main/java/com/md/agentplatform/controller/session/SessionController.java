@@ -4,6 +4,7 @@ import com.md.agentplatform.server.session.AgentSessionAdminService;
 import com.md.agentplatform.model.session.response.AgentSessionViews;
 import com.md.agentplatform.model.session.request.SessionTitleUpdateRequest;
 import com.md.agentplatform.model.session.response.SessionTitleView;
+import com.md.agentplatform.model.state.response.AgentStateViews;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -17,6 +18,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.function.Supplier;
+import java.util.List;
 
 /**
  * 会话视图接口 —— 与前端「会话记录」页（{@code /sessions}）一一对应。
@@ -102,6 +104,21 @@ public class SessionController {
         }
         return blocking(() -> new SessionTitleView(service.renameSession(
                 request.userId(), request.sessionId(), request.title())));
+    }
+
+    /**
+     * 对话页历史回放：读取追加式归档，而不是可被 Compaction 改写的 AgentState.context。
+     * 旧会话归档为空时由前端回落旧的 state messages 接口。
+     */
+    @GetMapping("/messages")
+    public Mono<List<AgentStateViews.Message>> messages(
+            @RequestParam("agentId") String agentId,
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam("sessionId") String sessionId,
+            @RequestParam(value = "limit", defaultValue = "40") int limit,
+            @RequestParam(value = "beforeMessageId", required = false) String beforeMessageId) {
+        return blocking(() -> service.archivedMessages(
+                agentId, userId, sessionId, limit, beforeMessageId));
     }
 
     /**

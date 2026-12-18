@@ -17,6 +17,9 @@
   → OnAgent final（正常颜色与字重、完整 Markdown）
 ```
 
+思考和执行过程在前端共用一个折叠区。收到 `final` 时，系统会把工具调用前临时文字补入过程摘要，
+并强制收起思考、工具记录和子 Agent 节点；用户展开后仍可查看，最终答案区不受它们占用。
+
 左侧会话不再直接显示技术 `sessionId`，而是显示可读名称；名称在首轮对话创建后由
 后台 LLM 异步生成，用户可通过右键菜单重命名。
 
@@ -101,3 +104,46 @@ PUT /api/sessions/title
 - 运行中、终态未读、已读清除的状态投影正确。
 - 自动标题插入后只投递一次后台任务；人工标题能赢得异步竞态。
 - 会话列表在标题表未迁移时仍能返回。
+
+## 8. 消息归档与压缩隔离
+
+对话页历史不再长期依赖可变的 `AgentState.context`，新增：
+
+- `md_chat_archive_turn`：Turn 状态和关联 run。
+- `md_chat_archive_message`：只追加用户输入和最终回答，包含 `context_message_id` 与 `turn_id`。
+
+写入顺序：
+
+```text
+模型执行前：归档用户输入，Turn=RUNNING
+AgentResult：归档完整最终回答，Turn=COMPLETED
+归档提交成功后才发送 final/done
+```
+
+消息 ID 使用确定性哈希，重复执行不会产生重复用户消息或最终回答。失败、取消只更新 Turn
+状态，不伪造最终回答。
+
+历史接口 `GET /api/sessions/messages` 优先读取归档。旧会话尚无归档时，前端回落读取
+AgentState 的可见尾部；旧会话下一次继续前，后端把尚未被压缩掉的用户/最终回答迁移进归档。
+从模型上下文里过滤 `__compaction_summary__` 与 synthetic 消息，它们永远不能冒充用户输入。
+
+因此：
+
+- Compaction 只改变模型工作记忆，不再删除页面历史。
+- 思考、工具参数/结果、子 Agent 全文和压缩摘要不进入用户归档。
+- `context_message_id` 为后续核对“归档消息仍存在或被 `covered_messages` 覆盖”保留关联。
+- 新归档上线前的已压缩前缀无法从 context 恢复，这是现有数据的不可逆损失。
+
+## 9. Harness 子 Agent 结果语义
+
+`AgentResultEvent` 的框架语义是“某一次 Agent 调用结束”。因此：
+
+- 子 Agent 的内部调用会向调用方产生自己的结果。
+- 子 Agent 结果是父 Harness 的任务/工具结果，不直接成为主对话的 `final`。
+- 父 Harness 收到结果后可以继续做多轮 reasoning、调度其它子 Agent；最终只有根调用的
+  `AgentResultEvent` 进入正式答案区。
+- 异步子 Agent 完成后通过 `<system-reminder>` 交付，仍只会触发父 Agent 下一轮推理，
+  不会把子 Agent 全文直接贴到主页面。
+
+主页面只把 `agent_spawn / wait_async_results / task_output / task_list` 标成 `subagent`
+关键节点，以低亮度提示“正在调度/等待/已返回”，不转发子 Agent 的完整结果正文。
