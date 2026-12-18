@@ -13,6 +13,9 @@ public interface RagResourceStorage {
 
     String presignedUrl(String key, long ttlSeconds);
 
+    /** 下载暂存对象到任务执行目录；用于异步上传任务跨请求继续读取原文件。 */
+    void download(String key, Path target);
+
     void delete(String key);
 
     String bucket();

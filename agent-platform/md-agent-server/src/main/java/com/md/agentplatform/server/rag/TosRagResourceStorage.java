@@ -3,6 +3,8 @@ package com.md.agentplatform.server.rag;
 import com.md.agentplatform.server.artifact.ArtifactException;
 import com.volcengine.tos.TOSV2;
 import com.volcengine.tos.model.object.DeleteObjectInput;
+import com.volcengine.tos.model.object.GetObjectV2Input;
+import com.volcengine.tos.model.object.GetObjectV2Output;
 import com.volcengine.tos.model.object.ObjectMetaRequestOptions;
 import com.volcengine.tos.model.object.PreSignedURLInput;
 import com.volcengine.tos.model.object.PreSignedURLOutput;
@@ -89,6 +91,21 @@ public final class TosRagResourceStorage implements RagResourceStorage {
             return output == null ? null : output.getSignedUrl();
         } catch (Exception e) {
             throw unavailable("RAG 资源预览地址生成失败", e);
+        }
+    }
+
+    @Override
+    public void download(String key, Path target) {
+        try {
+            Files.createDirectories(target.getParent());
+            try (GetObjectV2Output output = client.getObject(new GetObjectV2Input()
+                    .setBucket(bucket)
+                    .setKey(key))) {
+                Files.copy(output.getContent(), target,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception e) {
+            throw unavailable("RAG 暂存文件读取失败", e);
         }
     }
 

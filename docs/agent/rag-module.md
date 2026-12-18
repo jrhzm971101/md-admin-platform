@@ -105,6 +105,25 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
 
 原有 `POST /api/rag/answer` JSON 接口保留，供离线评测和稳定结果回归使用。
 
+## 文档异步入库
+
+上传和链接导入接口只完成“暂存 + 建任务”，返回 HTTP 202 和 `taskId`；后台由
+`ragIngestionExecutor` 有界线程池执行解析、VLM、向量化和 ES 写入。
+
+任务表 `md_rag_ingestion_task` 保存所有者、来源、状态、阶段消息、错误和完成时间。状态机为：
+
+```text
+QUEUED → PARSING → ANALYZING_MEDIA → EMBEDDING → INDEXING → SUCCEEDED
+                                          └──────────────→ FAILED
+```
+
+纯文本没有媒体分析阶段时，`PARSING` 直接进入 `EMBEDDING`。任务通过 `workerId + 当前状态`
+CAS 领取和推进，保证同一任务不会被多个实例重复消费。上传文件优先暂存在 TOS；没有 TOS 的
+本地环境回退到 `rag.ingestion-staging-dir`，任务终态后清理暂存文件。
+
+页面用 `GET /api/rag/ingestion-tasks` 查看最近任务，活跃任务每 2 秒轮询；数据库仍使用英文状态值，
+页面映射为中文：排队中、解析文档、分析图文视频、向量化、写入知识库、已完成、失败。
+
 ## 文本清洗
 
 清洗在切片前和写入前各执行一次，避免噪声先占用 Chunk 长度：

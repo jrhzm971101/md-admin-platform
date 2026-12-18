@@ -6,6 +6,7 @@ import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import com.md.agentplatform.model.rag.RagDocument;
 import com.md.agentplatform.model.rag.RagIngestionResult;
+import com.md.agentplatform.model.rag.RagIngestionTaskStatus;
 import com.md.agentplatform.server.config.RagProperties;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.service.EmbeddingService;
@@ -42,6 +43,12 @@ public class RagIndexer {
     }
 
     public RagIngestionResult index(RagIndexRequest request) {
+        return index(request, RagIngestionProgress.NOOP);
+    }
+
+    public RagIngestionResult index(
+            RagIndexRequest request,
+            RagIngestionProgress progress) {
         if (request == null || request.chunks() == null || request.chunks().isEmpty()) {
             return result(false, request, 0, "没有可入库的文本片段");
         }
@@ -83,6 +90,9 @@ public class RagIndexer {
             return result(false, request, 0, "文本清洗后为空");
         }
 
+        progress.stage(
+                RagIngestionTaskStatus.EMBEDDING,
+                "正在向量化 " + chunks.size() + " 个内容片段");
         String summary = RagTextUtils.summaryFromChunks(chunks, ragProperties.getSummaryChars());
         Map<String, Float> summarySparse = Map.of();
         if (!summary.isBlank()) {
@@ -152,6 +162,9 @@ public class RagIndexer {
             return result(false, request, 0, "所有 chunk 向量化失败");
         }
 
+        progress.stage(
+                RagIngestionTaskStatus.INDEXING,
+                "正在写入知识库索引 " + validChunks + " 个片段");
         try {
             BulkResponse response = esClient.bulk(bulk.build());
             long errors = response.items().stream()

@@ -31,10 +31,10 @@ class RagIngestionServiceImplTest {
     @Test
     void uploadedKnowledgeIsPublicWhileOwnerRemainsRecordedForMaintenance() throws Exception {
         RagIndexer indexer = mock(RagIndexer.class);
-        when(indexer.index(any())).thenReturn(new RagIngestionResult(
+        when(indexer.index(any(), any())).thenReturn(new RagIngestionResult(
                 true, "doc-1", "shared", 1, "ok"));
         RagMultimodalDocumentProcessor processor = mock(RagMultimodalDocumentProcessor.class);
-        when(processor.process(any(), any(), any()))
+        when(processor.process(any(), any(), any(), any()))
                 .thenReturn(List.of(RagChunk.text("所有平台用户可以检索这段内容。")));
         RagIngestionServiceImpl service =
                 new RagIngestionServiceImpl(indexer, new RagProperties(), processor);
@@ -46,7 +46,7 @@ class RagIngestionServiceImplTest {
 
         ArgumentCaptor<RagIndexRequest> request =
                 ArgumentCaptor.forClass(RagIndexRequest.class);
-        verify(indexer).index(request.capture());
+        verify(indexer).index(request.capture(), any());
         assertTrue(result.success());
         assertEquals("owner-1", request.getValue().ownerUserId());
         assertEquals("张三", request.getValue().ownerName());

@@ -2,10 +2,12 @@ package com.md.agentplatform.server.service.impl;
 
 import com.md.agentplatform.model.rag.RagDocument;
 import com.md.agentplatform.model.rag.RagIngestionResult;
+import com.md.agentplatform.model.rag.RagIngestionTaskStatus;
 import com.md.agentplatform.server.config.RagProperties;
 import com.md.agentplatform.server.rag.RagChunk;
 import com.md.agentplatform.server.rag.RagIndexRequest;
 import com.md.agentplatform.server.rag.RagIndexer;
+import com.md.agentplatform.server.rag.RagIngestionProgress;
 import com.md.agentplatform.server.rag.RagMultimodalDocumentProcessor;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.RagIngestionService;
@@ -46,7 +48,10 @@ public class RagIngestionServiceImpl implements RagIngestionService {
 
     @Override
     public RagIngestionResult ingestLocation(
-            String location, String userId, String ownerName) {
+            String location,
+            String userId,
+            String ownerName,
+            RagIngestionProgress progress) {
         if (isBlank(userId)) {
             return failure("缺少当前用户身份，不能写入知识库");
         }
@@ -71,7 +76,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             if (size <= 0 || size > properties.getMaxFileBytes()) {
                 return failure("文件大小不合法，允许范围 1B-" + properties.getMaxFileBytes() + "B");
             }
-            return ingestFile(sourcePath, fileName, location, userId, ownerName);
+            return ingestFile(sourcePath, fileName, location, userId, ownerName, progress);
         } catch (Exception e) {
             log.warn("[RAG] 文档入库失败 location={} user={}: {}", location, userId, e.getMessage(), e);
             return failure("文档入库失败: " + e.getMessage());
@@ -82,7 +87,11 @@ public class RagIngestionServiceImpl implements RagIngestionService {
 
     @Override
     public RagIngestionResult ingestPath(
-            Path path, String fileName, String userId, String ownerName) {
+            Path path,
+            String fileName,
+            String userId,
+            String ownerName,
+            RagIngestionProgress progress) {
         if (isBlank(userId)) {
             return failure("缺少当前用户身份，不能写入知识库");
         }
@@ -101,7 +110,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
                 ? "upload.txt"
                 : RagTextUtils.fileName(fileName);
         return ingestFile(
-                path, safeName, "upload://" + safeName, userId, ownerName);
+                path, safeName, "upload://" + safeName, userId, ownerName, progress);
     }
 
     private RagIngestionResult ingestFile(
@@ -109,13 +118,15 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             String fileName,
             String sourceLocation,
             String userId,
-            String ownerName) {
+            String ownerName,
+            RagIngestionProgress progress) {
         try {
+            progress.stage(RagIngestionTaskStatus.PARSING, "正在解析文档正文、图片和视频");
             String sourceName = fileName;
             String parentId = RagTextUtils.stableDocumentId(
                     "upload", userId, RagTextUtils.sourceKey(sourceLocation));
             List<RagChunk> chunks = multimodalProcessor.process(
-                    path, sourceName, parentId);
+                    path, sourceName, parentId, progress);
             if (chunks.isEmpty()) {
                 return failure("文档解析后没有可入库内容");
             }
@@ -137,7 +148,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
                     .syncRunId(runId)
                     .chunks(chunks)
                     .build();
-            return indexer.index(request);
+            return indexer.index(request, progress);
         } catch (Exception e) {
             log.warn("[RAG] 解析文档失败 fileName={}: {}", fileName, e.getMessage(), e);
             return failure("解析文档失败: " + e.getMessage());

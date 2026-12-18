@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.rag;
 
 import com.md.agentplatform.model.rag.RagResource;
+import com.md.agentplatform.model.rag.RagIngestionTaskStatus;
 import com.md.agentplatform.server.config.RagMultimodalProperties;
 import com.md.agentplatform.server.config.RagProperties;
 import io.agentscope.core.rag.reader.ReaderInput;
@@ -71,16 +72,24 @@ public class RagMultimodalDocumentProcessor {
     }
 
     public List<RagChunk> process(Path source, String fileName, String parentDocId) {
+        return process(source, fileName, parentDocId, RagIngestionProgress.NOOP);
+    }
+
+    public List<RagChunk> process(
+            Path source,
+            String fileName,
+            String parentDocId,
+            RagIngestionProgress progress) {
         String extension = RagTextUtils.extension(fileName);
         try {
             return switch (extension) {
                 case "png", "jpg", "jpeg", "webp", "bmp", "gif" ->
-                        processStandaloneImage(source, fileName, parentDocId);
+                        processStandaloneImage(source, fileName, parentDocId, progress);
                 case "mp4", "mov", "m4v", "webm", "avi", "mkv" ->
-                        processVideo(source, fileName, parentDocId);
-                case "pdf" -> processPdf(source, fileName, parentDocId);
-                case "doc", "docx" -> processWord(source, fileName, parentDocId);
-                default -> processPlainText(source, fileName, parentDocId);
+                        processVideo(source, fileName, parentDocId, progress);
+                case "pdf" -> processPdf(source, fileName, parentDocId, progress);
+                case "doc", "docx" -> processWord(source, fileName, parentDocId, progress);
+                default -> processPlainText(source, fileName, parentDocId, progress);
             };
         } catch (Exception e) {
             if (e instanceof IllegalStateException state) {
@@ -91,7 +100,10 @@ public class RagMultimodalDocumentProcessor {
     }
 
     private List<RagChunk> processPlainText(
-            Path source, String fileName, String parentDocId) throws Exception {
+            Path source,
+            String fileName,
+            String parentDocId,
+            RagIngestionProgress progress) throws Exception {
         var documents = new TextReader().read(ReaderInput.fromFile(source.toFile())).block();
         StringBuilder text = new StringBuilder();
         if (documents != null) {
@@ -109,16 +121,22 @@ public class RagMultimodalDocumentProcessor {
     }
 
     private List<RagChunk> processStandaloneImage(
-            Path source, String fileName, String parentDocId) throws Exception {
+            Path source,
+            String fileName,
+            String parentDocId,
+            RagIngestionProgress progress) throws Exception {
         ResourceContext context = ResourceContext.create(
-                properties, storageProvider, visualAnalyzer, parentDocId);
+                properties, storageProvider, visualAnalyzer, progress, parentDocId);
         RagResource resource = context.image(
                 Files.readAllBytes(source), mimeType(fileName), fileName, null, "独立图片 " + fileName);
         return toChunks(resourceBlock(resource), List.of(resource));
     }
 
     private List<RagChunk> processVideo(
-            Path source, String fileName, String parentDocId) throws Exception {
+            Path source,
+            String fileName,
+            String parentDocId,
+            RagIngestionProgress progress) throws Exception {
         RagResourceStorage store = requireStorage();
         String hash = sha256(source);
         String key = objectKey(parentDocId, "videos", hash, RagTextUtils.extension(fileName));
@@ -130,6 +148,7 @@ public class RagMultimodalDocumentProcessor {
                     properties.getPreviewTtlSeconds(),
                     properties.getVisionTimeoutMs() / 1_000L + 300L);
             String signed = store.presignedUrl(stored.key(), ttl);
+            progress.stage(RagIngestionTaskStatus.ANALYZING_MEDIA, "正在调用视觉模型理解视频");
             analysis = videoAnalyzer.analyzeVideo(
                     signed,
                     "企业知识库视频 " + fileName + "，请按时间顺序解析画面、字幕和可见文字。");
@@ -166,9 +185,12 @@ public class RagMultimodalDocumentProcessor {
     }
 
     private List<RagChunk> processPdf(
-            Path source, String fileName, String parentDocId) throws Exception {
+            Path source,
+            String fileName,
+            String parentDocId,
+            RagIngestionProgress progress) throws Exception {
         ResourceContext context = ResourceContext.create(
-                properties, storageProvider, visualAnalyzer, parentDocId);
+                properties, storageProvider, visualAnalyzer, progress, parentDocId);
         StringBuilder enriched = new StringBuilder();
         List<RagResource> resources = new ArrayList<>();
         try (PDDocument document = Loader.loadPDF(source.toFile())) {
@@ -204,7 +226,10 @@ public class RagMultimodalDocumentProcessor {
     }
 
     private List<RagChunk> processWord(
-            Path source, String fileName, String parentDocId) throws Exception {
+            Path source,
+            String fileName,
+            String parentDocId,
+            RagIngestionProgress progress) throws Exception {
         List<String> textChunks = new ArrayList<>();
         var documents = new WordReader().read(ReaderInput.fromPath(source.toString())).block();
         if (documents != null) {
@@ -218,7 +243,7 @@ public class RagMultimodalDocumentProcessor {
         StringBuilder enriched = new StringBuilder(String.join("\n\n", textChunks));
         List<RagResource> resources = new ArrayList<>();
         ResourceContext context = ResourceContext.create(
-                properties, storageProvider, visualAnalyzer, parentDocId);
+                properties, storageProvider, visualAnalyzer, progress, parentDocId);
         if (!fileName.toLowerCase().endsWith(".docx")) {
             return toChunks(enriched.toString(), List.of());
         }
@@ -397,16 +422,19 @@ public class RagMultimodalDocumentProcessor {
         private final RagMultimodalProperties properties;
         private final RagResourceStorage storage;
         private final RagVisualAnalyzer analyzer;
+        private final RagIngestionProgress progress;
         private final String parentDocId;
 
         private ResourceContext(
                 RagMultimodalProperties properties,
                 RagResourceStorage storage,
                 RagVisualAnalyzer analyzer,
+                RagIngestionProgress progress,
                 String parentDocId) {
             this.properties = properties;
             this.storage = storage;
             this.analyzer = analyzer;
+            this.progress = progress;
             this.parentDocId = parentDocId;
         }
 
@@ -414,13 +442,14 @@ public class RagMultimodalDocumentProcessor {
                 RagMultimodalProperties properties,
                 ObjectProvider<RagResourceStorage> storageProvider,
                 RagVisualAnalyzer analyzer,
+                RagIngestionProgress progress,
                 String parentDocId) {
             RagResourceStorage storage = storageProvider.getIfAvailable();
             if (storage == null) {
                 throw new IllegalStateException("当前环境未配置 TOS，无法入库图片或视频资源");
             }
             return new ResourceContext(
-                    properties, storage, analyzer, parentDocId);
+                    properties, storage, analyzer, progress, parentDocId);
         }
 
         RagResource image(
@@ -449,6 +478,9 @@ public class RagMultimodalDocumentProcessor {
                     key, Math.max(300, properties.getPreviewTtlSeconds()));
             RagVisualAnalyzer.RagVisualAnalysis analysis;
             try {
+                progress.stage(
+                        RagIngestionTaskStatus.ANALYZING_MEDIA,
+                        "正在调用视觉模型分析图片：" + fileName);
                 analysis = analyzer.analyze(signed, context);
             } catch (RuntimeException error) {
                 // 视觉分析失败时不能留下无索引引用的孤立对象；清理失败由外层错误继续上抛。

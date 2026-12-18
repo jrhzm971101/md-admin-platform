@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.common.response.PageResult;
-import com.md.agentplatform.model.rag.RagIngestionResult;
 import com.md.agentplatform.model.rag.request.RagAnswerRequest;
 import com.md.agentplatform.model.rag.request.RagImportRequest;
 import com.md.agentplatform.model.rag.request.RagSearchRequest;
@@ -15,11 +14,12 @@ import com.md.agentplatform.model.rag.response.RagChunkView;
 import com.md.agentplatform.model.rag.response.RagModuleStatsView;
 import com.md.agentplatform.model.rag.response.RagSearchHit;
 import com.md.agentplatform.model.rag.response.RagResourceView;
+import com.md.agentplatform.model.rag.response.RagIngestionTaskView;
 import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
 import com.md.agentplatform.server.rag.RagResourceService;
-import com.md.agentplatform.server.service.RagIngestionService;
+import com.md.agentplatform.server.service.RagIngestionTaskService;
 import com.md.agentplatform.server.service.RagKnowledgeAdminService;
 import com.md.agentplatform.server.service.RagAnswerService;
 import com.md.agentplatform.server.service.WikiSyncService;
@@ -73,7 +73,7 @@ import java.util.function.Supplier;
 public class RagController {
 
     private final RagKnowledgeAdminService documents;
-    private final RagIngestionService ingestion;
+    private final RagIngestionTaskService ingestionTasks;
     private final IntelligentRetrievalService retrieval;
     private final RagAnswerService answers;
     private final WikiSyncService wikiSync;
@@ -84,7 +84,7 @@ public class RagController {
 
     public RagController(
             RagKnowledgeAdminService documents,
-            RagIngestionService ingestion,
+            RagIngestionTaskService ingestionTasks,
             IntelligentRetrievalService retrieval,
             RagAnswerService answers,
             WikiSyncService wikiSync,
@@ -93,7 +93,7 @@ public class RagController {
             ObjectMapper objectMapper,
             @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs) {
         this.documents = documents;
-        this.ingestion = ingestion;
+        this.ingestionTasks = ingestionTasks;
         this.retrieval = retrieval;
         this.answers = answers;
         this.wikiSync = wikiSync;
@@ -135,7 +135,7 @@ public class RagController {
     @PostMapping(value = "/documents/upload",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
-    public Mono<ResponseEntity<RagIngestionResult>> upload(
+    public Mono<ResponseEntity<RagIngestionTaskView>> upload(
             @AuthenticationPrincipal Jwt jwt,
             @RequestPart("file") FilePart file) {
         String userId = userId(jwt);
@@ -152,10 +152,8 @@ public class RagController {
         }
         return DataBufferUtils.write(file.content(), temp)
                 .then(blocking(() ->
-                        ingestion.ingestPath(temp, fileName, userId, ownerName)))
-                .map(result -> result.success()
-                        ? ResponseEntity.ok(result)
-                        : ResponseEntity.unprocessableEntity().body(result))
+                        ingestionTasks.enqueueUpload(temp, fileName, userId, ownerName)))
+                .map(task -> ResponseEntity.accepted().body(task))
                 .doFinally(signal -> {
                     try {
                         Files.deleteIfExists(temp);
@@ -166,14 +164,31 @@ public class RagController {
 
     @PostMapping("/documents/import")
     @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
-    public Mono<ResponseEntity<RagIngestionResult>> importDocument(
+    public Mono<ResponseEntity<RagIngestionTaskView>> importDocument(
             @AuthenticationPrincipal Jwt jwt,
             @RequestBody RagImportRequest request) {
-        return blocking(() -> ingestion.ingestLocation(
+        return blocking(() -> ingestionTasks.enqueueLocation(
                 request.location(), userId(jwt), ownerName(jwt)))
-                .map(result -> result.success()
-                        ? ResponseEntity.ok(result)
-                        : ResponseEntity.unprocessableEntity().body(result));
+                .map(task -> ResponseEntity.accepted().body(task));
+    }
+
+    @GetMapping("/ingestion-tasks")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<PageResult<RagIngestionTaskView>> ingestionTasks(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return blocking(() -> ingestionTasks.list(
+                userId(jwt), authorization.isSuperAdmin(jwt), page, size));
+    }
+
+    @GetMapping("/ingestion-tasks/{taskId}")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<RagIngestionTaskView> ingestionTask(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String taskId) {
+        return blocking(() -> ingestionTasks.get(
+                taskId, userId(jwt), authorization.isSuperAdmin(jwt)));
     }
 
     @DeleteMapping("/documents/{documentId}")

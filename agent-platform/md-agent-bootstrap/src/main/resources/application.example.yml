@@ -351,6 +351,7 @@ rag:
   connect-timeout-ms: ${RAG_CONNECT_TIMEOUT_MS:10000}
   read-timeout-ms: ${RAG_READ_TIMEOUT_MS:60000}
   max-chunks-per-document: ${RAG_MAX_CHUNKS:5000}
+  ingestion-staging-dir: ${RAG_INGESTION_STAGING_DIR:${java.io.tmpdir}/md-rag-ingestion}
   multimodal:
     enabled: ${RAG_MULTIMODAL_ENABLED:true}
     vision-base-url: ${RAG_VISION_BASE_URL:https://ark.cn-beijing.volces.com/api/v3}

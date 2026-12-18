@@ -21,4 +21,8 @@ public class RagProperties {
     private int connectTimeoutMs = 10_000;
     private int readTimeoutMs = 60_000;
     private int maxChunksPerDocument = 5000;
+    /** 无 TOS 的本地环境保存异步上传暂存文件的位置。 */
+    private String ingestionStagingDir =
+            java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "md-rag-ingestion")
+                    .toString();
 }
