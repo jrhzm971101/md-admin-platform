@@ -30,6 +30,15 @@ public final class AgentStateViews {
             long bytes,
             String lastWriteAt) {}
 
+    /**
+     * 单个 agent 的有效状态表名。
+     *
+     * <p>对话页只需要这一个名字来读取会话上下文，不应该为了它调用
+     * {@code /tables} 的总览统计。{@code tableName == null} 表示该 agent
+     * 没有配置状态存储，或配置的表尚未创建。
+     */
+    public record ResolvedTable(String tableName) {}
+
     /** 会话列表的一页。 */
     public record SessionPage(
             /** 过滤后命中的会话数。 */

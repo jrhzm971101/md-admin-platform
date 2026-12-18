@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.state;
 
 import com.md.agentplatform.model.state.response.StateSlotRow;
+import com.md.agentplatform.model.state.response.StateSlotTableRow;
 import com.md.agentplatform.model.state.response.StateTableRow;
 
 import org.apache.ibatis.annotations.Delete;
@@ -84,6 +85,25 @@ public interface AgentStateMapper {
     List<StateTableRow> listDeclaredMissingTables(@Param("database") String database);
 
     /**
+     * 只解析一个 agent 当前实际可用的状态表名。
+     *
+     * <p>与 {@link #listExistingTables} 复用同一条表名规则，并直接关联
+     * {@code information_schema} 确认表已创建。历史会话每次打开都会用到它，
+     * 因此这里必须是一次索引查询，不能复用总览接口逐表统计。
+     */
+    @Select("SELECT COALESCE(NULLIF(r.state_table, ''), r.agent_name)"
+            + " FROM md_agent_runtime r"
+            + " JOIN information_schema.tables t"
+            + "   ON t.table_schema = #{database}"
+            + "  AND t.table_type = 'BASE TABLE'"
+            + "  AND t.table_name = COALESCE(NULLIF(r.state_table, ''), r.agent_name)"
+            + " WHERE r.agent_name = #{agentName}"
+            + "   AND r.state_store IS NOT NULL"
+            + " LIMIT 1")
+    String findStateTable(@Param("database") String database,
+                          @Param("agentName") String agentName);
+
+    /**
      * 单表统计：行数 / 字节数 / 最近写入时间。
      *
      * <p>{@code SUM(LENGTH(state_data))} 而不是 {@code information_schema.data_length}：
@@ -108,8 +128,15 @@ public interface AgentStateMapper {
      * {@code <userId>:<sessionId>}，在不在就是有没有。刻意只取这一列、不取 state_data ——
      * 为了判空把 MB 级的正文拉出来，是这一页最不该犯的错（连详情页都只为它读过 LENGTH）。
      */
-    @Select("SELECT DISTINCT session_id FROM `${database}`.`${table}`")
-    List<String> listSlotIds(@Param("database") String database, @Param("table") String table);
+    @Select("<script>"
+            + "<foreach collection='tables' item='table' separator=' UNION ALL '>"
+            + "SELECT DISTINCT session_id AS slotId, #{table} AS tableName"
+            + " FROM `${database}`.`${table}`"
+            + " WHERE session_id IS NOT NULL AND session_id &lt;&gt; ''"
+            + "</foreach>"
+            + "</script>")
+    List<StateSlotTableRow> listSlotTables(@Param("database") String database,
+                                          @Param("tables") List<String> tables);
 
     /**
      * 按会话聚合的列表。

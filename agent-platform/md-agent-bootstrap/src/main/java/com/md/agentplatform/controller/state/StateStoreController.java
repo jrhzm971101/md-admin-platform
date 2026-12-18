@@ -64,6 +64,17 @@ public class StateStoreController {
         return blocking(service::listTables);
     }
 
+    /**
+     * 单个 agent 的状态表名。对话页为什么不用 {@code /tables}：
+     * 那个接口要给状态存储总览页计算所有表的行数和体积，与“打开一条历史消息”
+     * 无关。把它挪到这里后，历史读取只承担一次轻量的索引查询。
+     */
+    @GetMapping("/tables/resolve")
+    public Mono<AgentStateViews.ResolvedTable> resolveTable(
+            @RequestParam("agentId") String agentId) {
+        return blocking(() -> service.resolveTable(agentId));
+    }
+
     @GetMapping("/sessions")
     public Mono<AgentStateViews.SessionPage> sessions(
             @RequestParam("table") String table,

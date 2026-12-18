@@ -4,6 +4,7 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.state.response.AgentStateViews;
 import com.md.agentplatform.model.state.response.StateSlotRow;
+import com.md.agentplatform.model.state.response.StateSlotTableRow;
 import com.md.agentplatform.model.state.response.StateTableRow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -164,10 +166,12 @@ class AgentStateAdminServiceTest {
     void 会话视角把slotId按状态表归组() {
         when(mapper.listExistingTables("md_agent_state"))
                 .thenReturn(List.of(table("workwx_batch_agent"), table("deployment_agent")));
-        when(mapper.listSlotIds("md_agent_state", "workwx_batch_agent"))
-                .thenReturn(List.of("u1:s1", "u2:s2"));
-        when(mapper.listSlotIds("md_agent_state", "deployment_agent"))
-                .thenReturn(List.of("u1:s1"));
+        when(mapper.listSlotTables(
+                "md_agent_state", List.of("workwx_batch_agent", "deployment_agent")))
+                .thenReturn(List.of(
+                        membership("u1:s1", "workwx_batch_agent"),
+                        membership("u2:s2", "workwx_batch_agent"),
+                        membership("u1:s1", "deployment_agent")));
 
         Map<String, List<String>> tables = service.slotTables();
         // 同一条会话被两个 agent 服务过 → 两张表里都有它，这不是异常而是常态
@@ -186,7 +190,7 @@ class AgentStateAdminServiceTest {
         assertEquals(Map.of(), service.slotTables());
         assertEquals(List.of(), service.sessionStates("u", "s"));
         org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never())
-                .listSlotIds(org.mockito.Mockito.anyString(), org.mockito.Mockito.anyString());
+                .listSlotTables(org.mockito.Mockito.anyString(), org.mockito.Mockito.anyList());
     }
 
     @Test
@@ -373,6 +377,26 @@ class AgentStateAdminServiceTest {
         assertNull(view.lastWriteAt());
     }
 
+    @Test
+    void 回放按agent解析单张状态表而不是扫描全库总览() {
+        when(mapper.findStateTable("md_agent_state", "e2_teroubleshooting_agent"))
+                .thenReturn("e2_teroubleshooting_agent");
+
+        AgentStateViews.ResolvedTable resolved =
+                service.resolveTable("e2_teroubleshooting_agent");
+
+        assertEquals("e2_teroubleshooting_agent", resolved.tableName());
+        verify(mapper).findStateTable("md_agent_state", "e2_teroubleshooting_agent");
+        org.mockito.Mockito.verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void 回放解析不到状态表时返回空值() {
+        when(mapper.findStateTable("md_agent_state", "plain_agent")).thenReturn(null);
+
+        assertNull(service.resolveTable("plain_agent").tableName());
+    }
+
     // ==================== 会话回放（对话页用） ====================
 
     /**
@@ -527,6 +551,13 @@ class AgentStateAdminServiceTest {
         StateTableRow row = new StateTableRow();
         row.setTableName(tableName);
         row.setAgentName(tableName);
+        return row;
+    }
+
+    private static StateSlotTableRow membership(String slotId, String tableName) {
+        StateSlotTableRow row = new StateSlotTableRow();
+        row.setSlotId(slotId);
+        row.setTableName(tableName);
         return row;
     }
 }

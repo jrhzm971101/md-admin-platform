@@ -4,6 +4,7 @@ import com.md.agentplatform.model.alert.request.Text;
 
 import com.md.agentplatform.model.state.response.AgentStateViews;
 import com.md.agentplatform.model.state.response.StateSlotRow;
+import com.md.agentplatform.model.state.response.StateSlotTableRow;
 import com.md.agentplatform.model.state.response.StateTableRow;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -135,6 +136,25 @@ public class AgentStateAdminService {
         return views;
     }
 
+    /**
+     * 解析单个 agent 的历史状态表，供对话页回放使用。
+     *
+     * <p>不能用 {@code /tables} 总览来做这件事：总览为了展示容量，会对状态库里的
+     * 每张表各做一次统计，表数量一多就会把一次历史读取拖成十几秒。对话页只关心
+     * “这个 agent 写到哪张表”，单条查询足够；表尚未创建时返回空表名，让页面正常
+     * 展示空历史，而不是把“第一次还没运行”误报成故障。
+     */
+    public AgentStateViews.ResolvedTable resolveTable(String agentId) {
+        if (agentId == null || agentId.isBlank()) {
+            return new AgentStateViews.ResolvedTable(null);
+        }
+        String table = mapper.findStateTable(database(), agentId.trim());
+        if (table == null || table.isBlank() || !SAFE_TABLE.matcher(table).matches()) {
+            return new AgentStateViews.ResolvedTable(null);
+        }
+        return new AgentStateViews.ResolvedTable(table);
+    }
+
     // ==================================================================================
     // 会话列表
     // ==================================================================================
@@ -177,8 +197,9 @@ public class AgentStateAdminService {
      * slotId → 它出现在哪些状态表里。
      *
      * <p><b>为什么一次性取全量，而不是逐行按需查</b>：会话页的一页是 20 行、状态表有 N 张，
-     * 逐行查就是 20×N 次往返；而一张状态表的会话数是"几十"量级（实测最多 35），
-     * 全量取回来的代价远小于反复往返。这也是"每一行都能显示有没有记忆"这一列的必要前提：
+     * 逐行查就是 20×N 次往返。这里再把所有表的会话槽位合成一次 {@code UNION ALL}：
+     * 原来的逐表查询在远程 MySQL 上会放大成几十次网络往返，实测会话列表要等十几秒，
+     * 对话页点历史前就已经先被拖住。批量查询仍然只读 {@code session_id}，不碰大字段。
      * 口径必须一致，不能有的行查了库、有的行是猜的。
      *
      * <p>一个 slotId 出现在多张表里是正常的：同一条会话被两个 agent 服务过，
@@ -186,7 +207,7 @@ public class AgentStateAdminService {
      */
     public Map<String, List<String>> slotTables() {
         String db = database();
-        Map<String, List<String>> result = new HashMap<>();
+        List<String> tables = new ArrayList<>();
         for (StateTableRow row : mapper.listExistingTables(db)) {
             String table = row.getTableName();
             /*
@@ -197,10 +218,18 @@ public class AgentStateAdminService {
             if (table == null || !SAFE_TABLE.matcher(table).matches()) {
                 continue;
             }
-            for (String slotId : mapper.listSlotIds(db, table)) {
-                if (slotId != null && !slotId.isBlank()) {
-                    result.computeIfAbsent(slotId, key -> new ArrayList<>()).add(table);
-                }
+            tables.add(table);
+        }
+        if (tables.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<String, List<String>> result = new HashMap<>();
+        for (StateSlotTableRow row : mapper.listSlotTables(db, tables)) {
+            if (row.getSlotId() != null && !row.getSlotId().isBlank()
+                    && row.getTableName() != null && !row.getTableName().isBlank()) {
+                result.computeIfAbsent(row.getSlotId(), key -> new ArrayList<>())
+                        .add(row.getTableName());
             }
         }
         return result;
