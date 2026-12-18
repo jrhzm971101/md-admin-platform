@@ -9,6 +9,7 @@ import com.md.agentplatform.model.rsp.DoubaoEmbeddingRsp;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.rag.RagResourceService;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.EmbeddingService;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
@@ -39,18 +40,21 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
     private final ElasticsearchClient esClient;
     private final MdcTaskDecorator mdcTaskDecorator;
     private final RagAccessControl accessControl;
+    private final RagResourceService resourceService;
 
     public IntelligentRetrievalServiceImpl(
             RrfProperties rrf,
             EmbeddingService embeddingService,
             ElasticsearchClient esClient,
             MdcTaskDecorator mdcTaskDecorator,
-            RagAccessControl accessControl) {
+            RagAccessControl accessControl,
+            RagResourceService resourceService) {
         this.rrf = rrf;
         this.embeddingService = embeddingService;
         this.esClient = esClient;
         this.mdcTaskDecorator = mdcTaskDecorator;
         this.accessControl = accessControl;
+        this.resourceService = resourceService;
     }
 
     @Override
@@ -230,7 +234,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
         return Objects.toString(hit.id(), "_unknown");
     }
 
-    private static List<RagSearchHit> toSearchHits(List<Hit<ElasticDocRsp>> hits, int limit) {
+    private List<RagSearchHit> toSearchHits(List<Hit<ElasticDocRsp>> hits, int limit) {
         List<RankedHit> ranked = new ArrayList<>();
         for (int i = 0; i < hits.size(); i++) {
             ranked.add(new RankedHit(hits.get(i), 1.0 / (i + 1)));
@@ -238,7 +242,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
         return rankedToSearchHits(ranked, limit);
     }
 
-    private static List<RagSearchHit> rankedToSearchHits(List<RankedHit> ranked, int limit) {
+    private List<RagSearchHit> rankedToSearchHits(List<RankedHit> ranked, int limit) {
         List<RagSearchHit> result = new ArrayList<>();
         for (RankedHit item : ranked) {
             ElasticDocRsp source = item.hit().source();
@@ -256,7 +260,8 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                     source.getChannel(),
                     source.getDocType(),
                     source.getSpaceKey(),
-                    item.score()));
+                    item.score(),
+                    resourceService.views(source.getResources())));
             if (result.size() >= limit) {
                 break;
             }

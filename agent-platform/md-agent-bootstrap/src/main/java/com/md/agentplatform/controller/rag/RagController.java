@@ -1,5 +1,8 @@
 package com.md.agentplatform.controller.rag;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.rag.RagIngestionResult;
 import com.md.agentplatform.model.rag.request.RagAnswerRequest;
@@ -11,9 +14,11 @@ import com.md.agentplatform.model.rag.response.RagDocumentView;
 import com.md.agentplatform.model.rag.response.RagChunkView;
 import com.md.agentplatform.model.rag.response.RagModuleStatsView;
 import com.md.agentplatform.model.rag.response.RagSearchHit;
+import com.md.agentplatform.model.rag.response.RagResourceView;
 import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
+import com.md.agentplatform.server.rag.RagResourceService;
 import com.md.agentplatform.server.service.RagIngestionService;
 import com.md.agentplatform.server.service.RagKnowledgeAdminService;
 import com.md.agentplatform.server.service.RagAnswerService;
@@ -21,6 +26,8 @@ import com.md.agentplatform.server.service.WikiSyncService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -36,8 +43,10 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
+import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -69,6 +78,9 @@ public class RagController {
     private final RagAnswerService answers;
     private final WikiSyncService wikiSync;
     private final DataRoleAccessService authorization;
+    private final RagResourceService resources;
+    private final ObjectMapper objectMapper;
+    private final long heartbeatMs;
 
     public RagController(
             RagKnowledgeAdminService documents,
@@ -76,13 +88,19 @@ public class RagController {
             IntelligentRetrievalService retrieval,
             RagAnswerService answers,
             WikiSyncService wikiSync,
-            DataRoleAccessService authorization) {
+            DataRoleAccessService authorization,
+            RagResourceService resources,
+            ObjectMapper objectMapper,
+            @Value("${agent-platform.chat-heartbeat-ms:15000}") long heartbeatMs) {
         this.documents = documents;
         this.ingestion = ingestion;
         this.retrieval = retrieval;
         this.answers = answers;
         this.wikiSync = wikiSync;
         this.authorization = authorization;
+        this.resources = resources;
+        this.objectMapper = objectMapper;
+        this.heartbeatMs = Math.max(1_000L, heartbeatMs);
     }
 
     @GetMapping("/stats")
@@ -200,6 +218,41 @@ public class RagController {
         return blocking(() -> answers.answer(request, userId(jwt)));
     }
 
+    /**
+     * 页面使用的流式 RAG 问答。
+     *
+     * <p>该端点只作为 HTTP/SSE 适配层：检索、资源签名、模型/Agent 流和最终落库都在
+     * {@link RagAnswerService#stream}。事件顺序为 run → resource* → delta* → result → done；
+     * 失败时发 error → done，页面无需根据连接断开猜测是否成功。
+     */
+    @PostMapping(value = "/answer/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<ResponseEntity<?>> answerStream(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody RagAnswerRequest request) {
+        String userId;
+        try {
+            userId = userId(jwt);
+        } catch (RuntimeException error) {
+            return Mono.just(errorResponse(HttpStatus.UNAUTHORIZED, error.getMessage()));
+        }
+        Flux<ChatStreamEvent> frames = Flux.defer(() -> answers.stream(request, userId))
+                .onErrorResume(error -> Flux.just(
+                        ChatStreamEvent.error(
+                                error.getMessage() == null ? "RAG 流式问答失败" : error.getMessage()),
+                        ChatStreamEvent.done(ChatStreamEvent.STATUS_ERROR, 0)));
+        return Mono.just(ResponseEntity.ok()
+                .contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(withHeartbeat(frames)));
+    }
+
+    /** 历史会话里的短期签名过期后，按稳定资源 ID 换取新的 TOS 预览地址。 */
+    @GetMapping("/resources/{resourceId}")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<RagResourceView> resource(@PathVariable String resourceId) {
+        return blocking(() -> resources.resolve(resourceId));
+    }
+
     @GetMapping("/wiki/status")
     @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
     public Mono<WikiSyncStatusView> wikiStatus() {
@@ -236,6 +289,31 @@ public class RagController {
             return displayName.trim();
         }
         return authorization.actor(jwt, null);
+    }
+
+    private Flux<ServerSentEvent<String>> withHeartbeat(Flux<ChatStreamEvent> frames) {
+        Flux<ServerSentEvent<String>> data = frames.map(this::toSse);
+        Flux<ServerSentEvent<String>> heartbeats = Flux.interval(Duration.ofMillis(heartbeatMs))
+                .map(tick -> ServerSentEvent.<String>builder().comment("keep-alive").build());
+        return Flux.merge(data, heartbeats)
+                .takeUntil(frame -> ChatStreamEvent.TYPE_DONE.equals(frame.event()));
+    }
+
+    private ServerSentEvent<String> toSse(ChatStreamEvent frame) {
+        try {
+            return ServerSentEvent.<String>builder()
+                    .event(frame.type())
+                    .data(objectMapper.writeValueAsString(frame))
+                    .build();
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("RAG 事件序列化失败 type=" + frame.type(), e);
+        }
+    }
+
+    private static ResponseEntity<?> errorResponse(HttpStatus status, String message) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(java.util.Map.of("error", message));
     }
 
     private static <T> Mono<T> blocking(Supplier<T> work) {

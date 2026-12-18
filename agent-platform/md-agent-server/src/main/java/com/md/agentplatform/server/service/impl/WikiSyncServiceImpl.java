@@ -13,6 +13,7 @@ import com.md.agentplatform.server.config.ConfluenceProperties;
 import com.md.agentplatform.server.config.RagProperties;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagIndexRequest;
+import com.md.agentplatform.server.rag.RagChunk;
 import com.md.agentplatform.server.rag.RagIndexer;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.WikiSyncService;
@@ -270,7 +271,7 @@ public class WikiSyncServiceImpl implements WikiSyncService {
                 .allowedUserKeys(List.of())
                 .allowedGroupNames(List.of())
                 .syncRunId(runId)
-                .chunks(chunks)
+                .chunks(chunks.stream().map(RagChunk::text).toList())
                 .confluenceId(confluenceId)
                 .spaceKey(space.key())
                 .spaceId(space.id())

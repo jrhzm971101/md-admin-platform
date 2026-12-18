@@ -40,6 +40,8 @@ public class RagDocument {
     /** 来源侧可见性元数据；当前平台读取链路对所有已认证用户共享知识。 */
     private List<String> allowedUserKeys;
     private List<String> allowedGroupNames;
+    /** 当前 chunk 内出现或关联的图片/视频资源，用于回答时回传 TOS 预览地址。 */
+    private List<RagResource> resources;
 
     private String confluenceId;
     private String spaceKey;

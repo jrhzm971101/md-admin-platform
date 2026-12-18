@@ -53,7 +53,9 @@ public class RagIndexer {
         Set<String> chunkHashes = new HashSet<>();
         int lowQualityDropped = 0;
         int duplicatesDropped = 0;
-        for (String chunk : request.chunks()) {
+        List<RagChunk> retainedChunks = new ArrayList<>();
+        for (RagChunk sourceChunk : request.chunks()) {
+            String chunk = sourceChunk == null ? null : sourceChunk.content();
             String cleaned = AiTool.cleanText(RagTextUtils.standardClean(chunk));
             if (cleaned == null || cleaned.isBlank()) {
                 continue;
@@ -68,6 +70,7 @@ public class RagIndexer {
                 continue;
             }
             chunks.add(cleaned);
+            retainedChunks.add(new RagChunk(cleaned, sourceChunk.resources()));
             if (chunks.size() >= ragProperties.getMaxChunksPerDocument()) {
                 break;
             }
@@ -94,8 +97,9 @@ public class RagIndexer {
         BulkRequest.Builder bulk = new BulkRequest.Builder();
         int validChunks = 0;
         long ingestedAt = System.currentTimeMillis();
-        for (int i = 0; i < chunks.size(); i++) {
-            String chunk = chunks.get(i);
+        for (int i = 0; i < retainedChunks.size(); i++) {
+            RagChunk sourceChunk = retainedChunks.get(i);
+            String chunk = sourceChunk.content();
             try {
                 Float[] dense = embeddingService.getVectorByText(
                         request.titleBase() + "\n" + chunk).getDenseEmbeddings();
@@ -125,6 +129,7 @@ public class RagIndexer {
                 document.setIngestedAt(ingestedAt);
                 document.setAllowedUserKeys(request.allowedUserKeys());
                 document.setAllowedGroupNames(request.allowedGroupNames());
+                document.setResources(sourceChunk.resources());
                 document.setConfluenceId(request.confluenceId());
                 document.setSpaceKey(request.spaceKey());
                 document.setSpaceId(request.spaceId());

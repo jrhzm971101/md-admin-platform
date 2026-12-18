@@ -40,6 +40,7 @@ public record RagAnswerResponse(
         String sessionId,
         String runId,
         List<RagSearchHit> sources,
+        List<RagResourceView> resources,
         long retrievalElapsedMs,
         long generationElapsedMs,
         long elapsedMs,

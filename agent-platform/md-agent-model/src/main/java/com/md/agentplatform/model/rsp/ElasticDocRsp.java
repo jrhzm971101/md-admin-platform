@@ -1,6 +1,7 @@
 package com.md.agentplatform.model.rsp;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.md.agentplatform.model.rag.RagResource;
 import lombok.Data;
 
 import java.util.List;
@@ -38,4 +39,5 @@ public class ElasticDocRsp {
     private String lastModified;
     private List<String> allowedUserKeys;
     private List<String> allowedGroupNames;
+    private List<RagResource> resources;
 }

@@ -351,6 +351,21 @@ rag:
   connect-timeout-ms: ${RAG_CONNECT_TIMEOUT_MS:10000}
   read-timeout-ms: ${RAG_READ_TIMEOUT_MS:60000}
   max-chunks-per-document: ${RAG_MAX_CHUNKS:5000}
+  multimodal:
+    enabled: ${RAG_MULTIMODAL_ENABLED:true}
+    vision-base-url: ${RAG_VISION_BASE_URL:https://ark.cn-beijing.volces.com/api/v3}
+    vision-api-key: ${RAG_VISION_API_KEY:}
+    # Ark 原生支持图片/视频输入的视觉理解模型
+    vision-model: ${RAG_VISION_MODEL:doubao-seed-2-0-mini-260428}
+    vision-timeout-ms: ${RAG_VISION_TIMEOUT_MS:120000}
+    vision-max-tokens: ${RAG_VISION_MAX_TOKENS:2048}
+    max-resources-per-document: ${RAG_MAX_RESOURCES_PER_DOCUMENT:200}
+    min-image-pixels: ${RAG_MIN_IMAGE_PIXELS:10000}
+    page-text-min-chars: ${RAG_PAGE_TEXT_MIN_CHARS:40}
+    page-render-dpi: ${RAG_PAGE_RENDER_DPI:144}
+    video-fps: ${RAG_VIDEO_FPS:1.0}
+    tos-prefix: ${RAG_TOS_PREFIX:md-agent-platform/rag-resources}
+    preview-ttl-seconds: ${RAG_PREVIEW_TTL_SECONDS:3600}
 
 # ── Confluence Wiki 同步 ──
 confluence:

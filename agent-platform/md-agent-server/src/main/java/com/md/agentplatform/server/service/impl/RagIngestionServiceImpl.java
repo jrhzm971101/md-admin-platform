@@ -3,17 +3,12 @@ package com.md.agentplatform.server.service.impl;
 import com.md.agentplatform.model.rag.RagDocument;
 import com.md.agentplatform.model.rag.RagIngestionResult;
 import com.md.agentplatform.server.config.RagProperties;
+import com.md.agentplatform.server.rag.RagChunk;
 import com.md.agentplatform.server.rag.RagIndexRequest;
 import com.md.agentplatform.server.rag.RagIndexer;
+import com.md.agentplatform.server.rag.RagMultimodalDocumentProcessor;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.RagIngestionService;
-import com.md.agentplatform.server.tools.AiTool;
-import io.agentscope.core.rag.model.Document;
-import io.agentscope.core.rag.reader.PDFReader;
-import io.agentscope.core.rag.reader.ReaderInput;
-import io.agentscope.core.rag.reader.SplitStrategy;
-import io.agentscope.core.rag.reader.TextReader;
-import io.agentscope.core.rag.reader.WordReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -25,12 +20,11 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * 上传文档入库：PDF / Word / 纯文本 → chunk → dense + summary sparse → ES。
+ * 上传文档入库：解析正文与图片/视频资源 → TOS → OCR/视觉文本 → chunk → ES。
  */
 @Service
 public class RagIngestionServiceImpl implements RagIngestionService {
@@ -39,10 +33,15 @@ public class RagIngestionServiceImpl implements RagIngestionService {
 
     private final RagIndexer indexer;
     private final RagProperties properties;
+    private final RagMultimodalDocumentProcessor multimodalProcessor;
 
-    public RagIngestionServiceImpl(RagIndexer indexer, RagProperties properties) {
+    public RagIngestionServiceImpl(
+            RagIndexer indexer,
+            RagProperties properties,
+            RagMultimodalDocumentProcessor multimodalProcessor) {
         this.indexer = indexer;
         this.properties = properties;
+        this.multimodalProcessor = multimodalProcessor;
     }
 
     @Override
@@ -90,6 +89,14 @@ public class RagIngestionServiceImpl implements RagIngestionService {
         if (path == null || !Files.isRegularFile(path)) {
             return failure("上传文件不存在");
         }
+        try {
+            long size = Files.size(path);
+            if (size <= 0 || size > properties.getMaxFileBytes()) {
+                return failure("文件大小不合法，允许范围 1B-" + properties.getMaxFileBytes() + "B");
+            }
+        } catch (Exception e) {
+            return failure("读取上传文件大小失败: " + e.getMessage());
+        }
         String safeName = isBlank(fileName)
                 ? "upload.txt"
                 : RagTextUtils.fileName(fileName);
@@ -104,14 +111,15 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             String userId,
             String ownerName) {
         try {
-            List<String> chunks = readChunks(path, fileName);
-            if (chunks.isEmpty()) {
-                return failure("文档解析后没有可入库文本");
-            }
-
             String sourceName = fileName;
             String parentId = RagTextUtils.stableDocumentId(
                     "upload", userId, RagTextUtils.sourceKey(sourceLocation));
+            List<RagChunk> chunks = multimodalProcessor.process(
+                    path, sourceName, parentId);
+            if (chunks.isEmpty()) {
+                return failure("文档解析后没有可入库内容");
+            }
+
             String runId = "upload-" + UUID.randomUUID();
             RagIndexRequest request = RagIndexRequest.builder()
                     .parentDocId(parentId)
@@ -134,39 +142,6 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             log.warn("[RAG] 解析文档失败 fileName={}: {}", fileName, e.getMessage(), e);
             return failure("解析文档失败: " + e.getMessage());
         }
-    }
-
-    private List<String> readChunks(Path path, String fileName) {
-        String lower = fileName.toLowerCase();
-        List<Document> documents;
-        if (lower.endsWith(".pdf")) {
-            documents = new PDFReader(
-                    properties.getChunkSize(), SplitStrategy.PARAGRAPH,
-                    properties.getChunkOverlap())
-                    .read(ReaderInput.fromPath(path.toString())).block();
-        } else if (lower.endsWith(".docx") || lower.endsWith(".doc")) {
-            documents = new WordReader().read(ReaderInput.fromPath(path.toString())).block();
-        } else {
-            try {
-                documents = new TextReader()
-                        .read(ReaderInput.fromFile(path.toFile())).block();
-            } catch (Exception e) {
-                throw new IllegalStateException("读取文本文件失败", e);
-            }
-        }
-
-        List<String> chunks = new ArrayList<>();
-        if (documents != null) {
-            for (Document document : documents) {
-                String text = document.getMetadata().getContentText();
-                if (text != null && !text.isBlank()) {
-                    String cleaned = AiTool.cleanText(text);
-                    chunks.addAll(RagTextUtils.splitText(
-                            cleaned, properties.getChunkSize(), properties.getChunkOverlap()));
-                }
-            }
-        }
-        return chunks;
     }
 
     private Path download(String location, String fileName) throws Exception {
@@ -198,6 +173,16 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             case "csv" -> "text/csv";
             case "json" -> "application/json";
             case "html", "htm" -> "text/html";
+            case "png" -> "image/png";
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "webp" -> "image/webp";
+            case "gif" -> "image/gif";
+            case "bmp" -> "image/bmp";
+            case "mp4" -> "video/mp4";
+            case "mov" -> "video/quicktime";
+            case "webm" -> "video/webm";
+            case "avi" -> "video/x-msvideo";
+            case "mkv" -> "video/x-matroska";
             default -> "text/plain";
         };
     }

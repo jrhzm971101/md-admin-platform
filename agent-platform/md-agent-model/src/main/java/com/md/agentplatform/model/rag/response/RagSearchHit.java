@@ -1,5 +1,7 @@
 package com.md.agentplatform.model.rag.response;
 
+import java.util.List;
+
 /**
  * 页面和 Agent 共用的单条 RAG 命中。
  */
@@ -13,5 +15,6 @@ public record RagSearchHit(
         String channel,
         String docType,
         String spaceKey,
-        double score) {
+        double score,
+        List<RagResourceView> resources) {
 }

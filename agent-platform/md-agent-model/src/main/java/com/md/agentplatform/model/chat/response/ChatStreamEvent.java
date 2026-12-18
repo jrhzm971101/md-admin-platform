@@ -1,6 +1,8 @@
 package com.md.agentplatform.model.chat.response;
 
 import com.md.agentplatform.model.chat.model.ApprovalMode;
+import com.md.agentplatform.model.rag.response.RagAnswerResponse;
+import com.md.agentplatform.model.rag.response.RagResourceView;
 
 import com.md.agentplatform.model.alert.request.Text;
 
@@ -26,6 +28,8 @@ import java.util.Map;
  *   <li>{@code tool}     —— 工具调用的开始 / 结束，用来显示「正在做什么」</li>
  *   <li>{@code confirm}  —— 工具调用等待当前用户确认</li>
  *   <li>{@code artifact} —— 平台已保存并登记的可下载文件</li>
+ *   <li>{@code resource} —— RAG 命中的知识库图片/视频资源（带短期 TOS 预览地址）</li>
+ *   <li>{@code result}   —— RAG 问答的完整结构化结果，供历史和评测使用</li>
  *   <li>{@code done}     —— 收口，带最终状态与耗时；正常与异常都会来这一帧</li>
  *   <li>{@code error}    —— 失败摘要，紧跟着仍然是 {@code done}</li>
  * </ul>
@@ -49,6 +53,10 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
     public static final String TYPE_CONFIRM = "confirm";
     /** Assistant 已生成的平台文件。 */
     public static final String TYPE_ARTIFACT = "artifact";
+    /** RAG 命中的知识库图片/视频资源。与 Agent 生成的 artifact 语义分开。 */
+    public static final String TYPE_RESOURCE = "resource";
+    /** RAG 流结束时的完整结构化结果，供历史落盘和离线评测复用。 */
+    public static final String TYPE_RESULT = "result";
     /** 收口。 */
     public static final String TYPE_DONE = "done";
     /** 失败。 */
@@ -164,6 +172,54 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
             data.put("expiresAtMs", artifact.expiresAtMs());
         }
         return new ChatStreamEvent(TYPE_ARTIFACT, data);
+    }
+
+    /** RAG 首帧。沿用 run 类型，额外携带一次问答的 queryId 与生成模式。 */
+    public static ChatStreamEvent ragRun(
+            String queryId,
+            String mode,
+            RagAnswerRequestMeta meta,
+            long startedAtMs) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("queryId", queryId);
+        data.put("mode", mode);
+        data.put("modelRef", meta.modelRef());
+        data.put("agentId", meta.agentId());
+        data.put("sessionId", meta.sessionId());
+        data.put("startedAtMs", startedAtMs);
+        return new ChatStreamEvent(TYPE_RUN, data);
+    }
+
+    /** 检索完成后立即下发知识资源，页面可在文字生成前先加载图片缩略图/视频封面。 */
+    public static ChatStreamEvent resource(RagResourceView resource) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("resourceId", resource.resourceId());
+        data.put("modality", resource.modality());
+        data.put("mimeType", resource.mimeType());
+        data.put("fileName", resource.fileName());
+        data.put("previewUrl", resource.previewUrl());
+        data.put("thumbnailUrl", resource.thumbnailUrl());
+        data.put("pageNumber", resource.pageNumber());
+        data.put("timeStartMs", resource.timeStartMs());
+        data.put("timeEndMs", resource.timeEndMs());
+        data.put("caption", resource.caption());
+        data.put("ocrText", resource.ocrText());
+        data.put("status", resource.status());
+        data.put("expiresAtMs", resource.expiresAtMs());
+        return new ChatStreamEvent(TYPE_RESOURCE, data);
+    }
+
+    /** 完整 RAG 结果。放在 done 前发送，避免前端重复拼装评测字段。 */
+    public static ChatStreamEvent result(RagAnswerResponse response) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("response", response);
+        return new ChatStreamEvent(TYPE_RESULT, data);
+    }
+
+    public record RagAnswerRequestMeta(
+            String modelRef,
+            String agentId,
+            String sessionId) {
     }
 
     /** 收口。 */

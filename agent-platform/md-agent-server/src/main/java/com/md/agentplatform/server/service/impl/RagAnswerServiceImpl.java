@@ -3,6 +3,7 @@ package com.md.agentplatform.server.service.impl;
 import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.rag.request.RagAnswerRequest;
 import com.md.agentplatform.model.rag.response.RagAnswerResponse;
+import com.md.agentplatform.model.rag.response.RagResourceView;
 import com.md.agentplatform.model.rag.response.RagSearchHit;
 import com.md.agentplatform.server.chat.ChatStreamService;
 import com.md.agentplatform.server.model.DbModelFactory;
@@ -19,9 +20,15 @@ import io.agentscope.core.model.Model;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -84,6 +91,35 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         return answerInternal(request, userId, true);
     }
 
+    /**
+     * RAG 流式主链路。
+     *
+     * <p>检索仍在 boundedElastic 上阻塞执行；检索完成后先发 run 和 resource，
+     * 后续才订阅真实模型/Agent 流。这样页面可以在正文生成前看到命中的图片或视频封面，
+     * 同时不改变现有 BM25+稀疏+稠密 RRF 的检索口径。
+     */
+    @Override
+    public Flux<ChatStreamEvent> stream(RagAnswerRequest request, String userId) {
+        return Mono.fromCallable(() -> prepareStream(request, userId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(prepared -> {
+                    Flux<ChatStreamEvent> head = Flux.concat(
+                            Flux.just(ChatStreamEvent.ragRun(
+                                    prepared.queryId(),
+                                    prepared.mode(),
+                                    new ChatStreamEvent.RagAnswerRequestMeta(
+                                            request.modelRef(), request.agentId(), request.sessionId()),
+                                    prepared.startedAtMs())),
+                            Flux.fromIterable(prepared.resources())
+                                    .map(ChatStreamEvent::resource));
+                    Flux<ChatStreamEvent> generation =
+                            "AGENT".equals(prepared.mode())
+                                    ? streamAgent(request, userId, prepared)
+                                    : streamModel(request, prepared);
+                    return Flux.concat(head, generation);
+                });
+    }
+
     private RagAnswerResponse answerInternal(
             RagAnswerRequest request,
             String userId,
@@ -118,6 +154,200 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         }
         answerRecords.record(userId, response);
         return response;
+    }
+
+    private StreamPrepared prepareStream(RagAnswerRequest request, String userId) {
+        if (request == null || request.query() == null || request.query().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "query 不能为空");
+        }
+        if (userId == null || userId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "缺少可信用户身份");
+        }
+        long startedAtMs = System.currentTimeMillis();
+        long startedNanos = System.nanoTime();
+        String query = request.query().trim();
+        String mode = mode(request.mode());
+        int limit = safeLimit(request.limit());
+        String queryId = UUID.randomUUID().toString();
+        long retrievalStarted = System.nanoTime();
+        List<RagSearchHit> sources = retrieval.search(query, userId, limit);
+        long retrievalElapsedMs = elapsedMs(retrievalStarted);
+        return new StreamPrepared(
+                queryId,
+                mode,
+                query,
+                userId,
+                answerPrompt(query, sources),
+                List.copyOf(sources),
+                mergeResources(sources),
+                startedAtMs,
+                startedNanos,
+                retrievalElapsedMs);
+    }
+
+    private Flux<ChatStreamEvent> streamModel(
+            RagAnswerRequest request,
+            StreamPrepared prepared) {
+        return Flux.defer(() -> {
+            String requestedRef = blankToNull(request.modelRef());
+            if (requestedRef == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "标准问答必须指定 modelRef");
+            }
+            Model model = modelFactory.resolve(requestedRef);
+            ModelIdentity identity = model instanceof ModelIdentity candidate ? candidate : null;
+            long generationStarted = System.nanoTime();
+            StringBuilder answer = new StringBuilder();
+            AtomicReference<ChatUsage> latestUsage = new AtomicReference<>();
+            AtomicReference<RagAnswerResponse> finalResponse = new AtomicReference<>();
+            List<Msg> messages = List.of(
+                    Msg.builder().role(MsgRole.SYSTEM).textContent(SYSTEM_PROMPT).build(),
+                    Msg.builder().role(MsgRole.USER).textContent(prepared.prompt()).build());
+
+            Flux<ChatStreamEvent> deltas = model.stream(messages, List.of(), GenerateOptions.builder().build())
+                    .timeout(GENERATION_TIMEOUT)
+                    .concatMap(response -> {
+                        StringBuilder delta = new StringBuilder();
+                        if (response.getContent() != null) {
+                            response.getContent().forEach(block -> {
+                                if (block instanceof TextBlock text && text.getText() != null) {
+                                    delta.append(text.getText());
+                                }
+                            });
+                        }
+                        if (response.getUsage() != null) {
+                            latestUsage.set(response.getUsage());
+                        }
+                        if (delta.isEmpty()) {
+                            return Flux.empty();
+                        }
+                        answer.append(delta);
+                        return Flux.just(ChatStreamEvent.delta(delta.toString()));
+                    });
+            Flux<ChatStreamEvent> completion = Mono.fromCallable(() -> {
+                String text = answer.toString().trim();
+                if (text.isEmpty()) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_GATEWAY, "基础模型没有返回有效答案");
+                }
+                ChatUsage usage = latestUsage.get();
+                RagAnswerResponse response = response(
+                        prepared.queryId(), prepared.query(), "MODEL", text,
+                        requestedRef,
+                        identity == null ? model.getModelName() : identity.modelName(),
+                        identity == null ? null : identity.provider(),
+                        null, null, null,
+                        prepared.sources(),
+                        prepared.resources(),
+                        prepared.retrievalElapsedMs(),
+                        elapsedMs(generationStarted),
+                        elapsedMs(prepared.startedNanos()),
+                        usage == null ? 0 : usage.getInputTokens(),
+                        usage == null ? 0 : usage.getOutputTokens());
+                finalResponse.set(response);
+                answerRecords.record(prepared.userId(), response);
+                return ChatStreamEvent.result(response);
+            }).subscribeOn(Schedulers.boundedElastic()).flux();
+            Flux<ChatStreamEvent> done = Mono.fromCallable(() -> {
+                RagAnswerResponse response = finalResponse.get();
+                return ChatStreamEvent.done(
+                        ChatStreamEvent.STATUS_DONE,
+                        response == null ? elapsedMs(prepared.startedNanos()) : response.elapsedMs());
+            }).subscribeOn(Schedulers.boundedElastic()).flux();
+            return Flux.concat(deltas, completion, done)
+                    .onErrorResume(error -> streamFailure(error, prepared.startedNanos()));
+        });
+    }
+
+    private Flux<ChatStreamEvent> streamAgent(
+            RagAnswerRequest request,
+            String userId,
+            StreamPrepared prepared) {
+        return Flux.defer(() -> {
+            String agentId = blankToNull(request.agentId());
+            if (agentId == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "Agent 模式必须指定 agentId");
+            }
+            if (!chatStreamService.hasAgent(agentId)) {
+                throw new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Agent 不存在或未装配: " + agentId);
+            }
+            String sessionId = blankToNull(request.sessionId());
+            if (sessionId == null) {
+                sessionId = "rag-" + UUID.randomUUID().toString().substring(0, 8);
+            }
+            long generationStarted = System.nanoTime();
+            StringBuilder answer = new StringBuilder();
+            AtomicReference<String> effectiveSession = new AtomicReference<>(sessionId);
+            AtomicReference<String> runId = new AtomicReference<>();
+            AtomicReference<String> failure = new AtomicReference<>();
+            AtomicReference<RagAnswerResponse> finalResponse = new AtomicReference<>();
+            String requestedSession = sessionId;
+
+            Flux<ChatStreamEvent> upstream = chatStreamService
+                    .chat(agentId, SYSTEM_PROMPT + "\n\n" + prepared.prompt(), requestedSession, userId)
+                    .timeout(GENERATION_TIMEOUT)
+                    .concatMap(event -> switch (event.type()) {
+                        case ChatStreamEvent.TYPE_RUN -> {
+                            effectiveSession.set(valueOr(event.data().get("sessionId"), requestedSession));
+                            runId.set(valueOr(event.data().get("runId"), ""));
+                            yield Flux.empty();
+                        }
+                        case ChatStreamEvent.TYPE_DELTA -> {
+                            String delta = valueOr(event.data().get("text"), "");
+                            answer.append(delta);
+                            yield delta.isEmpty() ? Flux.empty() : Flux.just(event);
+                        }
+                        case ChatStreamEvent.TYPE_ERROR -> {
+                            failure.set(valueOr(event.data().get("message"), "Agent 回答失败"));
+                            yield Flux.empty();
+                        }
+                        case ChatStreamEvent.TYPE_CONFIRM -> {
+                            failure.set("知识问答不允许交互式工具确认");
+                            yield Flux.empty();
+                        }
+                        default -> Flux.empty();
+                    });
+            Flux<ChatStreamEvent> completion = Mono.fromCallable(() -> {
+                if (failure.get() != null) {
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, failure.get());
+                }
+                String text = answer.toString().trim();
+                if (text.isEmpty()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Agent 没有返回有效答案");
+                }
+                RagAnswerResponse response = response(
+                        prepared.queryId(), prepared.query(), "AGENT", text,
+                        null, null, null,
+                        agentId, effectiveSession.get(), blankToNull(runId.get()),
+                        prepared.sources(), prepared.resources(),
+                        prepared.retrievalElapsedMs(),
+                        elapsedMs(generationStarted),
+                        elapsedMs(prepared.startedNanos()),
+                        0, 0);
+                finalResponse.set(response);
+                answerRecords.record(userId, response);
+                return ChatStreamEvent.result(response);
+            }).subscribeOn(Schedulers.boundedElastic()).flux();
+            Flux<ChatStreamEvent> done = Mono.fromCallable(() -> {
+                RagAnswerResponse response = finalResponse.get();
+                return ChatStreamEvent.done(
+                        ChatStreamEvent.STATUS_DONE,
+                        response == null ? elapsedMs(prepared.startedNanos()) : response.elapsedMs());
+            }).subscribeOn(Schedulers.boundedElastic()).flux();
+            return Flux.concat(upstream, completion, done)
+                    .onErrorResume(error -> streamFailure(error, prepared.startedNanos()));
+        });
+    }
+
+    private Flux<ChatStreamEvent> streamFailure(Throwable error, long startedNanos) {
+        String message = error instanceof ResponseStatusException status
+                ? valueOr(status.getReason(), status.getMessage())
+                : valueOr(error.getMessage(), error.getClass().getSimpleName());
+        return Flux.just(
+                ChatStreamEvent.error(message),
+                ChatStreamEvent.done(ChatStreamEvent.STATUS_ERROR, elapsedMs(startedNanos)));
     }
 
     private RagAnswerResponse modelAnswer(
@@ -171,6 +401,7 @@ public class RagAnswerServiceImpl implements RagAnswerService {
                 identity == null ? model.getModelName() : identity.modelName(),
                 identity == null ? null : identity.provider(),
                 null, null, null, sources,
+                resources(sources),
                 retrievalElapsedMs, elapsedMs(generationStarted), elapsedMs(startedNanos),
                 usage == null ? 0 : usage.getInputTokens(),
                 usage == null ? 0 : usage.getOutputTokens());
@@ -237,6 +468,7 @@ public class RagAnswerServiceImpl implements RagAnswerService {
                 queryId, query, "AGENT", text,
                 null, null, null,
                 targetAgentId, sessionId.get(), runId.get(), sources,
+                resources(sources),
                 retrievalElapsedMs, elapsedMs(generationStarted), elapsedMs(startedNanos),
                 0, 0);
     }
@@ -253,6 +485,7 @@ public class RagAnswerServiceImpl implements RagAnswerService {
             String sessionId,
             String runId,
             List<RagSearchHit> sources,
+            List<RagResourceView> resources,
             long retrievalElapsedMs,
             long generationElapsedMs,
             long elapsedMs,
@@ -261,7 +494,8 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         return new RagAnswerResponse(
                 queryId, query, mode, PROMPT_VERSION, answer,
                 modelRef, modelName, provider, agentId, sessionId, runId,
-                List.copyOf(sources), retrievalElapsedMs, generationElapsedMs, elapsedMs,
+                List.copyOf(sources), List.copyOf(resources),
+                retrievalElapsedMs, generationElapsedMs, elapsedMs,
                 inputTokens, outputTokens);
     }
 
@@ -278,6 +512,7 @@ public class RagAnswerServiceImpl implements RagAnswerService {
                         .append("来源：")
                         .append(blankToNull(hit.sourceUrl()) == null ? "未知来源" : hit.sourceUrl())
                         .append('\n')
+                        .append(resourcePrompt(hit))
                         .append("内容：")
                         .append(clip(blankToNull(hit.content()) == null
                                 ? hit.summary() : hit.content(), 1800))
@@ -286,6 +521,26 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         }
         prompt.append("\n用户问题：").append(query);
         return prompt.toString();
+    }
+
+    private static String resourcePrompt(RagSearchHit hit) {
+        if (hit.resources() == null || hit.resources().isEmpty()) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("关联资源：");
+        for (int i = 0; i < hit.resources().size(); i++) {
+            RagResourceView resource = hit.resources().get(i);
+            if (i > 0) {
+                text.append("；");
+            }
+            text.append('[').append(resource.resourceId()).append("] ")
+                    .append(blankToNull(resource.fileName()) == null
+                            ? resource.modality() : resource.fileName());
+            if (resource.pageNumber() != null) {
+                text.append("（第 ").append(resource.pageNumber()).append(" 页）");
+            }
+        }
+        return text.append('\n').toString();
     }
 
     private static int safeLimit(Integer limit) {
@@ -319,7 +574,44 @@ public class RagAnswerServiceImpl implements RagAnswerService {
         return value == null ? "" : String.valueOf(value);
     }
 
+    private static String valueOr(Object value, String fallback) {
+        String text = value == null ? "" : String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
+    }
+
+    private static List<RagResourceView> resources(List<RagSearchHit> sources) {
+        Map<String, RagResourceView> unique = new LinkedHashMap<>();
+        for (RagSearchHit hit : sources) {
+            if (hit.resources() == null) {
+                continue;
+            }
+            for (RagResourceView resource : hit.resources()) {
+                if (resource != null && resource.resourceId() != null) {
+                    unique.putIfAbsent(resource.resourceId(), resource);
+                }
+            }
+        }
+        return List.copyOf(unique.values());
+    }
+
+    private static List<RagResourceView> mergeResources(List<RagSearchHit> sources) {
+        return resources(sources);
+    }
+
     private static long elapsedMs(long startedNanos) {
         return Duration.ofNanos(System.nanoTime() - startedNanos).toMillis();
+    }
+
+    private record StreamPrepared(
+            String queryId,
+            String mode,
+            String query,
+            String userId,
+            String prompt,
+            List<RagSearchHit> sources,
+            List<RagResourceView> resources,
+            long startedAtMs,
+            long startedNanos,
+            long retrievalElapsedMs) {
     }
 }

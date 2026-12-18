@@ -22,7 +22,7 @@ public record RagIndexRequest(
         List<String> allowedUserKeys,
         List<String> allowedGroupNames,
         String syncRunId,
-        List<String> chunks,
+        List<RagChunk> chunks,
         String confluenceId,
         String spaceKey,
         String spaceId,

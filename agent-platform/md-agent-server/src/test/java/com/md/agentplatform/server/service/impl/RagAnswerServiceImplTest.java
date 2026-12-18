@@ -41,7 +41,8 @@ class RagAnswerServiceImplTest {
             "wiki",
             "wiki",
             "FIN",
-            0.9);
+            0.9,
+            List.of());
 
     @Test
     void modelModeUsesTrustedUserForRetrievalAndReturnsEvaluationFields() {
@@ -79,6 +80,45 @@ class RagAnswerServiceImplTest {
         verify(retrieval).search("怎么报销", "user-1", 8);
         verify(chat, never()).chat(any(), any(), any(), any());
         verify(records).record(eq("user-1"), any());
+    }
+
+    @Test
+    void streamModeEmitsDeltaResultAndDoneInOrder() {
+        IntelligentRetrievalService retrieval = mock(IntelligentRetrievalService.class);
+        DbModelFactory modelFactory = mock(DbModelFactory.class);
+        ChatStreamService chat = mock(ChatStreamService.class);
+        RagAnswerRecordService records = mock(RagAnswerRecordService.class);
+        Model model = mock(Model.class);
+        when(retrieval.search("怎么报销", "user-stream", 8)).thenReturn(List.of(HIT));
+        when(modelFactory.resolve("model-a")).thenReturn(model);
+        when(model.getModelName()).thenReturn("model-a-upstream");
+        when(model.stream(anyList(), anyList(), any())).thenReturn(Flux.just(
+                ChatResponse.builder()
+                        .content(List.of(TextBlock.builder()
+                                .text("流式回答 [1]")
+                                .build()))
+                        .build()));
+
+        RagAnswerServiceImpl service = new RagAnswerServiceImpl(
+                retrieval, modelFactory, chat, records);
+        List<ChatStreamEvent> events = service.stream(
+                        new RagAnswerRequest("怎么报销", "MODEL", "model-a", null, 8, null),
+                        "user-stream")
+                .collectList()
+                .block();
+
+        assertEquals(
+                List.of(
+                        ChatStreamEvent.TYPE_RUN,
+                        ChatStreamEvent.TYPE_DELTA,
+                        ChatStreamEvent.TYPE_RESULT,
+                        ChatStreamEvent.TYPE_DONE),
+                events.stream().map(ChatStreamEvent::type).toList());
+        assertEquals("流式回答 [1]", events.get(1).data().get("text"));
+        RagAnswerResponse response =
+                (RagAnswerResponse) events.get(2).data().get("response");
+        assertEquals("MODEL", response.mode());
+        assertEquals("流式回答 [1]", response.answer());
     }
 
     @Test

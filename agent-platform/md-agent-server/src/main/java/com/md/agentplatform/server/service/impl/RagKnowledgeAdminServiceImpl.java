@@ -13,19 +13,24 @@ import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.rag.RagResourceStorage;
+import com.md.agentplatform.server.rag.RagResourceService;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.RagKnowledgeAdminService;
 import com.md.agentplatform.server.service.WikiSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * RAG 页面管理实现：文档列表、详情、删除和概览全部直接查询 doc_vector。
@@ -39,16 +44,22 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     private final ElasticsearchClient esClient;
     private final RrfProperties rrfProperties;
     private final RagAccessControl accessControl;
+    private final RagResourceService resourceService;
+    private final ObjectProvider<RagResourceStorage> storageProvider;
     private final WikiSyncService wikiSyncService;
 
     public RagKnowledgeAdminServiceImpl(
             ElasticsearchClient esClient,
             RrfProperties rrfProperties,
             RagAccessControl accessControl,
+            RagResourceService resourceService,
+            ObjectProvider<RagResourceStorage> storageProvider,
             WikiSyncService wikiSyncService) {
         this.esClient = esClient;
         this.rrfProperties = rrfProperties;
         this.accessControl = accessControl;
+        this.resourceService = resourceService;
+        this.storageProvider = storageProvider;
         this.wikiSyncService = wikiSyncService;
     }
 
@@ -136,7 +147,8 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                             hit.id(), source.getChunkIndex(),
                             RagTextUtils.documentTitle(
                                     source.getTitle(), source.getSourceFileName()),
-                            source.getContent()));
+                            source.getContent(),
+                            resourceService.views(source.getResources())));
                 }
             }
             return chunks;
@@ -149,6 +161,7 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
     public void deleteDocument(String parentDocId, String userId, boolean includeAll) {
         RagDocumentView view = document(parentDocId);
         accessControl.assertCanModify(view.ownerUserId(), userId, includeAll);
+        Set<String> resourceKeys = resourceKeys(parentDocId);
         try {
             esClient.deleteByQuery(d -> d
                     .index(rrfProperties.getIndexName())
@@ -157,6 +170,54 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                             .value(parentDocId))));
         } catch (Exception e) {
             throw knowledgeBaseUnavailable(e);
+        }
+        deleteResourceObjects(resourceKeys);
+    }
+
+    private Set<String> resourceKeys(String parentDocId) {
+        RagResourceStorage storage = storageProvider.getIfAvailable();
+        if (storage == null) {
+            return Set.of();
+        }
+        Set<String> keys = new LinkedHashSet<>();
+        try {
+            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+                    .index(rrfProperties.getIndexName())
+                    .query(q -> q.term(t -> t.field("parentDocId").value(parentDocId)))
+                    .size(10_000),
+                    ElasticDocRsp.class);
+            for (Hit<ElasticDocRsp> hit : response.hits().hits()) {
+                ElasticDocRsp source = hit.source();
+                if (source == null || source.getResources() == null) {
+                    continue;
+                }
+                source.getResources().forEach(resource -> {
+                    if (resource.getStorageKey() != null) {
+                        keys.add(resource.getStorageKey());
+                    }
+                    if (resource.getThumbnailKey() != null) {
+                        keys.add(resource.getThumbnailKey());
+                    }
+                });
+            }
+        } catch (Exception e) {
+            log.warn("[RAG] 删除前读取资源清单失败 parentDocId={}: {}", parentDocId, e.getMessage());
+        }
+        return keys;
+    }
+
+    private void deleteResourceObjects(Set<String> keys) {
+        RagResourceStorage storage = storageProvider.getIfAvailable();
+        if (storage == null) {
+            return;
+        }
+        for (String key : keys) {
+            try {
+                storage.delete(key);
+            } catch (Exception e) {
+                // ES 索引已经删除；残留对象由后续对象清理任务兜底，不回滚用户已看到的删除结果。
+                log.warn("[RAG] 删除 TOS 资源失败 key={}: {}", key, e.getMessage());
+            }
         }
     }
 

@@ -73,6 +73,38 @@ RAG 不是单一 Agent 工具，而是由同一套服务支撑的两类入口：
   当前读取链路不据此裁剪知识。
 - 每次写批次带 `syncRunId`，新 chunk 写入成功后才清理同一父文档的旧 chunk。
 
+## 多模态资源
+
+图片、扫描 PDF 和视频画面统一走“资源文本化 + TOS 引用”：
+
+1. PDF 文本页提取正文和内嵌图片；低文本页整页渲染后交给视觉模型；Word 提取正文和内嵌图片；
+   独立图片直接解析，视频通过 ArkService 原生 `video_url + fps` 输入交给视频 VLM。
+2. 原资源上传 TOS，ES 保存稳定地址 `tos://bucket/key`、`storageKey`、缩略图和页码/时间信息。
+   不把会过期的预签名 URL 写入 ES 或可检索正文。
+3. 视觉模型生成 `caption` 和 `ocrText`，按原位置写入文档增强文本。后续 BM25、稀疏向量和稠密向量
+   都基于同一份增强文本，因此图片内容也能被普通文本问题召回。
+4. 回答前由 `RagResourceService` 把稳定 TOS 地址换成短期预览地址；历史记录里的地址过期后，
+   页面通过 `GET /api/rag/resources/{resourceId}` 重新签名一次。
+5. 删除文档时先读取该文档的资源清单，ES 删除成功后同步清理原图和缩略图，失败只记录日志，
+   不回滚用户已经看到的删除结果。
+
+视觉模型通过 `rag.multimodal.vision-model` 配置，当前使用
+`doubao-seed-2-0-mini-260428`。图片传 `image_url`，视频传 `video_url` 和 `video-fps`，
+由 Ark 服务端完成视频解码与采样；本机不需要安装 FFmpeg。Embedding 模型仍只负责向量化，
+不能替代视觉理解模型。
+
+## 流式问答事件
+
+页面使用 `POST /api/rag/answer/stream`，帧结构仍为 `{type, data}`：
+
+1. `run`：queryId、mode、模型/智能体信息；
+2. `resource`：命中的图片/视频及短期预览地址，页面可在正文生成前开始加载；
+3. `delta`：模型或 Agent 的文本增量；
+4. `result`：完整 `RagAnswerResponse`，用于保存历史上限、评测字段和引用；
+5. `done`：终态；失败时为 `error` → `done(ERROR)`。
+
+原有 `POST /api/rag/answer` JSON 接口保留，供离线评测和稳定结果回归使用。
+
 ## 文本清洗
 
 清洗在切片前和写入前各执行一次，避免噪声先占用 Chunk 长度：

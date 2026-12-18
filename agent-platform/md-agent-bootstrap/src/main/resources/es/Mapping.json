@@ -91,6 +91,27 @@
       },
       "allowedGroupNames": {
         "type": "keyword"
+      },
+      "ownerName": {
+        "type": "keyword"
+      },
+      "resources": {
+        "type": "nested",
+        "properties": {
+          "resourceId": { "type": "keyword" },
+          "modality": { "type": "keyword" },
+          "mimeType": { "type": "keyword" },
+          "fileName": { "type": "keyword" },
+          "storageUri": { "type": "keyword" },
+          "storageKey": { "type": "keyword" },
+          "thumbnailUri": { "type": "keyword" },
+          "thumbnailKey": { "type": "keyword" },
+          "pageNumber": { "type": "integer" },
+          "timeStartMs": { "type": "long" },
+          "timeEndMs": { "type": "long" },
+          "caption": { "type": "text" },
+          "ocrText": { "type": "text" }
+        }
       }
     }
   }
