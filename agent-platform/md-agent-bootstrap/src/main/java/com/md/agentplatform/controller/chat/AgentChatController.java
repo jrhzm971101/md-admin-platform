@@ -21,6 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -165,6 +166,30 @@ public class AgentChatController {
     }
 
     /**
+     * 重新连接一次仍在后台执行的对话 run。
+     *
+     * <p>对话执行与原始 HTTP 订阅已解耦；切页或网络断开后，客户端可以凭首帧回执的
+     * runId 重新订阅同一份回放流，而不是再次提交问题。
+     */
+    @GetMapping(value = "/{agentId}/runs/{runId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use') and " +
+            "@resourceAccessAuthorizer.requireAgentInvocation(authentication, #agentId)")
+    public Mono<ResponseEntity<?>> attachRun(
+            @PathVariable("agentId") String agentId,
+            @PathVariable("runId") String runId,
+            @RequestHeader(value = "X-Operator", required = false) String operator) {
+        String effectiveUser = authorization == null
+                ? null
+                : authorization.actor(operator, null);
+        Flux<ChatStreamEvent> frames = chatStreamService.attachRun(agentId, runId, effectiveUser);
+        if (frames == null) {
+            return Mono.just(error(HttpStatus.NOT_FOUND,
+                    "执行流不存在、已过期，或不属于当前用户: " + runId));
+        }
+        return Mono.just(ResponseEntity.ok(withHeartbeat(frames)));
+    }
+
+    /**
      * 错误响应：<b>必须带 body</b>。
      *
      * <p>为什么不能再用 {@code ResponseEntity.notFound().build()}：空 body 传到页面只剩
@@ -192,7 +217,7 @@ public class AgentChatController {
      * 直接 merge 出去连接就永远不会关（页面表现为"答完了但还在转圈"）。
      */
     Flux<ServerSentEvent<String>> frames(String agentId, String message, String sessionId, String userId) {
-        return withHeartbeat(chatStreamService.chat(agentId, message, sessionId, userId));
+        return withHeartbeat(chatStreamService.chatDetached(agentId, message, sessionId, userId));
     }
 
     Flux<ServerSentEvent<String>> frames(
@@ -200,7 +225,7 @@ public class AgentChatController {
             List<ContentBlock> content,
             String sessionId,
             String userId) {
-        return withHeartbeat(chatStreamService.chatContent(agentId, content, sessionId, userId));
+        return withHeartbeat(chatStreamService.chatContentDetached(agentId, content, sessionId, userId));
     }
 
     Flux<ServerSentEvent<String>> confirmFrames(

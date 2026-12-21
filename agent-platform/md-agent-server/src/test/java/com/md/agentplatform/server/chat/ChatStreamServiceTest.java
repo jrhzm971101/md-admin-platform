@@ -25,13 +25,16 @@ import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -324,6 +327,43 @@ class ChatStreamServiceTest {
         assertEquals("subagent", frames.get(1).data().get("kind"));
         assertEquals("subagent", frames.get(2).data().get("kind"));
         assertEquals("主 Agent 最终结论", frames.get(3).data().get("text"));
+    }
+
+    @Test
+    void sseDisconnectKeepsBackgroundRunAliveAndAllowsReattach() {
+        Sinks.Many<AgentEvent> source = Sinks.many().unicast().onBackpressureBuffer();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                return source.asFlux().doOnCancel(() -> cancelled.set(true));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager);
+
+        List<ChatStreamEvent> live = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Disposable subscriber = service.chatDetached(AGENT, "后台继续执行", "s-bg", null)
+                .subscribe(live::add);
+        String runId = String.valueOf(live.get(0).data().get("runId"));
+        subscriber.dispose();
+        assertFalse(cancelled.get(), "SSE 断开不应取消后台 Agent 执行");
+
+        source.tryEmitNext(new TextBlockDeltaEvent("r1", "a1", "后台输出"));
+        source.tryEmitNext(new AgentResultEvent(msg("后台完成")));
+        source.tryEmitComplete();
+
+        List<ChatStreamEvent> replayed = service.attachRun(AGENT, runId, "console")
+                .collectList()
+                .block(Duration.ofSeconds(2));
+        assertFalse(cancelled.get());
+        assertEquals(List.of("run", "delta", "final", "done"), types(replayed));
+        assertEquals("后台完成", replayed.get(2).data().get("text"));
+        service.shutdownDetachedRuns();
     }
 
     @Test

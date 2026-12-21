@@ -33,14 +33,17 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionRule;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.List;
@@ -50,8 +53,11 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * 页面对话：把某个 agent 的一次调用变成一串 {@link ChatStreamEvent}。
@@ -94,12 +100,17 @@ public class ChatStreamService {
      * 框架对该列的上限是 255），留出余量，免得带上前缀后触到限制。
      */
     private static final int PATH_SEGMENT_MAX_LEN = 120;
+    /**
+     * 终端 run 的可回放帧在内存中保留一段时间；更长久的最终回答已经落在消息归档里。
+     */
+    private static final long DETACHED_RUN_RETENTION_MS = 2 * 60_000L;
 
     private final AgentManager agentManager;
     private final PendingConfirmationStore confirmationStore;
     private final AgentRunExecutionStore executionStore;
     private final ApprovalPolicyResolver approvalPolicyResolver;
     private final TaskExecutor resumeExecutor;
+    private final Map<String, DetachedChatRun> detachedRuns = new ConcurrentHashMap<>();
 
     /**
      * 文件能力需要 TOS；本地关闭 Sandbox/TOS 时该 Bean 不存在，普通对话照常工作。
@@ -193,6 +204,40 @@ public class ChatStreamService {
             List<ContentBlock> content,
             String requestedSessionId,
             String requestedUserId) {
+        return chatContent(agentId, content, requestedSessionId, requestedUserId, false);
+    }
+
+    /**
+     * 页面聊天的后台执行入口：首帧仍通过 SSE 回传，但执行本身不依赖这个 HTTP 连接。
+     * 切页、刷新或网络中断只会断开观察者，不会取消 Agent；显式停止仍走 cancel API。
+     */
+    public Flux<ChatStreamEvent> chatContentDetached(
+            String agentId,
+            List<ContentBlock> content,
+            String requestedSessionId,
+            String requestedUserId) {
+        return chatContent(agentId, content, requestedSessionId, requestedUserId, true);
+    }
+
+    /** 页面聊天的纯文本后台执行入口。 */
+    public Flux<ChatStreamEvent> chatDetached(
+            String agentId,
+            String message,
+            String requestedSessionId,
+            String requestedUserId) {
+        return chatContentDetached(
+                agentId,
+                List.of(TextBlock.builder().text(message).build()),
+                requestedSessionId,
+                requestedUserId);
+    }
+
+    private Flux<ChatStreamEvent> chatContent(
+            String agentId,
+            List<ContentBlock> content,
+            String requestedSessionId,
+            String requestedUserId,
+            boolean detached) {
         if (!hasAgent(agentId)) {
             // 控制器已经先判过一次，这里再判是为了守住「谁调用都必须给对 id」这个不变式，
             // 而不是靠调用方自觉。抛出去比返回空流好：空流会让页面显示一个空回答。
@@ -205,8 +250,10 @@ public class ChatStreamService {
             throw new IllegalArgumentException("消息内容不能为空");
         }
         List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).content(content).build());
-        Flux<ChatStreamEvent> stream =
-                execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
+        Flux<ChatStreamEvent> stream = detached
+                ? executeDetached(agentId, msgs, sessionId, userId,
+                        AgentTraceRun.SOURCE_CONSOLE, null, null)
+                : execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
         ChatSessionTitleService titles = sessionTitles;
         if (titles == null) {
             return stream;
@@ -385,7 +432,8 @@ public class ChatStreamService {
 
     private Flux<ChatStreamEvent> resumeFrames(
             PendingConfirmation pending,
-            ResumePlan plan) {
+            ResumePlan plan,
+            Consumer<ChatStreamEvent> observer) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put(Msg.METADATA_CONFIRM_RESULTS, plan.confirmResults());
         metadata.put(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID, plan.replyId());
@@ -394,13 +442,14 @@ public class ChatStreamService {
                 .textContent("用户已处理待确认的工具调用。")
                 .metadata(metadata)
                 .build();
-        return execute(
+        return executeDetached(
                 pending.agentId(),
                 List.of(resume),
                 pending.sessionId(),
                 pending.userId(),
                 AgentTraceRun.SOURCE_CONSOLE,
-                pending.turnId());
+                pending.turnId(),
+                observer);
     }
 
     /**
@@ -414,31 +463,18 @@ public class ChatStreamService {
             AtomicBoolean finalized = new AtomicBoolean(false);
             AtomicReference<String> doneStatus = new AtomicReference<>();
             AtomicReference<String> errorMessage = new AtomicReference<>();
-            return resumeFrames(pending, plan)
-                    .doOnNext(event -> {
-                        if (ChatStreamEvent.TYPE_ERROR.equals(event.type())) {
-                            Object message = event.data().get("message");
-                            errorMessage.set(message == null ? "Agent 恢复执行失败" : String.valueOf(message));
-                        } else if (ChatStreamEvent.TYPE_DONE.equals(event.type())) {
-                            Object status = event.data().get("status");
-                            doneStatus.set(status == null ? ChatStreamEvent.STATUS_DONE : String.valueOf(status));
-                        }
-                    })
-                    .doOnComplete(() -> finalizeResume(
-                            pending.confirmationId(), finalized, doneStatus.get(), errorMessage.get()))
-                    .doOnError(error -> {
-                        if (finalized.compareAndSet(false, true)) {
-                            markResumeFailed(pending.confirmationId(), errorSummary(error));
-                        }
-                    })
-                    .doFinally(signal -> {
-                        if (signal == reactor.core.publisher.SignalType.CANCEL
-                                && finalized.compareAndSet(false, true)) {
-                            markResumeCompleted(
-                                    pending.confirmationId(),
-                                    PendingConfirmation.RESUME_CANCELLED);
-                        }
-                    });
+            return resumeFrames(pending, plan, event -> {
+                if (ChatStreamEvent.TYPE_ERROR.equals(event.type())) {
+                    Object message = event.data().get("message");
+                    errorMessage.set(message == null ? "Agent 恢复执行失败" : String.valueOf(message));
+                } else if (ChatStreamEvent.TYPE_DONE.equals(event.type())) {
+                    Object status = event.data().get("status");
+                    doneStatus.set(status == null ? ChatStreamEvent.STATUS_DONE : String.valueOf(status));
+                    finalizeResume(
+                            pending.confirmationId(), finalized,
+                            doneStatus.get(), errorMessage.get());
+                }
+            });
         });
     }
 
@@ -589,7 +625,7 @@ public class ChatStreamService {
             String sessionId,
             String userId,
             String source) {
-        return execute(agentId, msgs, sessionId, userId, source, null);
+        return execute(agentId, msgs, sessionId, userId, source, null, false, null);
     }
 
     /**
@@ -602,6 +638,33 @@ public class ChatStreamService {
             String userId,
             String source,
             String inheritedTurnId) {
+        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId, false, null);
+    }
+
+    /**
+     * 页面会话的后台执行入口：执行和 SSE 订阅解耦，浏览器断流只停止当前观察者，
+     * 不会取消已经启动的 Agent；显式取消仍通过 run 执行状态机完成。
+     */
+    private Flux<ChatStreamEvent> executeDetached(
+            String agentId,
+            List<Msg> msgs,
+            String sessionId,
+            String userId,
+            String source,
+            String inheritedTurnId,
+            Consumer<ChatStreamEvent> observer) {
+        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId, true, observer);
+    }
+
+    private Flux<ChatStreamEvent> execute(
+            String agentId,
+            List<Msg> msgs,
+            String sessionId,
+            String userId,
+            String source,
+            String inheritedTurnId,
+            boolean detached,
+            Consumer<ChatStreamEvent> observer) {
         return Flux.defer(() -> {
             long startedAt = System.currentTimeMillis();
             String runId = TraceRunIdGenerator.next();
@@ -774,11 +837,116 @@ public class ChatStreamService {
                         return Flux.fromIterable(tail);
                     }));
 
-            return Flux.concat(
+            Flux<ChatStreamEvent> sourceFrames = Flux.concat(
                     Flux.just(ChatStreamEvent.run(
                             agentId, sessionId, userId, runId, turnId, startedAt)),
                     body);
+            if (!detached) {
+                return observer == null ? sourceFrames : sourceFrames.doOnNext(observer);
+            }
+            return detachRun(runId, agentId, userId, sourceFrames, observer);
         });
+    }
+
+    /**
+     * 重新订阅一个仍在内存中的后台 run。断线页面/网络重连可以拿回从头开始的帧；
+     * 超过保留窗口或服务重启后返回 null，由调用方提示改走会话历史回放。
+     */
+    public Flux<ChatStreamEvent> attachRun(String agentId, String runId, String requester) {
+        if (agentId == null || agentId.isBlank() || runId == null || runId.isBlank()) {
+            return null;
+        }
+        DetachedChatRun run = detachedRuns.get(runId.trim());
+        if (run == null || !agentId.equals(run.agentId)) {
+            return null;
+        }
+        if (requester != null && !requester.isBlank() && !requester.equals(run.userId)) {
+            return null;
+        }
+        return run.frames;
+    }
+
+    /**
+     * 用 replay sink 把真实执行与 HTTP 观察者拆开。source 订阅由本服务持有，
+     * 因此任意 SSE 客户端的 cancel/断开都不会传到 AgentRunCoordinator。
+     */
+    private Flux<ChatStreamEvent> detachRun(
+            String runId,
+            String agentId,
+            String userId,
+            Flux<ChatStreamEvent> sourceFrames,
+            Consumer<ChatStreamEvent> observer) {
+        Sinks.Many<ChatStreamEvent> sink = Sinks.many().replay().all();
+        DetachedChatRun run = new DetachedChatRun(agentId, userId, sink.asFlux());
+        DetachedChatRun previous = detachedRuns.put(runId, run);
+        if (previous != null) {
+            Disposable old = previous.subscription.get();
+            if (old != null) {
+                old.dispose();
+            }
+            log.warn("[Chat] 覆盖了重复 runId 的后台执行缓存 run={}", runId);
+        }
+
+        Disposable subscription = sourceFrames.subscribe(
+                frame -> {
+                    if (observer != null) {
+                        try {
+                            observer.accept(frame);
+                        } catch (RuntimeException error) {
+                            log.warn("[Chat] 后台执行观察者处理帧失败 run={} type={} err={}",
+                                    runId, frame.type(), error.toString());
+                        }
+                    }
+                    Sinks.EmitResult emitted = sink.tryEmitNext(frame);
+                    if (emitted != Sinks.EmitResult.OK) {
+                        log.warn("[Chat] 后台执行帧入队失败 run={} type={} result={}",
+                                runId, frame.type(), emitted);
+                    }
+                },
+                error -> {
+                    sink.tryEmitError(error);
+                    scheduleDetachedEviction(runId, run);
+                },
+                () -> {
+                    sink.tryEmitComplete();
+                    scheduleDetachedEviction(runId, run);
+                });
+        run.subscription.set(subscription);
+        return run.frames;
+    }
+
+    private void scheduleDetachedEviction(String runId, DetachedChatRun run) {
+        Schedulers.parallel().schedule(
+                () -> detachedRuns.remove(runId, run),
+                DETACHED_RUN_RETENTION_MS,
+                TimeUnit.MILLISECONDS);
+    }
+
+    @PreDestroy
+    public void shutdownDetachedRuns() {
+        for (DetachedChatRun run : detachedRuns.values()) {
+            Disposable subscription = run.subscription.get();
+            if (subscription != null) {
+                subscription.dispose();
+            }
+        }
+        detachedRuns.clear();
+    }
+
+    private static final class DetachedChatRun {
+        private final String agentId;
+        private final String userId;
+        private final Flux<ChatStreamEvent> frames;
+        private final AtomicReference<Disposable> subscription = new AtomicReference<>();
+
+        private DetachedChatRun(
+                String agentId,
+                String userId,
+                Flux<ChatStreamEvent> frames) {
+            this.agentId = agentId;
+            this.userId = userId;
+            this.frames = frames;
+        }
     }
 
     /**

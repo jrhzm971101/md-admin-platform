@@ -29,6 +29,7 @@ import reactor.core.publisher.Flux;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -164,6 +165,29 @@ class AgentChatControllerTest {
         // 这里只要求非空字符串，避免把测试绑死在某一版时间戳格式上。
         assertThat(frames.get(0).data()).containsPattern("\"runId\":\"[^\"]+\"");
         assertThat(frames.get(3).data()).contains("\"status\":\"DONE\"");
+    }
+
+    @Test
+    @Timeout(30)
+    void reattachEndpointReplaysDetachedRun() {
+        List<ServerSentEvent<String>> first = controller.frames(AGENT, "hi", "s-reattach", null)
+                .collectList()
+                .block(Duration.ofSeconds(20));
+        assertThat(first).isNotNull();
+        var matcher = Pattern.compile("\"runId\":\"([^\"]+)\"").matcher(first.get(0).data());
+        assertThat(matcher.find()).isTrue();
+        String runId = matcher.group(1);
+
+        ResponseEntity<?> response = controller.attachRun(AGENT, runId, null)
+                .block(Duration.ofSeconds(5));
+        assertThat(response).isNotNull();
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+
+        @SuppressWarnings("unchecked")
+        Flux<ServerSentEvent<String>> replay = (Flux<ServerSentEvent<String>>) response.getBody();
+        List<ServerSentEvent<String>> replayed = replay.collectList().block(Duration.ofSeconds(20));
+        assertThat(replayed).extracting(ServerSentEvent::event)
+                .containsExactly("run", "delta", "delta", "done");
     }
 
     /** 请求不带会话键时，后端现生成一个并回执 —— 前端第 2 轮要把它带回来。 */
