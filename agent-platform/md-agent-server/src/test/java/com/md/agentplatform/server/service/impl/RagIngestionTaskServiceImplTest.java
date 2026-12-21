@@ -3,7 +3,6 @@ package com.md.agentplatform.server.service.impl;
 import com.md.agentplatform.model.rag.RagIngestionResult;
 import com.md.agentplatform.model.rag.RagIngestionTaskStatus;
 import com.md.agentplatform.model.rag.response.RagIngestionTaskView;
-import com.md.agentplatform.server.config.RagMultimodalProperties;
 import com.md.agentplatform.server.config.RagProperties;
 import com.md.agentplatform.server.rag.RagIngestionProgress;
 import com.md.agentplatform.server.rag.RagResourceStorage;
@@ -18,6 +17,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,6 +30,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -45,6 +47,8 @@ class RagIngestionTaskServiceImplTest {
         dataSource.setUser("sa");
         RagIngestionService ingestion = mock(RagIngestionService.class);
         List<RagIngestionTaskStatus> stages = new ArrayList<>();
+        CountDownLatch workerBlocked = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
         when(ingestion.ingestPath(
                 any(Path.class),
                 eq("异步文档.txt"),
@@ -55,6 +59,8 @@ class RagIngestionTaskServiceImplTest {
                     Path stagingPath = invocation.getArgument(0);
                     assertEquals("source.txt", stagingPath.getFileName().toString());
                     assertFalse(stagingPath.toString().contains("异步文档"));
+                    workerBlocked.countDown();
+                    assertTrue(releaseWorker.await(5, TimeUnit.SECONDS));
                     RagIngestionProgress progress = invocation.getArgument(4);
                     for (RagIngestionTaskStatus stage : List.of(
                             RagIngestionTaskStatus.PARSING,
@@ -69,7 +75,8 @@ class RagIngestionTaskServiceImplTest {
                 });
         @SuppressWarnings("unchecked")
         ObjectProvider<RagResourceStorage> storageProvider = mock(ObjectProvider.class);
-        when(storageProvider.getIfAvailable()).thenReturn(null);
+        RagResourceStorage storage = mock(RagResourceStorage.class);
+        when(storageProvider.getIfAvailable()).thenReturn(storage);
         RagProperties ragProperties = new RagProperties();
         ragProperties.setIngestionStagingDir(tempDir.resolve("staging").toString());
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -82,7 +89,6 @@ class RagIngestionTaskServiceImplTest {
                     dataSource,
                     storageProvider,
                     ragProperties,
-                    new RagMultimodalProperties(),
                     ingestion,
                     executor);
             Path uploaded = Files.writeString(tempDir.resolve("source-input.txt"), "异步文档");
@@ -91,7 +97,10 @@ class RagIngestionTaskServiceImplTest {
                     service.enqueueUpload(uploaded, "异步文档.txt", "user-1", "张三");
             assertEquals(RagIngestionTaskStatus.QUEUED, task.status());
             assertEquals("异步文档.txt", task.sourceName());
+            assertTrue(workerBlocked.await(2, TimeUnit.SECONDS));
+            verifyNoInteractions(storage);
 
+            releaseWorker.countDown();
             RagIngestionTaskView finished = awaitTerminal(service, task.taskId());
             assertEquals(RagIngestionTaskStatus.SUCCEEDED, finished.status());
             assertEquals(3, finished.chunksIndexed());
@@ -136,7 +145,6 @@ class RagIngestionTaskServiceImplTest {
                     dataSource,
                     storageProvider,
                     ragProperties,
-                    new RagMultimodalProperties(),
                     ingestion,
                     executor);
             Path uploaded = tempDir.resolve("large.mp4");

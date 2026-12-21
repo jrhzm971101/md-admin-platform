@@ -4,7 +4,6 @@ import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.model.rag.RagIngestionResult;
 import com.md.agentplatform.model.rag.RagIngestionTaskStatus;
 import com.md.agentplatform.model.rag.response.RagIngestionTaskView;
-import com.md.agentplatform.server.config.RagMultimodalProperties;
 import com.md.agentplatform.server.config.RagProperties;
 import com.md.agentplatform.server.rag.RagIngestionProgress;
 import com.md.agentplatform.server.rag.RagResourceStorage;
@@ -39,9 +38,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 文档异步入库状态机。
  *
- * <p>上传请求只负责把文件放进暂存存储并写入 QUEUED 任务；真正的解析、VLM 和向量化
- * 在独立线程池执行。每个阶段通过 CAS 更新数据库，页面轮询即可看到进度。workerId
- * 用于防止同一任务被多个服务实例重复消费。
+ * <p>上传请求只负责把已接收的文件移动到本机暂存目录并写入 QUEUED 任务；真正的解析、
+ * VLM 和向量化在独立线程池执行。每个阶段通过 CAS 更新数据库，页面轮询即可看到进度。
+ * workerId 用于防止同一任务被多个服务实例重复消费。
+ *
+ * <p>上传请求内不能把文件再同步传到 TOS：浏览器已经把完整文件传进服务端，若返回
+ * 202 前再传一次对象存储，接口耗时就会被两份带宽叠加，大文件需要十几秒才看到任务。
+ * {@code ragIngestionExecutor} 是当前实例内执行，因此先落本机暂存即可；文档里的图片、
+ * 视频仍由解析线程在后台写 TOS，不受这条同步请求链路影响。
  */
 @Service
 public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
@@ -74,7 +78,6 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
     private final AtomicBoolean schemaReady = new AtomicBoolean(false);
     private final ObjectProvider<RagResourceStorage> storageProvider;
     private final RagProperties ragProperties;
-    private final RagMultimodalProperties multimodalProperties;
     private final RagIngestionService ingestionService;
     private final ThreadPoolTaskExecutor executor;
     private final String workerId;
@@ -83,13 +86,11 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
             DataSource dataSource,
             ObjectProvider<RagResourceStorage> storageProvider,
             RagProperties ragProperties,
-            RagMultimodalProperties multimodalProperties,
             RagIngestionService ingestionService,
             @Qualifier("ragIngestionExecutor") ThreadPoolTaskExecutor executor) {
         this.jdbc = new JdbcTemplate(dataSource);
         this.storageProvider = storageProvider;
         this.ragProperties = ragProperties;
-        this.multimodalProperties = multimodalProperties;
         this.ingestionService = ingestionService;
         this.executor = executor;
         this.workerId = workerName();
@@ -104,27 +105,19 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         String safeName = safeFileName(fileName);
         String originalLocation = "upload://" + safeName;
         String parentDocId = parentId(userId, originalLocation);
-        String sourceKind;
-        String sourceRef;
-        String mediaType;
         validateUpload(uploadedFile);
+        String mediaType = probeMediaType(uploadedFile, safeName);
+
+        /*
+         * 只做本机目录内的移动，不再在 HTTP 线程里调用 TOS。
+         *
+         * DataBufferUtils.write 已经把 multipart 内容落到系统临时目录；把它移动到
+         * ingestionStagingDir 通常是同盘 rename，代价与文件大小无关。即便跨盘退化成
+         * copy，也只发生在本机磁盘之间，不会被对象存储的吞吐拖住。
+         */
+        Path staged;
         try {
-            RagResourceStorage storage = storageProvider.getIfAvailable();
-            mediaType = probeMediaType(uploadedFile, safeName);
-            String stagingName = stagingFileName(safeName);
-            if (storage != null) {
-                String prefix = trimSlash(multimodalProperties.getTosPrefix());
-                String key = prefix + "/ingestion-staging/" + taskId + "/" + stagingName;
-                storage.put(uploadedFile, key, mediaType, fileName);
-                sourceKind = "TOS";
-                sourceRef = key;
-            } else {
-                Path target = localStagingFile(taskId, safeName);
-                Files.createDirectories(target.getParent());
-                Files.copy(uploadedFile, target, StandardCopyOption.REPLACE_EXISTING);
-                sourceKind = "LOCAL";
-                sourceRef = target.toString();
-            }
+            staged = stageUpload(uploadedFile, taskId, safeName);
         } catch (Exception e) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
@@ -133,18 +126,29 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         }
 
         long now = System.currentTimeMillis();
-        jdbc.update("""
-                        INSERT INTO md_rag_ingestion_task(
-                            task_id, parent_doc_id, source_name, source_kind, source_ref,
-                            original_location, media_type, owner_user_id, owner_name,
-                            status, message, created_at_ms, updated_at_ms
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                taskId, parentDocId, safeName, sourceKind, sourceRef,
-                originalLocation, mediaType,
-                userId, ownerName, RagIngestionTaskStatus.QUEUED.name(),
-                "已收到文档，等待后台处理", now, now);
-        submit(taskId);
+        try {
+            jdbc.update("""
+                            INSERT INTO md_rag_ingestion_task(
+                                task_id, parent_doc_id, source_name, source_kind, source_ref,
+                                original_location, media_type, owner_user_id, owner_name,
+                                status, message, created_at_ms, updated_at_ms
+                            ) VALUES (?, ?, ?, 'LOCAL', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                    taskId, parentDocId, safeName, staged.toString(),
+                    originalLocation, mediaType,
+                    userId, ownerName, RagIngestionTaskStatus.QUEUED.name(),
+                    "已收到文档，等待后台处理", now, now);
+        } catch (RuntimeException e) {
+            deleteStagedFile(staged);
+            throw e;
+        }
+        if (submit(taskId)) {
+            // 入队成功就返回任务快照，不再额外回查一次远程数据库等待响应。
+            return queuedView(taskId, parentDocId, safeName, userId, ownerName,
+                    "已收到文档，等待后台处理", now);
+        }
+        // 队列拒绝时 submit 已把任务置为 FAILED，回查一次拿到统一失败响应。
+        deleteStagedFile(staged);
         return getById(taskId);
     }
 
@@ -170,7 +174,10 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
                 taskId, parentId(userId, normalized), sourceName, normalized, normalized,
                 null, userId, ownerName, RagIngestionTaskStatus.QUEUED.name(),
                 "已提交，等待后台处理", now, now);
-        submit(taskId);
+        if (submit(taskId)) {
+            return queuedView(taskId, parentId(userId, normalized), sourceName,
+                    userId, ownerName, "已提交，等待后台处理", now);
+        }
         return getById(taskId);
     }
 
@@ -212,9 +219,10 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         return view;
     }
 
-    private void submit(String taskId) {
+    private boolean submit(String taskId) {
         try {
             executor.execute(() -> run(taskId));
+            return true;
         } catch (RuntimeException e) {
             jdbc.update("""
                             UPDATE md_rag_ingestion_task
@@ -229,6 +237,7 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
                     System.currentTimeMillis(),
                     taskId,
                     RagIngestionTaskStatus.QUEUED.name());
+            return false;
         }
     }
 
@@ -425,6 +434,35 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
                 .resolve(stagingFileName(fileName));
     }
 
+    /**
+     * 把 multipart 临时文件移入任务自己的目录。
+     *
+     * <p>正常情况下 {@link Files#move} 只是同盘 rename；跨盘或文件被短暂占用时退化为
+     * copy。两个分支都由任务目录接管文件的后续生命周期，HTTP 请求结束时 controller
+     * 会先删除自己的临时文件（已经 move 成功时该删除是空操作）。
+     */
+    private Path stageUpload(Path uploadedFile, String taskId, String safeName) throws Exception {
+        Path target = localStagingFile(taskId, safeName);
+        Files.createDirectories(target.getParent());
+        try {
+            Files.move(uploadedFile, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception moveFailure) {
+            Files.copy(uploadedFile, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return target;
+    }
+
+    private static void deleteStagedFile(Path staged) {
+        try {
+            Files.deleteIfExists(staged);
+            if (staged != null && staged.getParent() != null) {
+                Files.deleteIfExists(staged.getParent());
+            }
+        } catch (Exception ignored) {
+            // 清理是补偿动作，不能覆盖真正的入库异常。
+        }
+    }
+
     private RagResourceStorage storage() {
         RagResourceStorage storage = storageProvider.getIfAvailable();
         if (storage == null) {
@@ -500,6 +538,31 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         return "rag-" + UUID.randomUUID().toString().replace("-", "");
     }
 
+    private static RagIngestionTaskView queuedView(
+            String taskId,
+            String parentDocId,
+            String sourceName,
+            String userId,
+            String ownerName,
+            String message,
+            long now) {
+        return new RagIngestionTaskView(
+                taskId,
+                null,
+                parentDocId,
+                sourceName,
+                userId,
+                ownerName,
+                RagIngestionTaskStatus.QUEUED,
+                message,
+                0,
+                null,
+                now,
+                null,
+                now,
+                null);
+    }
+
     private static String workerName() {
         String host;
         try {
@@ -564,16 +627,6 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         if (userId == null || userId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "缺少可信用户身份");
         }
-    }
-
-    private static String trimSlash(String value) {
-        String text = value == null || value.isBlank()
-                ? "md-agent-platform/rag-resources"
-                : value.trim();
-        while (text.endsWith("/")) {
-            text = text.substring(0, text.length() - 1);
-        }
-        return text;
     }
 
     private static String safeMessage(Throwable error) {
