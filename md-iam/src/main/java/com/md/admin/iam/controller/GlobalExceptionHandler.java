@@ -16,6 +16,8 @@ import org.springframework.web.server.MethodNotAllowedException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebInputException;
 
+import java.util.UUID;
+
 /**
  * 统一异常出口。
  *
@@ -50,10 +52,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ServerWebInputException.class)
     public ResponseEntity<R<Void>> malformed(ServerWebInputException e) {
-        String message = "请求格式不正确：" + safeMessage(e, "请检查请求体 JSON 与字段类型");
-        log.warn(message);
+        log.warn("请求格式错误: {}", e.getMessage());
         return ResponseEntity.badRequest()
-                .body(R.fail(ResultCode.BAD_REQUEST.code(), message));
+                .body(R.fail(ResultCode.BAD_REQUEST.code(),
+                        "请求格式不正确，请检查请求体 JSON 与字段类型"));
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -96,10 +98,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<R<Void>> unknown(Exception e) {
-        log.error("未处理异常", e);
+        String errorId = shortErrorId();
+        log.error("未处理异常 errorId={}", errorId, e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(
                 R.fail(ResultCode.INTERNAL_ERROR.code(),
-                        "系统内部错误：" + safeMessage(e, "请稍后重试")));
+                        "服务暂时不可用，请稍后重试（错误编号：" + errorId + "）"));
     }
 
     /**
@@ -127,5 +130,9 @@ public class GlobalExceptionHandler {
         }
         String singleLine = message.replaceAll("[\\r\\n]+", " ").trim();
         return singleLine.length() <= 240 ? singleLine : singleLine.substring(0, 240) + "...";
+    }
+
+    private static String shortErrorId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 }

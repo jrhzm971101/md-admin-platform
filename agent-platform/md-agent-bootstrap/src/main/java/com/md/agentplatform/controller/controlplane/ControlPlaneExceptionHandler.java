@@ -23,6 +23,7 @@ import org.springframework.web.server.ServerWebInputException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 控制面写接口的异常翻译 —— 把领域异常翻译成 HTTP 状态码与页面能直接渲染的 body。
@@ -129,10 +130,9 @@ public class ControlPlaneExceptionHandler {
 
     @ExceptionHandler(ServerWebInputException.class)
     public ResponseEntity<Map<String, Object>> handleMalformedRequest(ServerWebInputException e) {
-        String message = safeMessage(e, "请求格式不正确");
-        log.warn("[Request] 请求格式错误: {}", message);
+        log.warn("[Request] 请求格式错误: {}", e.getMessage());
         return ResponseEntity.badRequest().body(Map.of(
-                "error", "请求格式不正确：" + message,
+                "error", "请求格式不正确，请检查请求体和字段类型",
                 "code", "BAD_REQUEST"));
     }
 
@@ -159,13 +159,15 @@ public class ControlPlaneExceptionHandler {
                 "code", "DATA_CONFLICT"));
     }
 
-    /** 最终兜底：记录完整异常，响应只返回根因摘要，不暴露堆栈。 */
+    /** 最终兜底：完整异常只进日志，页面只拿通用提示与错误编号。 */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleUnknown(Exception e) {
-        log.error("[Unhandled] {}", e.getMessage(), e);
+        String errorId = shortErrorId();
+        log.error("[Unhandled] errorId={} {}", errorId, e.getMessage(), e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
-                "error", "系统内部错误：" + safeMessage(e, "请稍后重试"),
-                "code", "INTERNAL_ERROR"));
+                "error", "服务暂时不可用，请稍后重试（错误编号：" + errorId + "）",
+                "code", "INTERNAL_ERROR",
+                "errorId", errorId));
     }
 
     /** Agent 管理用例的可预期业务失败：404 或冲突。 */
@@ -211,6 +213,10 @@ public class ControlPlaneExceptionHandler {
             current = current.getCause();
         }
         return null;
+    }
+
+    private static String shortErrorId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 
     private static String safeMessage(Throwable error, String fallback) {

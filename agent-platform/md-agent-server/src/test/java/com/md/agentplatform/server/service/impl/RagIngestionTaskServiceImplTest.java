@@ -162,6 +162,43 @@ class RagIngestionTaskServiceImplTest {
         }
     }
 
+    @Test
+    void outOfMemoryDuringParsingMarksTaskFailedWithFriendlyReason() throws Exception {
+        JdbcDataSource dataSource = new JdbcDataSource();
+        dataSource.setURL(
+                "jdbc:h2:mem:rag-task-oom-" + System.nanoTime() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        dataSource.setUser("sa");
+        RagIngestionService ingestion = mock(RagIngestionService.class);
+        when(ingestion.ingestPath(
+                any(Path.class), anyString(), anyString(), anyString(), any(RagIngestionProgress.class)))
+                .thenThrow(new OutOfMemoryError("Java heap space"));
+        @SuppressWarnings("unchecked")
+        ObjectProvider<RagResourceStorage> storageProvider = mock(ObjectProvider.class);
+        RagResourceStorage storage = mock(RagResourceStorage.class);
+        when(storageProvider.getIfAvailable()).thenReturn(storage);
+        RagProperties ragProperties = new RagProperties();
+        ragProperties.setIngestionStagingDir(tempDir.resolve("oom-staging").toString());
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(1);
+        executor.initialize();
+        try {
+            RagIngestionTaskServiceImpl service = new RagIngestionTaskServiceImpl(
+                    dataSource, storageProvider, ragProperties, ingestion, executor);
+            Path uploaded = Files.writeString(tempDir.resolve("oom-source.pdf"), "pdf");
+
+            RagIngestionTaskView task =
+                    service.enqueueUpload(uploaded, "oom.pdf", "user-1", "张三");
+            RagIngestionTaskView finished = awaitTerminal(service, task.taskId());
+
+            assertEquals(RagIngestionTaskStatus.FAILED, finished.status());
+            assertEquals("文件结构较复杂或页面过大，当前环境无法解析，请联系管理员",
+                    finished.errorMessage());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
     private static RagIngestionTaskView awaitTerminal(
             RagIngestionTaskServiceImpl service, String taskId) throws Exception {
         long deadline = System.currentTimeMillis() + 5_000;

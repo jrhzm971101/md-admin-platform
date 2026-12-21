@@ -20,6 +20,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -45,17 +46,19 @@ public class GatewayErrorWebExceptionHandler implements ErrorWebExceptionHandler
         if (exchange.getResponse().isCommitted()) {
             return Mono.error(error);
         }
-        ErrorSpec spec = classify(error);
+        String errorId = shortErrorId();
+        ErrorSpec spec = classify(error, errorId);
         if (spec.status().is5xxServerError()) {
-            log.error("[Gateway] {} path={}", error.getMessage(),
+            log.error("[Gateway] errorId={} {} path={}", errorId, error.getMessage(),
                     exchange.getRequest().getPath().value(), error);
         } else {
-            log.warn("[Gateway] {} path={}", error.getMessage(),
+            log.warn("[Gateway] errorId={} {} path={}", errorId, error.getMessage(),
                     exchange.getRequest().getPath().value());
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", spec.message());
         body.put("code", spec.code());
+        body.put("errorId", errorId);
         body.put("path", exchange.getRequest().getPath().value());
         byte[] bytes;
         try {
@@ -70,7 +73,7 @@ public class GatewayErrorWebExceptionHandler implements ErrorWebExceptionHandler
         return exchange.getResponse().writeWith(Mono.just(buffer));
     }
 
-    private static ErrorSpec classify(Throwable error) {
+    private static ErrorSpec classify(Throwable error, String errorId) {
         Throwable current = error;
         while (current != null) {
             if (current instanceof NotFoundException) {
@@ -95,23 +98,11 @@ public class GatewayErrorWebExceptionHandler implements ErrorWebExceptionHandler
             current = current.getCause();
         }
         return new ErrorSpec(HttpStatus.INTERNAL_SERVER_ERROR, "GATEWAY_ERROR",
-                "网关处理失败：" + safeMessage(error));
+                "网关处理失败，请稍后重试（错误编号：" + errorId + "）");
     }
 
-    private static String safeMessage(Throwable error) {
-        Throwable current = error;
-        String message = null;
-        while (current != null) {
-            if (current.getMessage() != null && !current.getMessage().isBlank()) {
-                message = current.getMessage();
-            }
-            current = current.getCause();
-        }
-        if (message == null || message.isBlank()) {
-            return "请稍后重试";
-        }
-        String singleLine = message.replaceAll("[\\r\\n]+", " ").trim();
-        return singleLine.length() <= 180 ? singleLine : singleLine.substring(0, 180) + "...";
+    private static String shortErrorId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 
     private record ErrorSpec(HttpStatusCode status, String code, String message) {

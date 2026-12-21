@@ -32,11 +32,13 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void unknownExceptionIncludesSafeCause() {
+    void unknownExceptionUsesGenericMessageWithoutLeakingCause() {
         ResponseEntity<R<Void>> response =
                 handler.unknown(new IllegalStateException("数据库连接池已耗尽"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
-        assertThat(response.getBody().msg()).isEqualTo("系统内部错误：数据库连接池已耗尽");
+        assertThat(response.getBody().msg())
+                .startsWith("服务暂时不可用，请稍后重试（错误编号：")
+                .doesNotContain("数据库连接池已耗尽");
     }
 }

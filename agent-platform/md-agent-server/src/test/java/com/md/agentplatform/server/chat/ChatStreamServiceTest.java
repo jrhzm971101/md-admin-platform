@@ -592,7 +592,7 @@ class ChatStreamServiceTest {
         assertEquals("CONSUMED", history.status());
         assertEquals("APPROVED", history.decision());
         assertEquals("FAILED", history.resumeStatus());
-        assertTrue(history.resumeError().contains("模型连接失败"));
+        assertEquals("模型服务暂时不可达，请稍后重试", history.resumeError());
     }
 
     @Test
@@ -657,8 +657,8 @@ class ChatStreamServiceTest {
         List<ChatStreamEvent> frames = service.chat(AGENT, "hi", null, null).collectList().block();
 
         assertEquals(List.of("run", "error", "done"), types(frames));
-        assertTrue(String.valueOf(frames.get(1).data().get("message")).contains("模型超时"),
-                "错误摘要要带原始信息，否则页面上只看到一句无用的类名");
+        assertEquals("请求处理超时，请稍后重试", frames.get(1).data().get("message"),
+                "错误摘要要给用户可执行的文案，不能带异常类名和底层堆栈");
         assertEquals(ChatStreamEvent.STATUS_ERROR, frames.get(2).data().get("status"));
     }
 

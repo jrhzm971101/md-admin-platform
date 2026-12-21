@@ -63,8 +63,11 @@ class DataPlatformExceptionHandlerTest {
                 .expectStatus().is5xxServerError()
                 .expectBody()
                 .jsonPath("$.code").isEqualTo(500)
-                .jsonPath("$.message").value(message ->
-                        assertThat(String.valueOf(message)).contains("连接池炸了"));
+                .jsonPath("$.message").value(message -> {
+                    assertThat(String.valueOf(message))
+                            .startsWith("服务暂时不可用，请稍后重试（错误编号：");
+                    assertThat(String.valueOf(message)).doesNotContain("连接池炸了");
+                });
     }
 
     @Test

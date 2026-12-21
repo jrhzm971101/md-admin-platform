@@ -13,6 +13,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ControlPlaneExceptionHandlerTest {
 
@@ -77,21 +80,24 @@ class ControlPlaneExceptionHandlerTest {
     void approvalDispatchFailureIsReportedAsRetryableServiceUnavailable() {
         ResponseEntity<Map<String, Object>> response = handler.handleApprovalDispatch(
                 new ApprovalResumeDispatchException(
-                        "审批已保存，但后台恢复任务提交失败：executor saturated", null));
+                        "审批已保存，但后台恢复任务暂时无法启动，请稍后重试", null));
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertEquals("APPROVAL_RESUME_DISPATCH_FAILED", response.getBody().get("code"));
-        assertEquals("审批已保存，但后台恢复任务提交失败：executor saturated",
+        assertEquals("审批已保存，但后台恢复任务暂时无法启动，请稍后重试",
                 response.getBody().get("error"));
     }
 
     @Test
-    void unknownExceptionKeepsSafeRootCauseSummary() {
+    void unknownExceptionUsesGenericMessageWithoutLeakingCause() {
         ResponseEntity<Map<String, Object>> response =
                 handler.handleUnknown(new IllegalStateException("模型装配超时"));
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
-        assertEquals("系统内部错误：模型装配超时", response.getBody().get("error"));
         assertEquals("INTERNAL_ERROR", response.getBody().get("code"));
+        String error = String.valueOf(response.getBody().get("error"));
+        assertTrue(error.startsWith("服务暂时不可用，请稍后重试（错误编号："));
+        assertFalse(error.contains("模型装配超时"));
+        assertNotNull(response.getBody().get("errorId"));
     }
 }

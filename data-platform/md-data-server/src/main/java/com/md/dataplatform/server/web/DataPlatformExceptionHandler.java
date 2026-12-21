@@ -17,6 +17,8 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 
+import java.util.UUID;
+
 /**
  * data-platform 全局异常处理。
  *
@@ -72,7 +74,7 @@ public class DataPlatformExceptionHandler {
         logger.warn("请求格式错误: {}, path={}",
                 e.getMessage(), exchange.getRequest().getPath().value());
         return Mono.just(badRequest(
-                "请求格式不正确：" + safeMessage(e, "请检查请求体和字段类型"),
+                "请求格式不正确，请检查请求体和字段类型",
                 exchange));
     }
 
@@ -133,15 +135,16 @@ public class DataPlatformExceptionHandler {
                         "请求方法不支持：" + exchange.getRequest().getMethod(), path)));
     }
 
-    /** 兜底：记录完整异常，响应保留截断后的根因摘要，不返回堆栈。 */
+    /** 兜底：完整异常只进日志，页面只返回通用提示与错误编号。 */
     @ExceptionHandler(Exception.class)
     public Mono<ResponseEntity<ApiErrorRsp>> handleUnknown(
             Exception e, ServerWebExchange exchange) {
         String path = exchange.getRequest().getPath().value();
-        logger.error("未处理异常, path={}", path, e);
+        String errorId = shortErrorId();
+        logger.error("未处理异常, errorId={}, path={}", errorId, path, e);
         return Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ApiErrorRsp(HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                        "服务内部错误：" + safeMessage(e, "请查看服务端日志"), path)));
+                        "服务暂时不可用，请稍后重试（错误编号：" + errorId + "）", path)));
     }
 
     @ExceptionHandler(ResponseStatusException.class)
@@ -175,5 +178,9 @@ public class DataPlatformExceptionHandler {
         }
         String singleLine = message.replaceAll("[\\r\\n]+", " ").trim();
         return singleLine.length() <= 240 ? singleLine : singleLine.substring(0, 240) + "...";
+    }
+
+    private static String shortErrorId() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 }

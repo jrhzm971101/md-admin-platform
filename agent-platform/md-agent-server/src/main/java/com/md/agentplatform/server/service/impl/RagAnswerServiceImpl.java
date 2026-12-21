@@ -6,6 +6,7 @@ import com.md.agentplatform.model.rag.response.RagAnswerResponse;
 import com.md.agentplatform.model.rag.response.RagResourceView;
 import com.md.agentplatform.model.rag.response.RagSearchHit;
 import com.md.agentplatform.server.chat.ChatStreamService;
+import com.md.agentplatform.server.common.UserFacingErrors;
 import com.md.agentplatform.server.model.DbModelFactory;
 import com.md.agentplatform.server.model.ModelIdentity;
 import com.md.agentplatform.server.service.IntelligentRetrievalService;
@@ -20,6 +21,8 @@ import io.agentscope.core.model.Model;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -51,6 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @Service
 public class RagAnswerServiceImpl implements RagAnswerService {
 
+    private static final Logger log = LoggerFactory.getLogger(RagAnswerServiceImpl.class);
     static final String PROMPT_VERSION = "rag-answer-v1";
     private static final int DEFAULT_LIMIT = 8;
     private static final int MAX_LIMIT = 20;
@@ -342,9 +346,8 @@ public class RagAnswerServiceImpl implements RagAnswerService {
     }
 
     private Flux<ChatStreamEvent> streamFailure(Throwable error, long startedNanos) {
-        String message = error instanceof ResponseStatusException status
-                ? valueOr(status.getReason(), status.getMessage())
-                : valueOr(error.getMessage(), error.getClass().getSimpleName());
+        String message = UserFacingErrors.forRagAnswer(error);
+        log.error("[RAG] 流式回答失败: {}", message, error);
         return Flux.just(
                 ChatStreamEvent.error(message),
                 ChatStreamEvent.done(ChatStreamEvent.STATUS_ERROR, elapsedMs(startedNanos)));

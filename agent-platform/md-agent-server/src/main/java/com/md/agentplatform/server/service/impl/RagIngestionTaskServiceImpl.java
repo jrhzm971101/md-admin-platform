@@ -5,6 +5,7 @@ import com.md.agentplatform.model.rag.RagIngestionResult;
 import com.md.agentplatform.model.rag.RagIngestionTaskStatus;
 import com.md.agentplatform.model.rag.response.RagIngestionTaskView;
 import com.md.agentplatform.server.config.RagProperties;
+import com.md.agentplatform.server.common.UserFacingErrors;
 import com.md.agentplatform.server.rag.RagIngestionProgress;
 import com.md.agentplatform.server.rag.RagResourceStorage;
 import com.md.agentplatform.server.rag.RagTextUtils;
@@ -121,7 +122,7 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         } catch (Exception e) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "文档暂存失败，请稍后重试: " + safeMessage(e),
+                    "文档暂存失败，请稍后重试",
                     e);
         }
 
@@ -232,7 +233,7 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
                             """,
                     RagIngestionTaskStatus.FAILED.name(),
                     "后台任务队列已满，请稍后重试",
-                    safeMessage(e),
+                    UserFacingErrors.forDocumentIngestion(e),
                     System.currentTimeMillis(),
                     System.currentTimeMillis(),
                     taskId,
@@ -272,9 +273,9 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
             } else {
                 fail(taskId, result == null ? "文档入库未返回结果" : result.message());
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             log.error("[RAG Task] 入库任务失败 task={}", taskId, e);
-            fail(taskId, safeMessage(e));
+            fail(taskId, UserFacingErrors.forDocumentIngestion(e));
         } finally {
             cleanup(row(taskId), downloaded);
         }
@@ -495,7 +496,7 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         } catch (Exception e) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "读取上传文件失败: " + safeMessage(e),
+                    "读取上传文件失败，请稍后重试",
                     e);
         }
     }
@@ -627,13 +628,6 @@ public class RagIngestionTaskServiceImpl implements RagIngestionTaskService {
         if (userId == null || userId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "缺少可信用户身份");
         }
-    }
-
-    private static String safeMessage(Throwable error) {
-        String message = error == null ? null : error.getMessage();
-        return message == null || message.isBlank()
-                ? error == null ? "未知错误" : error.getClass().getSimpleName()
-                : message;
     }
 
     private static String clip(String value, int max) {

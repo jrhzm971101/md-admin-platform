@@ -13,8 +13,8 @@ import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
+import com.md.agentplatform.server.common.UserFacingErrors;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
-import com.md.agentplatform.server.runtime.AgentExecutionTimeoutException;
 import com.md.agentplatform.server.session.ChatSessionTitleService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
@@ -503,7 +503,7 @@ public class ChatStreamService {
         } catch (RuntimeException error) {
             markResumeFailed(pending.confirmationId(), errorSummary(error));
             throw new ApprovalResumeDispatchException(
-                    "审批已保存，但后台恢复任务提交失败：" + errorSummary(error), error);
+                    "审批已保存，但后台恢复任务暂时无法启动，请稍后重试", error);
         }
     }
 
@@ -598,13 +598,7 @@ public class ChatStreamService {
     }
 
     private static String errorSummary(Throwable error) {
-        if (error == null) {
-            return "Agent 恢复执行失败";
-        }
-        String message = error.getMessage();
-        return message == null || message.isBlank()
-                ? error.getClass().getSimpleName()
-                : error.getClass().getSimpleName() + ": " + message;
+        return UserFacingErrors.forAgentExecution(error);
     }
 
     private record ResumePlan(
@@ -839,10 +833,7 @@ public class ChatStreamService {
                                 && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
                             archive.finishTurn(turnId, runId, "FAILED");
                         }
-                        String summary = err instanceof AgentExecutionTimeoutException
-                                ? err.getMessage()
-                                : err.getClass().getSimpleName()
-                                        + (err.getMessage() == null ? "" : ": " + err.getMessage());
+                        String summary = UserFacingErrors.forAgentExecution(err);
                         log.error("[Chat] 失败 run={} agent={} session={} err={}",
                                 runId, agentId, sessionId, summary, err);
                         return Flux.just(ChatStreamEvent.error(summary));

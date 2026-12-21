@@ -9,6 +9,7 @@ import com.md.agentplatform.server.rag.RagIndexRequest;
 import com.md.agentplatform.server.rag.RagIndexer;
 import com.md.agentplatform.server.rag.RagIngestionProgress;
 import com.md.agentplatform.server.rag.RagMultimodalDocumentProcessor;
+import com.md.agentplatform.server.common.UserFacingErrors;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.RagIngestionService;
 import org.slf4j.Logger;
@@ -70,7 +71,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
                 sourcePath = Path.of(location).toAbsolutePath().normalize();
             }
             if (!Files.isRegularFile(sourcePath)) {
-                return failure("文件不存在: " + sourcePath);
+                return failure("文件不存在或无法访问，请确认路径后重试");
             }
             long size = Files.size(sourcePath);
             if (size <= 0 || size > properties.getMaxFileBytes()) {
@@ -79,7 +80,7 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             return ingestFile(sourcePath, fileName, location, userId, ownerName, progress);
         } catch (Exception e) {
             log.warn("[RAG] 文档入库失败 location={} user={}: {}", location, userId, e.getMessage(), e);
-            return failure("文档入库失败: " + e.getMessage());
+            return failure(UserFacingErrors.forDocumentIngestion(e));
         } finally {
             deleteTemp(temp);
         }
@@ -151,7 +152,10 @@ public class RagIngestionServiceImpl implements RagIngestionService {
             return indexer.index(request, progress);
         } catch (Exception e) {
             log.warn("[RAG] 解析文档失败 fileName={}: {}", fileName, e.getMessage(), e);
-            return failure("解析文档失败: " + e.getMessage());
+            return failure(UserFacingErrors.forDocumentIngestion(e));
+        } catch (OutOfMemoryError e) {
+            log.error("[RAG] 解析文档内存不足 fileName={}", fileName, e);
+            return failure(UserFacingErrors.forDocumentIngestion(e));
         }
     }
 
