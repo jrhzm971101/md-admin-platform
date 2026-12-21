@@ -14,6 +14,7 @@ import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
+import com.md.agentplatform.server.runtime.AgentExecutionTimeoutException;
 import com.md.agentplatform.server.session.ChatSessionTitleService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
@@ -133,6 +134,10 @@ public class ChatStreamService {
      */
     @Autowired(required = false)
     private AgentRunTraceMiddleware runTraceMiddleware;
+
+    /** 子 Agent 公开进度桥；测试直接 new 服务时可为空。 */
+    @Autowired(required = false)
+    private SubagentProgressBroker progressBroker;
 
     /** 测试便捷构造：确认缓存只在该服务实例内有效。 */
     public ChatStreamService(AgentManager agentManager) {
@@ -720,7 +725,21 @@ public class ChatStreamService {
             log.info("[Chat] 开始 run={} turn={} agent={} session={} user={} messages={}",
                     runId, turnId, agentId, sessionId, userId, msgs.size());
 
-            Flux<ChatStreamEvent> body = agentManager.stream(agentId, msgs, ctx)
+            Flux<ChatStreamEvent> progressFrames = progressBroker == null
+                    ? Flux.empty()
+                    : progressBroker.stream(runId).map(progress -> ChatStreamEvent.subagentProgress(
+                            progress.agentId(),
+                            progress.iteration(),
+                            progress.phase(),
+                            progress.tool(),
+                            progress.summary(),
+                            progress.state(),
+                            progress.atMs()));
+            Flux<ChatStreamEvent> toolActionFrames = progressBroker == null
+                    ? Flux.empty()
+                    : progressBroker.toolActions(runId).map(action -> ChatStreamEvent.toolAction(
+                            action.callId(), action.name(), action.summary(), action.atMs()));
+            Flux<ChatStreamEvent> agentFrames = agentManager.stream(agentId, msgs, ctx)
                     // 一个上游事件可能产出多帧（例如工具结束帧 + 本轮上传的产物帧），
                     // 不能用 handle：Reactor 的 fuseable handle 对同一个上游事件只允许 next 一次。
                     .concatMap(event -> {
@@ -820,8 +839,10 @@ public class ChatStreamService {
                                 && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
                             archive.finishTurn(turnId, runId, "FAILED");
                         }
-                        String summary = err.getClass().getSimpleName()
-                                + (err.getMessage() == null ? "" : ": " + err.getMessage());
+                        String summary = err instanceof AgentExecutionTimeoutException
+                                ? err.getMessage()
+                                : err.getClass().getSimpleName()
+                                        + (err.getMessage() == null ? "" : ": " + err.getMessage());
                         log.error("[Chat] 失败 run={} agent={} session={} err={}",
                                 runId, agentId, sessionId, summary, err);
                         return Flux.just(ChatStreamEvent.error(summary));
@@ -829,13 +850,51 @@ public class ChatStreamService {
                     .concatWith(Flux.defer(() -> {
                         long elapsedMs = System.currentTimeMillis() - startedAt;
                         String finalStatus = finalStatus(runId, status.get());
+                        reconcileExecutionTerminal(runId, finalStatus);
                         List<ChatStreamEvent> tail = new ArrayList<>();
                         emitArtifacts(artifacts, runId, emittedArtifacts, tail::add);
                         tail.add(ChatStreamEvent.done(finalStatus, elapsedMs));
                         log.info("[Chat] 结束 run={} turn={} agent={} session={} status={} elapsedMs={}",
                                 runId, turnId, agentId, sessionId, finalStatus, elapsedMs);
                         return Flux.fromIterable(tail);
-                    }));
+                    }))
+                    .doFinally(signal -> {
+                        if (progressBroker != null) {
+                            progressBroker.complete(runId);
+                        }
+                    });
+            /*
+             * 主 Agent 流是唯一的完成信号。进度流是长期打开的辅助 hot stream，
+             * 不能直接与主流程 merge 让 merge 等待它们自然结束；否则框架已经完成、
+             * trace 也已 success 时，SSE 仍可能卡在运行中，执行状态也无法收口。
+             */
+            Flux<ChatStreamEvent> body = Flux.create(sink -> {
+                Disposable progressSubscription = Flux.empty().subscribe();
+                Disposable toolActionSubscription = Flux.empty().subscribe();
+                if (progressBroker != null) {
+                    progressSubscription = progressFrames.subscribe(sink::next, sink::error);
+                    toolActionSubscription = toolActionFrames.subscribe(sink::next, sink::error);
+                }
+                Disposable agentSubscription = agentFrames.subscribe(
+                        sink::next,
+                        sink::error,
+                        () -> {
+                            if (progressBroker != null) {
+                                progressBroker.complete(runId);
+                            }
+                            sink.complete();
+                        });
+                Disposable finalProgressSubscription = progressSubscription;
+                Disposable finalToolSubscription = toolActionSubscription;
+                sink.onDispose(() -> {
+                    agentSubscription.dispose();
+                    finalProgressSubscription.dispose();
+                    finalToolSubscription.dispose();
+                    if (progressBroker != null) {
+                        progressBroker.complete(runId);
+                    }
+                });
+            });
 
             Flux<ChatStreamEvent> sourceFrames = Flux.concat(
                     Flux.just(ChatStreamEvent.run(
@@ -1016,6 +1075,34 @@ public class ChatStreamService {
         AgentRunExecutionStatus status = execution.statusAsEnum();
         return status == AgentRunExecutionStatus.CANCEL_REQUESTED
                 || status == AgentRunExecutionStatus.CANCELLED;
+    }
+
+    /**
+     * 正常路径由 AgentRunCoordinator 的 usingWhen 收口；发出 done 前再做一次幂等兜底，
+     * 防止 trace 已经完成但执行表仍停在 RUNNING，导致会话永久处理中并挡住下一轮。
+     */
+    private void reconcileExecutionTerminal(String runId, String finalStatus) {
+        if (executionStore == null || ChatStreamEvent.STATUS_WAITING.equals(finalStatus)) {
+            return;
+        }
+        try {
+            AgentRunExecutionEntity row = executionStore.find(runId);
+            if (row == null || row.terminal()) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            String owner = row.getOwnerInstance();
+            if (ChatStreamEvent.STATUS_CANCELLED.equals(finalStatus)) {
+                executionStore.markCancelled(runId, owner, now, "对话流取消收口");
+            } else if (ChatStreamEvent.STATUS_ERROR.equals(finalStatus)) {
+                executionStore.markFailed(runId, owner, now, "CHAT_STREAM_ERROR", "对话流异常结束");
+            } else {
+                executionStore.markDone(runId, owner, now);
+            }
+        } catch (RuntimeException error) {
+            log.warn("[Chat] 兜底收口执行状态失败 run={} status={} err={}",
+                    runId, finalStatus, error.toString());
+        }
     }
 
     private static List<Map<String, Object>> confirmationTools(List<ToolUseBlock> tools) {

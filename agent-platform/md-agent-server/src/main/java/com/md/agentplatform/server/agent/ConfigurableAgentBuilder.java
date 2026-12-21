@@ -6,6 +6,7 @@ import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.BusinessErrorGuardMiddleware;
 import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
 import com.md.agentplatform.server.config.ContextProperties;
@@ -84,6 +85,9 @@ public class ConfigurableAgentBuilder {
      * 不如在这里一次说清。连字符是允许的（框架会用反引号包标识符），反引号本身不允许。
      */
     private static final Pattern STATE_TABLE_PATTERN = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
+    /** 无状态、可共享；框架会把它复制给 Harness 的子 Agent。 */
+    private final BusinessErrorGuardMiddleware businessErrorGuard = new BusinessErrorGuardMiddleware();
 
     @Autowired
     private ApplicationContext applicationContext;
@@ -297,6 +301,7 @@ public class ConfigurableAgentBuilder {
         applyStateStore(builder, def);
         applyTuning(builder, def);
         applyTrace(builder);
+        builder.middleware(businessErrorGuard);
         if (contextPolicy.reactGuardEnabled()) {
             builder.middleware(new ReactContextGuardMiddleware(
                     model, contextPolicy.maxContextTokens(), contextProperties.getReact()));
@@ -341,6 +346,7 @@ public class ConfigurableAgentBuilder {
         applyStateStore(builder, def);
         applyTuning(builder, def, contextPolicy);
         applyTrace(builder, def);
+        builder.middleware(businessErrorGuard);
         for (String subAgentName : def.getSubAgents()) {
             builder.subagentFactory(subAgentName, subAgentResolver);
         }

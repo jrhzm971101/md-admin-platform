@@ -4,8 +4,10 @@ import com.md.agentplatform.model.agent.model.AgentDefinition;
 
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.permission.RuleContextCompiler;
 import com.md.agentplatform.server.controlplane.ControlPlaneReadModel;
+import com.md.agentplatform.server.runtime.AgentExecutionTimeoutException;
 import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import com.md.agentplatform.server.schedule.ScheduleToolContext;
 import io.agentscope.core.ReActAgent;
@@ -26,7 +28,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.Disposable;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +96,9 @@ public class AgentManager {
     /** 所有运行入口的统一执行协调器：会话租约、心跳、收尾与取消归属。 */
     @Autowired
     private AgentRunCoordinator runCoordinator;
+
+    @Autowired
+    private PlatformRuntimeProperties runtimeProperties;
 
     /** 记录“沙箱等前置资源创建失败”的链路；这类失败发生在中间件链之前。 */
     @Autowired
@@ -263,16 +271,50 @@ public class AgentManager {
                     applySubagentPolicy(name, ctx);
                     syncPermissionContext(name, a, ctx);
                     if (a instanceof ReActAgent react) {
-                        return react.streamEvents(msgs, ctx);
+                        return withExecutionDeadline(a, ctx, react.streamEvents(msgs, ctx));
                     }
                     if (a instanceof HarnessAgent harness) {
-                        return harness.streamEvents(msgs, ctx);
+                        return withExecutionDeadline(a, ctx, harness.streamEvents(msgs, ctx));
                     }
                     throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
                 },
                 () -> interruptForLeaseLoss(a, ctx),
                 () -> interruptForLeaseLoss(a, ctx));
         return bootstrapTraceRecorder.recordIfMissing(a, ctx, msgs, execution);
+    }
+
+    /**
+     * 给单次 Agent 执行加总时长上限。
+     *
+     * <p>不能用 {@code Flux.timeout(Duration)}：它重置每个元素，只是“空闲超时”。
+     * 这里用独立 deadline 与执行流 merge，时间到后先中断根 Agent，再以明确错误收口，
+     * 取消会自然传播到仍在等待的子 Agent 调用。
+     */
+    private Flux<AgentEvent> withExecutionDeadline(
+            Agent agent,
+            RuntimeContext ctx,
+            Flux<AgentEvent> execution) {
+        Duration max = runtimeProperties == null
+                ? null : runtimeProperties.getAgent().getMaxExecutionTime();
+        if (max == null || max.isZero() || max.isNegative()) {
+            return execution;
+        }
+        Flux<AgentEvent> deadline = Mono.delay(max).flatMapMany(ignored -> {
+            interruptForLeaseLoss(agent, ctx);
+            return Flux.error(new AgentExecutionTimeoutException(max));
+        });
+        // merge 会等待所有源完成：主执行正常结束后仍被 10 分钟 timer 拖住。
+        // 这里用首终止信号语义，任一方结束/报错就立即结束并取消另一方。
+        return Flux.create(sink -> {
+            Disposable executionSubscription = execution.subscribe(
+                    sink::next, sink::error, sink::complete);
+            Disposable deadlineSubscription = deadline.subscribe(
+                    sink::next, sink::error, sink::complete);
+            sink.onDispose(() -> {
+                executionSubscription.dispose();
+                deadlineSubscription.dispose();
+            });
+        });
     }
 
     private static void interruptForLeaseLoss(Agent agent, RuntimeContext ctx) {

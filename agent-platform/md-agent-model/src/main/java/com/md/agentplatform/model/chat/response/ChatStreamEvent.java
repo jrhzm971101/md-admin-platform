@@ -50,6 +50,10 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
     public static final String TYPE_THINKING = "thinking";
     /** 工具调用状态。 */
     public static final String TYPE_TOOL = "tool";
+    /** 子 Agent 的公开进度摘要；隐藏思考、参数与原始返回。 */
+    public static final String TYPE_SUBAGENT_PROGRESS = "subagent_progress";
+    /** 父 Agent 某个工具调用的脱敏动作摘要，用于补充只有工具名时看不懂的问题。 */
+    public static final String TYPE_TOOL_ACTION = "tool_action";
     /** 工具调用等待用户确认。 */
     public static final String TYPE_CONFIRM = "confirm";
     /** Assistant 已生成的平台文件。 */
@@ -164,6 +168,40 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
             data.put("kind", kind);
         }
         return new ChatStreamEvent(TYPE_TOOL, data);
+    }
+
+    /** 子 Agent 进度摘要，供父行动卡片在等待期间展示“后台仍在推进”。 */
+    public static ChatStreamEvent subagentProgress(
+            String agentId,
+            int iteration,
+            String phase,
+            String tool,
+            String summary,
+            String state,
+            long atMs) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("agentId", agentId);
+        data.put("iteration", iteration);
+        data.put("phase", phase);
+        if (tool != null && !tool.isBlank()) {
+            data.put("tool", tool);
+        }
+        if (summary != null && !summary.isBlank()) {
+            data.put("summary", summary);
+        }
+        data.put("state", state);
+        data.put("atMs", atMs);
+        return new ChatStreamEvent(TYPE_SUBAGENT_PROGRESS, data);
+    }
+
+    public static ChatStreamEvent toolAction(
+            String callId, String name, String summary, long atMs) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("callId", callId);
+        data.put("name", name);
+        data.put("summary", summary);
+        data.put("atMs", atMs);
+        return new ChatStreamEvent(TYPE_TOOL_ACTION, data);
     }
 
     /** 待确认工具调用；参数来自服务端保存的原始 ToolUseBlock。 */

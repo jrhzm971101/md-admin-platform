@@ -7,6 +7,7 @@ import com.md.admin.common.core.web.RequestIdentity;
 import com.md.agentplatform.server.analytics.AnalyticsTelemetryService;
 import com.md.agentplatform.server.analytics.entity.ModelCallFactEntity;
 import com.md.agentplatform.server.analytics.entity.ToolCallFactEntity;
+import com.md.agentplatform.server.chat.SubagentProgressBroker;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.model.ModelIdentity;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
@@ -159,20 +160,29 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     private final AgentTraceRegistry traceRegistry;
     private final PlatformRuntimeProperties runtimeProperties;
     private final AnalyticsTelemetryService analyticsTelemetry;
+    private final SubagentProgressBroker progressBroker;
 
     @Autowired
     public AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
                                    PlatformRuntimeProperties runtimeProperties,
-                                   AnalyticsTelemetryService analyticsTelemetry) {
+                                   AnalyticsTelemetryService analyticsTelemetry,
+                                   SubagentProgressBroker progressBroker) {
         this.traceRegistry = traceRegistry;
         this.runtimeProperties = runtimeProperties;
         this.analyticsTelemetry = analyticsTelemetry;
+        this.progressBroker = progressBroker;
     }
 
     /** 单测兼容：不装配运营事实采集。 */
     AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
                             PlatformRuntimeProperties runtimeProperties) {
-        this(traceRegistry, runtimeProperties, null);
+        this(traceRegistry, runtimeProperties, null, null);
+    }
+
+    AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
+                            PlatformRuntimeProperties runtimeProperties,
+                            AnalyticsTelemetryService analyticsTelemetry) {
+        this(traceRegistry, runtimeProperties, analyticsTelemetry, null);
     }
 
     /**
@@ -323,6 +333,11 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
          * 两个号对不上。现在统一由 Registry 分配，调用方想预先知道 id 只能找它拿。
          */
         private final AgentTraceRun traceRun;
+        /**
+         * 异步子 Agent 被提升为独立 run 后，框架上下文里仍带着派发它的父 runId。
+         * 页面进度桥按这个父 runId 转发；普通同树子 Agent 为 null。
+         */
+        private final String progressParentRunId;
         private final long startedAt = System.currentTimeMillis();
         /**
          * agent 名 → 这个 agent 已经跑过的 ReAct 迭代轮次（取号即自增，从 1 开始）。
@@ -394,8 +409,19 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
          */
         private final AtomicBoolean finished = new AtomicBoolean();
 
-        RunState(AgentTraceRun traceRun) {
+        RunState(AgentTraceRun traceRun, String progressParentRunId) {
             this.traceRun = traceRun;
+            this.progressParentRunId = progressParentRunId;
+        }
+
+        boolean isSubagentForProgress(Agent agent) {
+            return progressParentRunId != null || !isRootAgent(agent);
+        }
+
+        String progressRunId() {
+            return progressParentRunId != null
+                    ? progressParentRunId
+                    : traceRun == null ? null : traceRun.getRunId();
         }
 
         /**
@@ -428,6 +454,14 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             }
             return iterationsByAgent.computeIfAbsent(agentName, key -> new AtomicInteger())
                     .incrementAndGet();
+        }
+
+        int currentIteration(String agentName) {
+            if (agentName == null || agentName.isBlank()) {
+                return 0;
+            }
+            AtomicInteger counter = iterationsByAgent.get(agentName);
+            return counter == null ? 0 : counter.get();
         }
 
         /**
@@ -584,7 +618,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         parentRunId, asyncTaskId))
                 : null;
         RunState state = owner
-                ? new RunState(traceRun)
+                ? new RunState(
+                        traceRun,
+                        existing == null
+                                && suggestedRunId != null
+                                && traceRun != null
+                                && !suggestedRunId.equals(traceRun.getRunId())
+                                ? suggestedRunId : null)
                 : existing;
         if (owner) {
             ctx.put(RUN_STATE_KEY, state);
@@ -636,6 +676,9 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         RunState state = ctx.get(RUN_STATE_KEY);
         // 轮次按 agent 名分桶取号：一批子 agent 是并发进入本方法的，整轮共用一个计数器必然抢号。
         int iteration = state == null ? -1 : state.nextIteration(agent.getName());
+        if (state != null && state.isSubagentForProgress(agent)) {
+            publishChildProgress(state, agent, iteration, "thinking", null, null, "running");
+        }
 
         // ---------- 输入 ----------
         // 请求侧的数据此刻已全部已知，直接写进下面的 beginStage —— 页面在"推理进行中"就能
@@ -687,6 +730,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                 })
                 .doFinally(signal -> {
                     long costMs = System.currentTimeMillis() - start;
+                    if (state != null && state.isSubagentForProgress(agent)) {
+                        publishChildProgress(
+                                state, agent, iteration, "thinking", null, null, signalState(signal));
+                    }
 
                     Map<String, Object> stepOutput = new LinkedHashMap<>();
                     stepOutput.put("text", digest(
@@ -822,6 +869,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 好处是一批并行工具在页面上会同时出现多个"进行中"的节点，而不是等最慢的那个结束才一起冒出来。
         Map<String, Integer> stageSeqByCallId = new ConcurrentHashMap<>();
         Map<String, String> toolNameByCallId = new ConcurrentHashMap<>();
+        Map<String, String> actionSummaryByCallId = new ConcurrentHashMap<>();
         Map<String, ToolIdentity> toolIdentityByCallId = new ConcurrentHashMap<>();
         Map<String, String> skillIdByCallId = new ConcurrentHashMap<>();
         Map<String, String> skillPathByCallId = new ConcurrentHashMap<>();
@@ -835,6 +883,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         String agentSession = ctx == null ? null : ctx.getSessionId();
         for (ToolUseBlock call : calls) {
             toolNameByCallId.put(call.getId(), call.getName());
+            String actionSummary = describeToolAction(call);
+            if (!actionSummary.isBlank()) {
+                actionSummaryByCallId.put(call.getId(), actionSummary);
+            }
             // 派发子 agent 在框架里就是一次普通工具调用（工具名 agent_spawn），和普通工具走同一个
             // stage；这里只按工具名分流三件事：叫什么阶段、起什么标题、额外记什么入参。
             Map<String, Object> stageInput = toolCallInput(calls, call.getId());
@@ -869,6 +921,20 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                     toolIdentity(agent.getName(), call.getName(), stageInput));
             int callStageSeq = traceRegistry.beginStage(state == null ? null : state.traceRun, phase,
                     title, start, stageInput);
+            if (state != null && state.isSubagentForProgress(agent) && !PHASE_SUBAGENT.equals(phase)) {
+                publishChildProgress(
+                        state, agent, state.currentIteration(agent.getName()),
+                        "tool", call.getName(), actionSummary, "running");
+            }
+            if (state != null && !state.isSubagentForProgress(agent)
+                    && !actionSummary.isBlank()) {
+                String bridgeRunId = state.progressRunId();
+                if (bridgeRunId != null && !bridgeRunId.isBlank() && progressBroker != null) {
+                    progressBroker.publishToolAction(new SubagentProgressBroker.ToolAction(
+                            bridgeRunId, call.getId(), call.getName(), actionSummary,
+                            System.currentTimeMillis()));
+                }
+            }
             if (callStageSeq > 0) {
                 stageSeqByCallId.put(call.getId(), callStageSeq);
                 phaseByCallId.put(call.getId(), phase);
@@ -896,6 +962,19 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         // 不还原的话按行解析只会得到一整行，派发结论全部解析不出来（见 decodeToolText）。
                         String text = decodeToolText(
                                 textById.getOrDefault(callId, new StringBuilder()).toString());
+                        String toolName = toolNameByCallId.get(callId);
+                        if (state != null && state.isSubagentForProgress(agent)
+                                && !PHASE_SUBAGENT.equals(phaseByCallId.get(callId))) {
+                            String resultState = end.getState() == null
+                                    ? "UNKNOWN" : end.getState().name();
+                            if (hasBusinessError(text)) {
+                                resultState = "BUSINESS_ERROR";
+                            }
+                            publishChildProgress(
+                                    state, agent, state.currentIteration(agent.getName()),
+                                    "tool", toolName,
+                                    actionSummaryByCallId.getOrDefault(callId, ""), resultState);
+                        }
                         List<String> dataBlocks = dataById.getOrDefault(callId, List.of());
                         long costMs = System.currentTimeMillis() - start;
                         if (state != null) {
@@ -1197,6 +1276,62 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         return value == null || value.isBlank() ? null : value;
     }
 
+    private void publishChildProgress(
+            RunState state,
+            Agent agent,
+            int iteration,
+            String phase,
+            String tool,
+            String summary,
+            String progressState) {
+        if (progressBroker == null || state == null || state.traceRun == null
+                || agent == null || !state.isSubagentForProgress(agent)) {
+            return;
+        }
+        String bridgeRunId = state.progressRunId();
+        if (bridgeRunId == null || bridgeRunId.isBlank()) return;
+        progressBroker.publish(new SubagentProgressBroker.ChildProgress(
+                bridgeRunId,
+                agent.getName(),
+                iteration,
+                phase,
+                tool == null ? "" : tool,
+                summary == null ? "" : summary,
+                progressState == null ? "running" : progressState,
+                System.currentTimeMillis()));
+    }
+
+    private static String signalState(SignalType signal) {
+        if (signal == SignalType.ON_COMPLETE) return "SUCCESS";
+        if (signal == SignalType.CANCEL) return "CANCELLED";
+        return "ERROR";
+    }
+
+    /** 工具层很多 SDK 把业务错误编码在 JSON 文本里，但框架状态仍是 SUCCESS。 */
+    private static boolean hasBusinessError(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String compact = text.replace(" ", "").replace("\n", "").replace("\r", "");
+        int at = compact.indexOf("\"errcode\":");
+        if (at < 0) {
+            return false;
+        }
+        int start = at + "\"errcode\":".length();
+        int end = start;
+        while (end < compact.length() && Character.isDigit(compact.charAt(end))) {
+            end += 1;
+        }
+        if (end == start) {
+            return false;
+        }
+        try {
+            return Long.parseLong(compact.substring(start, end)) != 0L;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
     private void finishRun(RunState state, String result, Throwable failure, SignalType signal) {
         if (!state.finished.compareAndSet(false, true)) {
             return;
@@ -1351,6 +1486,88 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>为什么不在结束事件里取：ToolResultEndEvent 只保证带 toolCallId 与 state，
      * 工具名都可能是 null，更别说入参。入参只有请求侧（ActingInput.toolCalls）才有。
      */
+    private static String describeToolAction(ToolUseBlock call) {
+        if (call == null || call.getName() == null) return "";
+        String name = call.getName();
+        Map<String, Object> input = call.getInput() == null ? Map.of() : call.getInput();
+        String value;
+        return switch (name) {
+            case "execute" -> {
+                value = firstArg(input, "command", "cmd", "script", "code", "shell");
+                yield value == null ? "" : "执行命令：" + actionText(value);
+            }
+            case "read_file" -> {
+                value = firstArg(input, "path", "file_path", "filePath", "filename");
+                yield value == null ? "" : "读取文件：" + actionText(value);
+            }
+            case "write_file" -> {
+                value = firstArg(input, "path", "file_path", "filePath", "filename");
+                yield value == null ? "" : "写入文件：" + actionText(value);
+            }
+            case "edit_file" -> {
+                value = firstArg(input, "path", "file_path", "filePath", "filename");
+                yield value == null ? "" : "修改文件：" + actionText(value);
+            }
+            case "list_files" -> {
+                value = firstArg(input, "path", "dir", "directory");
+                yield value == null ? "查看目录" : "查看目录：" + actionText(value);
+            }
+            case "glob_files", "grep_files" -> {
+                String pattern = firstArg(input, "pattern", "query", "keyword");
+                String path = firstArg(input, "path", "dir", "directory");
+                yield pattern == null ? "" : "搜索：" + actionText(pattern)
+                        + (path == null ? "" : "（" + actionText(path) + "）");
+            }
+            case "web_search", "memory_search" -> {
+                value = firstArg(input, "query", "keyword", "q");
+                yield value == null ? "" : "搜索：" + actionText(value);
+            }
+            case "web_fetch" -> {
+                value = firstArg(input, "url", "uri");
+                yield value == null ? "" : "访问网页：" + actionText(value);
+            }
+            case "agent_spawn", "agent_send" -> {
+                String target = firstArg(input, "agent_id", "agentId", "targetAgent", "agent");
+                String task = firstArg(input, "task", "message", "prompt");
+                if (target == null && task == null) yield "";
+                String prefix = "agent_spawn".equals(name) ? "委派给 " : "发送任务给 ";
+                yield actionText((target == null ? "" : target) + " "
+                        + (task == null ? "" : "：" + task));
+            }
+            case "task_output", "task_list" -> {
+                value = firstArg(input, "task_id", "taskId");
+                yield value == null ? "" : "读取子 Agent 任务：" + actionText(value);
+            }
+            case "wait_async_results" -> "等待子 Agent 返回结果";
+            case "load_skill_through_path" -> {
+                value = firstArg(input, "skillId", "skill_id");
+                yield value == null ? "" : "加载技能：" + actionText(value);
+            }
+            default -> "";
+        };
+    }
+
+    private static String firstArg(Map<String, Object> input, String... keys) {
+        for (String key : keys) {
+            Object value = input.get(key);
+            if (value instanceof String text && !text.isBlank()) {
+                return text.trim();
+            }
+            if (value instanceof Number number) {
+                return String.valueOf(number);
+            }
+        }
+        return null;
+    }
+
+    private static String actionText(String raw) {
+        String value = raw == null ? "" : raw.replace("\r", " ").replace("\n", " ").trim();
+        value = value.replaceAll(
+                "(?i)(password|passwd|token|secret|apikey|api_key|access[_-]?key)\\s*[=:]\\s*[^\\s,;]+",
+                "$1=***");
+        return value.length() > 100 ? value.substring(0, 100) + "…" : value;
+    }
+
     private Map<String, Object> toolCallInput(List<ToolUseBlock> calls, String callId) {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("toolCallId", shortId(callId));

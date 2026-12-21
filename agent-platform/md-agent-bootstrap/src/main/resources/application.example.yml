@@ -128,6 +128,7 @@ agent-platform:
       queue-capacity: 1000
     agent:
       assembly-timeout: 5m
+      max-execution-time: ${AGENT_MAX_EXECUTION_TIME:10m}
     trace:
       text-chars: 300
       args-chars: 500

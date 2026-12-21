@@ -65,6 +65,7 @@ public class PlatformRuntimeProperties {
                     "agent-platform.runtime.async.core-pool-size 不能大于 max-pool-size");
         }
         duration("agent.assembly-timeout", agent.getAssemblyTimeout());
+        duration("agent.max-execution-time", agent.getMaxExecutionTime());
         positive("trace.text-chars", trace.getTextChars());
         positive("trace.args-chars", trace.getArgsChars());
         positive("trace.label-chars", trace.getLabelChars());
@@ -271,6 +272,8 @@ public class PlatformRuntimeProperties {
     @Setter
     public static class Agent {
         private Duration assemblyTimeout = Duration.ofMinutes(5);
+        /** 单次 Agent 执行的最长时长；超时后取消整条流，避免页面无限等待。 */
+        private Duration maxExecutionTime = Duration.ofMinutes(10);
     }
 
     @Getter
