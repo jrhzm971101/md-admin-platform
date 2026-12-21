@@ -25,6 +25,7 @@ import io.agentscope.core.agent.Agent;
 import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.core.tracing.OtelTracingMiddleware;
 import io.agentscope.core.skill.AgentSkill;
+import io.agentscope.core.skill.DynamicSkillMiddleware;
 import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.ConflictPolicy;
@@ -301,6 +302,7 @@ public class ConfigurableAgentBuilder {
                     model, contextPolicy.maxContextTokens(), contextProperties.getReact()));
         }
         Agent agent = builder.build();
+        preRegisterRuntimeSkillTool(agent, def, repo);
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
         return agent;
     }
@@ -343,8 +345,39 @@ public class ConfigurableAgentBuilder {
             builder.subagentFactory(subAgentName, subAgentResolver);
         }
         Agent agent = builder.build();
+        preRegisterRuntimeSkillTool(agent, def, repo);
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
         return agent;
+    }
+
+    /**
+     * 在装配期提前注册动态 Skill 的运行时加载工具，避开框架 2.1.0-beta2 的并发首注册竞态。
+     *
+     * <p>{@code DynamicSkillMiddleware#onSystemPrompt} 每次调用都会先检查工具是否存在，再
+     * 注册 {@code load_skill_through_path}。同一子 Agent 被 Harness 并行派发两次时，两个线程
+     * 可能同时通过检查，随后第二个线程在 {@code Toolkit} 里触发“已注册且不可覆盖”异常，
+     * 表现为一个子任务不明原因失败。该工具本身按 {@code RuntimeContext} 解析当前会话的
+     * SkillBox，可以在多个并发调用间安全共享；装配期先注册后，运行时检查直接短路，竞态消失。
+     */
+    private void preRegisterRuntimeSkillTool(
+            Agent agent,
+            AgentDefinition def,
+            AgentSkillRepository repo) {
+        if (repo == null || Boolean.FALSE.equals(def.getDynamicSkillsEnabled())) {
+            return;
+        }
+        Toolkit toolkit = agent.getToolkit();
+        if (toolkit == null) {
+            return;
+        }
+        try {
+            // registerSkillTools 不使用实例字段；构造一个空中间件只是调用其公开注册入口。
+            new DynamicSkillMiddleware(List.of(), false).registerSkillTools(toolkit);
+        } catch (RuntimeException e) {
+            // 预注册只是并发保护，失败时保持框架原本的运行时注册路径，不在启动期阻断装配。
+            log.warn("[Agent] {} 预注册动态 Skill 加载工具失败，将退回运行时注册: {}",
+                    def.getName(), e.toString());
+        }
     }
 
     // ==================== HARNESS 文件后端 ====================
