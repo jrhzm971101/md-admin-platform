@@ -48,6 +48,20 @@ class AgentManagerExecutionDeadlineTest {
         assertInstanceOf(AgentExecutionTimeoutException.class, error);
     }
 
+    @Test
+    void 零时长显式关闭主执行总时长限制() {
+        AgentManager manager = managerWithTimeout(Duration.ZERO);
+        Flux<AgentEvent> source = Flux.<AgentEvent>just(new TextBlockDeltaEvent("r", "a", "ok"))
+                .delayElements(Duration.ofMillis(50));
+
+        @SuppressWarnings("unchecked")
+        Flux<AgentEvent> bounded = ReflectionTestUtils.invokeMethod(
+                manager, "withExecutionDeadline",
+                mock(Agent.class), RuntimeContext.empty(), source);
+
+        assertEquals(1, bounded.collectList().block(Duration.ofSeconds(1)).size());
+    }
+
     private static AgentManager managerWithTimeout(Duration timeout) {
         AgentManager manager = new AgentManager();
         PlatformRuntimeProperties properties = new PlatformRuntimeProperties();

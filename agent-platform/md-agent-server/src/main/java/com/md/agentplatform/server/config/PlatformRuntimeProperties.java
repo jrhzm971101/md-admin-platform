@@ -65,7 +65,8 @@ public class PlatformRuntimeProperties {
                     "agent-platform.runtime.async.core-pool-size 不能大于 max-pool-size");
         }
         duration("agent.assembly-timeout", agent.getAssemblyTimeout());
-        duration("agent.max-execution-time", agent.getMaxExecutionTime());
+        // 0 是显式关闭开关，表示不设置顶层 run 的总时长上限；负数仍然非法。
+        nonNegativeDuration("agent.max-execution-time", agent.getMaxExecutionTime());
         positive("trace.text-chars", trace.getTextChars());
         positive("trace.args-chars", trace.getArgsChars());
         positive("trace.label-chars", trace.getLabelChars());
@@ -183,6 +184,13 @@ public class PlatformRuntimeProperties {
         }
     }
 
+    private static void nonNegativeDuration(String key, Duration value) {
+        if (value == null || value.isNegative()) {
+            throw new IllegalArgumentException(
+                    "agent-platform.runtime." + key + " 必须是非负时长（0 表示关闭）");
+        }
+    }
+
     private static void notGreater(String key, long value, String hardKey, long hardValue) {
         if (value > hardValue) {
             throw new IllegalArgumentException(
@@ -272,8 +280,11 @@ public class PlatformRuntimeProperties {
     @Setter
     public static class Agent {
         private Duration assemblyTimeout = Duration.ofMinutes(5);
-        /** 单次 Agent 执行的最长时长；超时后取消整条流，避免页面无限等待。 */
-        private Duration maxExecutionTime = Duration.ofMinutes(10);
+        /**
+         * 单次顶层 Agent 执行的最长时长；超时后取消整条流，避免页面无限等待。
+         * 设为 0 表示显式关闭总时长限制。
+         */
+        private Duration maxExecutionTime = Duration.ofHours(1);
     }
 
     @Getter

@@ -284,7 +284,7 @@ public class AgentManager {
     }
 
     /**
-     * 给单次 Agent 执行加总时长上限。
+     * 给单次顶层 Agent 执行加总时长上限；配置为 0 时显式关闭该限制。
      *
      * <p>不能用 {@code Flux.timeout(Duration)}：它重置每个元素，只是“空闲超时”。
      * 这里用独立 deadline 与执行流 merge，时间到后先中断根 Agent，再以明确错误收口，

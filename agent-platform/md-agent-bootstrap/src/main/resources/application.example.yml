@@ -128,7 +128,8 @@ agent-platform:
       queue-capacity: 1000
     agent:
       assembly-timeout: 5m
-      max-execution-time: ${AGENT_MAX_EXECUTION_TIME:10m}
+      # 顶层 run 总时长上限；AGENT_MAX_EXECUTION_TIME=0s 可显式关闭。
+      max-execution-time: ${AGENT_MAX_EXECUTION_TIME:1h}
     trace:
       text-chars: 300
       args-chars: 500
