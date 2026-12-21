@@ -31,21 +31,9 @@ spring:
   config:
     activate:
       on-profile: prod
-    # 从 Nacos 拉哪个 dataId。四个服务写法统一：<spring.application.name>.yaml。
-    #
-    # dataId 必须带扩展名。实测（nacos-config 2025.0.0.0）：请求的 dataId 就是 nacos: 后面
-    # 那串原文，扩展名只被拿去决定怎么解析内容，**不会自动补**。
-    #
-    # optional: = 拉不到（或 Nacos 不可达）不报错，安静降级用 jar 内的 application.yml，
-    # 也就是本地那四条路由。去掉 optional: 就变成硬依赖：Nacos 连不上 / 没有这份配置，
-    # **唯一的对外入口直接起不来**，全站不可用 —— 这个取舍比其它三个服务尖锐得多，
-    # 所以这里留 optional:（与另外三个服务一致的过渡写法）。
-    #
-    # ⚠️ 覆盖是**整段替换**，不是合并：Nacos 上 md-gateway.yaml 里只要写了 md.gateway.routes，
-    #    这一段列表就整体以 Nacos 为准，本地那四条**不会**参与合并。想在 Nacos 上只改一条
-    #    路由的 uri，必须把四条**都**写进去 —— 最稳的做法是在 Nacos 上放
-    #    md.gateway.routes / permit-all / platform-prefixes 的完整一份。
-    import: "nacos:${spring.application.name}.yaml"
+    # 当前 Nacos 的 dataId 是「md-gateway」（不带后缀）；nacos: 后面的原文不会被自动补扩展名。
+    # 内容仍按 yaml 解析，由下面 spring.cloud.nacos.config.file-extension 控制。
+    import: "nacos:${spring.application.name}"
   cloud:
     nacos:
       discovery:

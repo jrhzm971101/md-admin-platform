@@ -39,21 +39,9 @@ spring:
   config:
     activate:
       on-profile: prod
-    # 从 Nacos 拉哪个 dataId。四个服务写法统一：<spring.application.name>.yaml。
-    #
-    # dataId 必须带扩展名。实测（nacos-config 2025.0.0.0）：请求的 dataId 就是 nacos: 后面
-    # 那串原文，扩展名只被拿去决定怎么解析内容，**不会自动补**：
-    #   写 nacos:md-iam      -> 去 Nacos 找名为「md-iam」的配置（界面上一般没有这种 dataId）
-    #   写 nacos:md-iam.yaml -> 找「md-iam.yaml」，与 file-extension: yaml 的约定一致 ✓
-    #
-    # optional: = 拉不到（或 Nacos 不可达）不报错，安静降级用 jar 内的 application.yml。
-    # 去掉 optional: 就变成硬依赖：Nacos 上没有这份配置 / 连不上，服务直接启动失败。
-    # 现在留 optional: 是**过渡期**的选择 —— Nacos 上这四个 dataId 目前还是空的，
-    # 一上来就改硬依赖会让下一次部署整体起不来。等配置都建好、线上只认 Nacos 了，
-    # 把 optional: 去掉即可（这是唯一要改的地方）。
-    # 后果说清楚：带 optional: 时，Nacos 上的改动在"连不上 Nacos"的 Pod 上不会生效，
-    # 表现是"改了配置没反应"，日志里会有 get data from Nacos error + 这句才看得出来。
-    import: "nacos:${spring.application.name}.yaml"
+    # 当前 Nacos 的 dataId 是「md-iam」（不带后缀）；nacos: 后面的原文不会被自动补扩展名。
+    # 内容仍按 yaml 解析，由下面 spring.cloud.nacos.config.file-extension 控制。
+    import: "nacos:${spring.application.name}"
   cloud:
     nacos:
       discovery:
