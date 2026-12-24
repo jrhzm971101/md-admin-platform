@@ -118,6 +118,11 @@ public class SandboxIdleCleanupJob {
         try (ExecWatch watch = kubernetesClient.pods()
                 .inNamespace(namespace)
                 .withName(podName)
+                // Fabric8 7.x 要求显式声明至少一个 exec 流，否则 exec() 会直接
+                // 抛出 "Pod operation is not valid unless an in, out, or error stream is used"。
+                // redirectingOutput/Error 会分别生成可由 getOutput/getError 读取的流。
+                .redirectingOutput()
+                .redirectingError()
                 .usingListener(new ExecListener() {
                     @Override
                     public void onFailure(Throwable failure, ExecListener.Response response) {
