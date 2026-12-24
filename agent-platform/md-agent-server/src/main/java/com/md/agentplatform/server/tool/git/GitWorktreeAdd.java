@@ -16,17 +16,6 @@ import org.springframework.stereotype.Component;
 @PlatformTool
 public class GitWorktreeAdd extends AbstractWorktreeTool {
 
-    public String add(
-            String environment,
-            String repoDir,
-            String branch,
-            String path,
-            String force,
-            String detach,
-            String update) {
-        return add(environment, repoDir, branch, path, force, detach, update, null);
-    }
-
     @Tool(
             name = "git-worktree-add",
             description = """

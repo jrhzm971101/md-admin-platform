@@ -52,15 +52,6 @@ public class GitClone extends AbstractGitTool {
                     """
     )
     public String clone(
-            String environment,
-            String repoUrl,
-            String repoDir,
-            String branch,
-            String depth) {
-        return clone(environment, repoUrl, repoDir, branch, depth, null);
-    }
-
-    public String clone(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoUrl", description = "GitLab 项目地址/路径/ID（必填），如 https://git.huojintech.com/mtn/lms.git 或 mtn/lms") String repoUrl,
             @ToolParam(name = "repoDir", description = "本地目录名/别名（必填），如 lms，自动拼到 gitlab.base-dir 下") String repoDir,

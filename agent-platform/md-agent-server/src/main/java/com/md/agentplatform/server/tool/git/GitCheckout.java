@@ -46,10 +46,6 @@ public class GitCheckout extends AbstractGitTool {
                     - 本工具不修改远端；branch 工作区可由 git-push 写回，tag/commit 为只读 detached HEAD
                     """
     )
-    public String checkout(String environment, String repoDir, String branch) {
-        return checkout(environment, repoDir, branch, null);
-    }
-
     public String checkout(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "已 git-clone 的别名/目录（必填），如 lms") String repoDir,

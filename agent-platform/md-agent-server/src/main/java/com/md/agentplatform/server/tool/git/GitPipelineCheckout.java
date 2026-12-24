@@ -26,15 +26,6 @@ public class GitPipelineCheckout extends AbstractGitlabTool {
     @Autowired
     private SandboxGitService sandboxGitService;
 
-    public String checkout(
-            String environment,
-            String repoDir,
-            String pipelineId,
-            String image,
-            String path) {
-        return checkout(environment, repoDir, pipelineId, image, path, null);
-    }
-
     @Tool(
             name = "git-pipeline-checkout",
             description = """

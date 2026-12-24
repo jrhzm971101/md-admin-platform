@@ -18,10 +18,6 @@ import java.util.List;
 @PlatformTool
 public class GitWorktreeList extends AbstractWorktreeTool {
 
-    public String list(String environment, String repoDir) {
-        return list(environment, repoDir, null);
-    }
-
     @Tool(
             name = "git-worktree-list",
             description = """

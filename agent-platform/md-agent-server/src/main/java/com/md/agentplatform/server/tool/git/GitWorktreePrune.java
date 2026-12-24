@@ -15,10 +15,6 @@ import java.util.List;
 @PlatformTool
 public class GitWorktreePrune extends AbstractWorktreeTool {
 
-    public String prune(String environment, String repoDir, String dryRun) {
-        return prune(environment, repoDir, dryRun, null);
-    }
-
     @Tool(
             name = "git-worktree-prune",
             description = """

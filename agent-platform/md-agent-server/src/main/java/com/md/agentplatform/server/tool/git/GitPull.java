@@ -46,10 +46,6 @@ public class GitPull extends AbstractGitTool {
                     - 非沙箱调用保持 GitLab archive API 快照刷新兼容模式
                     """
     )
-    public String pull(String environment, String repoDir, String branch) {
-        return pull(environment, repoDir, branch, null);
-    }
-
     public String pull(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "基准目录/分支快照目录/别名（必填），如 lms 或 lms/MTN-Feature-Cameroon") String repoDir,

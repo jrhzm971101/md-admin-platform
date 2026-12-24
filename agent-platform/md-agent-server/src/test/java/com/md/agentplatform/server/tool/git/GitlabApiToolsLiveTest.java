@@ -5,6 +5,7 @@ import com.md.agentplatform.server.config.EnvironmentProperties.Gitlab;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
 import com.md.agentplatform.server.config.GitlabProperties;
 import com.md.agentplatform.server.util.JsonUtil;
+import io.agentscope.core.agent.RuntimeContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -83,7 +84,8 @@ class GitlabApiToolsLiveTest {
     @Test
     void allGitToolsWorkThroughGitLabApi() throws Exception {
         GitClone clone = configured(new GitClone());
-        String cloneResult = clone.clone(ENV, PROJECT, "lms", "master", "1");
+        String cloneResult = clone.clone(ENV, PROJECT, "lms", "master", "1",
+                RuntimeContext.empty());
         assertTrue(cloneResult.contains("已创建 API 快照"), cloneResult);
         Path repoRoot = baseRoot.resolve("lms");
         Path masterDir = repoRoot.resolve("master");
@@ -132,7 +134,7 @@ class GitlabApiToolsLiveTest {
 
         GitPipelineCheckout pipelineCheckout = configured(new GitPipelineCheckout());
         String pipelineCheckoutResult = pipelineCheckout.checkout(ENV, "lms",
-                null, "harbor.example.com/mtn/lms:109478", null);
+                null, "harbor.example.com/mtn/lms:109478", null, RuntimeContext.empty());
         assertTrue(pipelineCheckoutResult.contains("已按流水线物化代码"), pipelineCheckoutResult);
         Path pipelineDir = repoRoot.resolve("pipeline-109478");
         assertTrue(Files.isRegularFile(pipelineDir.resolve(GitlabWorkspaceManager.MANIFEST_FILE)),
@@ -148,9 +150,11 @@ class GitlabApiToolsLiveTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<String> first = pool.submit(() -> addCameroon.add(ENV,
-                    "lms", "MTN-Feature/Cameroon", null, "false", "true", "true"));
+                    "lms", "MTN-Feature/Cameroon", null, "false", "true", "true",
+                    RuntimeContext.empty()));
             Future<String> second = pool.submit(() -> addCongo.add(ENV,
-                    "lms", "MTN-Feature/CongoB", null, "false", "true", "true"));
+                    "lms", "MTN-Feature/CongoB", null, "false", "true", "true",
+                    RuntimeContext.empty()));
             String r1 = first.get();
             String r2 = second.get();
             assertTrue(r1.contains("工作区已就绪"), r1);
@@ -168,25 +172,27 @@ class GitlabApiToolsLiveTest {
         assertNotEquals(cameroon, congo);
 
         GitCheckout checkout = configured(new GitCheckout());
-        String checkoutResult = checkout.checkout(ENV, "lms", "MTN-Feature/Cameroon");
+        String checkoutResult = checkout.checkout(ENV, "lms", "MTN-Feature/Cameroon",
+                RuntimeContext.empty());
         assertTrue(checkoutResult.contains("分支快照已就绪"), checkoutResult);
 
         GitWorktreeList list = configured(new GitWorktreeList());
-        String listResult = list.list(ENV, "lms");
+        String listResult = list.list(ENV, "lms", RuntimeContext.empty());
         assertTrue(listResult.contains("MTN-Feature/Cameroon"), listResult);
         assertTrue(listResult.contains("MTN-Feature/CongoB"), listResult);
 
         GitPull pull = configured(new GitPull());
-        String pullResult = pull.pull(ENV, cameroon.toString(), null);
+        String pullResult = pull.pull(ENV, cameroon.toString(), null, RuntimeContext.empty());
         assertTrue(pullResult.contains("已是最新") || pullResult.contains("重新物化"), pullResult);
 
         GitWorktreeRemove remove = configured(new GitWorktreeRemove());
-        String removeResult = remove.remove(ENV, "lms", congo.toString(), "true");
+        String removeResult = remove.remove(ENV, "lms", congo.toString(), "true",
+                RuntimeContext.empty());
         assertTrue(removeResult.contains("已删除工作区"), removeResult);
         assertFalse(Files.exists(congo));
 
         GitWorktreePrune prune = configured(new GitWorktreePrune());
-        String pruneResult = prune.prune(ENV, "lms", "true");
+        String pruneResult = prune.prune(ENV, "lms", "true", RuntimeContext.empty());
         assertTrue(pruneResult.contains("git-worktree-prune"), pruneResult);
     }
 

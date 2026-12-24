@@ -15,10 +15,6 @@ import java.nio.file.Path;
 @PlatformTool
 public class GitWorktreeRemove extends AbstractWorktreeTool {
 
-    public String remove(String environment, String repoDir, String path, String force) {
-        return remove(environment, repoDir, path, force, null);
-    }
-
     @Tool(
             name = "git-worktree-remove",
             description = """
