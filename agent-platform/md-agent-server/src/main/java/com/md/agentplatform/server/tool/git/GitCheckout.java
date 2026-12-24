@@ -22,7 +22,7 @@ public class GitCheckout extends AbstractGitTool {
     @Tool(
             name = "git-checkout",
             description = """
-                    通过 GitLab API 准备指定分支的独立代码快照目录（等效于只读 checkout）。
+                    通过 GitLab API 准备指定分支的独立代码快照目录（等效于 checkout）。
 
                     适用场景:
                     - 用户明确说"切换到 xx 分支"或"看一下 xx 分支的代码"
@@ -39,7 +39,7 @@ public class GitCheckout extends AbstractGitTool {
                     - 实现调用 GET /repository/archive.zip?sha=<该分支最新 commit>
                     - 不切换、不删除、不修改仓库基准目录和其它分支目录
                     - 目录固定为 <alias>/<branch>；同一分支重复调用会复用或刷新该目录
-                    - 这是只读快照，不支持 commit/push
+                    - 本工具不修改远端；只有 branch 快照可由 git-push 写回原分支，tag/commit 快照只读
                     """
     )
     public String checkout(

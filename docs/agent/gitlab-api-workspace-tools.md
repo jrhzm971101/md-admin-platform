@@ -2,7 +2,8 @@
 
 ## 一、结论
 
-本次改造把原先依赖 JGit 的 Git 工具全部改为 **GitLab REST API 工作区物化模式**：
+本次改造把原先依赖 JGit 的 Git 工具全部改为 **GitLab REST API 工作区物化模式**，
+并保留一个显式的写入入口 `git-push`：
 
 - 不再依赖 JGit，不再需要本地 `.git` 目录。
 - 仍然支持本地读取、检索、分析代码。
@@ -10,6 +11,8 @@
 - 本地布局为“一个仓库一个目录，目录下按分支分子目录”。
 - 可从部署镜像 tag 反查流水线，并按流水线精确 commit 物化代码。
 - 保留原有工具名，但所有工具新增必填参数 `environment`；GitLab 地址和鉴权信息从环境目录读取，不再使用全局固定配置。
+- `git-push` 把无 `.git` 工作区相对基线的文件差异转换为 GitLab Commits API 的
+  `create/update/delete` actions，一次请求创建远端提交并推进原分支；它不是本地 `git push` 命令。
 
 需要明确的是：GitLab 11.5 **没有**本地 checkout / worktree / merge / commit 这类工作区 API。
 因此本方案不是“远程执行 git checkout”，而是：
@@ -17,7 +20,8 @@
 > 用 GitLab API 解析分支最新 commit，下载该 commit 的 archive.zip，
 > 解压成独立目录。一个分支一个目录，以目录隔离代替 Git 工作区。
 
-这正好满足“本地读取分析 + 并行”的目标，但不支持本地提交、推送、合并冲突处理等写操作。
+这正好满足“本地读取分析 + 并行”的目标。需要写回 GitLab 时，由 `git-push` 把本地
+文件差异直接写成远端提交；仍然没有本地 `.git`、本地提交历史或合并冲突处理。
 
 ---
 
@@ -33,13 +37,14 @@
 - 查询远程分支/标签元数据。
 - 刷新工作区到远端最新 commit。
 - 列出、删除、清理工作区。
+- 通过 `git-push` 把当前分支快照的本地文件改动写成 GitLab 远端提交并推进分支。
 
 ### 不支持或不再支持
 
-- 本地 commit / push / merge / rebase / reset / stash。
+- 本地 `git commit` / `git push` / merge / rebase / reset / stash；`git-push` 工具不是执行这些本地命令。
 - 基于本地未提交改动的 diff。
 - 真正的 Git 分支跟踪关系和 `.git/worktrees` 元数据。
-- 使用 GitLab API 修改远端仓库。
+- 修改 tag、精确 commit 或流水线 SHA 快照；`git-push` 只允许推回工作区绑定的真实分支。
 - 通过 `context` 自定义 diff 上下文行数（服务端固定）。
 - 通过 `depth` 做浅克隆（archive 总是完整文件树）。
 - 通过 `unshallow` 补全本地历史（API 查询历史不需要本地历史）。
@@ -295,7 +300,9 @@ gitlab:
 - 同一个环境可以指向不同 GitLab 实例；换环境就换地址和凭据，不需要重启。
 - `timeout-ms` 用于分支、提交、diff 等普通 API，也用于动态换取 token。
 - `archive-timeout-ms` 用于大仓库 archive 下载，默认 5 分钟。
-- 静态 token 需要至少具备 `read_api` / `read_repository`（GitLab 11.5 对应 `api` 或 `read_repository` 权限）；动态账号需要同等项目权限。
+- 查询类工具需要 `read_api` / `read_repository`；`git-push` 需要 `api` 或
+  `write_repository` 写权限。GitLab 11.5 的兼容组合是 `api`。动态 OAuth 账号默认
+  `read_api` 只能查询，启用推送时需显式授予 `api` 或 `write_repository`。
 - 工作区别名按环境隔离；同一个 `repoDir` 已绑定环境 A 后，环境 B 再使用会提示换别名，避免不同实例的同名仓库互相覆盖。
 
 ---
@@ -317,6 +324,7 @@ gitlab:
 | 流水线列表 | `GET /projects/:id/pipelines` |
 | 流水线详情 | `GET /projects/:id/pipelines/:pipeline_id` |
 | 文件树下载 | `GET /projects/:id/repository/archive.zip?sha=<sha>` |
+| 推送本地快照改动 | `POST /projects/:id/repository/commits`（`actions[]`） |
 
 ---
 
@@ -344,7 +352,8 @@ git-clone environment=cameroon-uat repoUrl=1367 repoDir=lms branch=master
 # 结果示例：workspace/code/lms/master
 ```
 
-说明：目录没有 `.git`；不要在该目录执行 git commit/push。
+说明：目录没有 `.git`；不要在该目录执行本地 git commit/push。需要写回远端时使用
+`git-push` 工具。
 
 ---
 
@@ -369,7 +378,8 @@ git-checkout environment=cameroon-uat repoDir=lms branch=MTN-Feature/Cameroon
 - 不修改 `lms` 仓库目录下的其它分支目录。
 - 目录固定为 `lms/MTN-Feature-Cameroon`。
 - 同一分支重复调用会复用或刷新该目录。
-- 这是“只读快照切换”，不是本地 Git HEAD 切换。
+- 这不是本地 Git HEAD 切换；工具本身不修改远端，真实的 branch 快照可通过
+  `git-push` 写回原分支，tag/commit 快照只读。
 
 ---
 
@@ -398,7 +408,46 @@ git-pull environment=cameroon-uat repoDir=lms/MTN-Feature-Cameroon branch=MTN-Fe
 
 ---
 
-### 7.4 git-fetch
+### 7.4 git-push
+
+**作用**：把无 `.git` API 工作区相对物化基线的本地改动，通过 GitLab Commits API
+写成远端提交并推进其绑定分支。
+
+| 参数 | 必填 | 说明 |
+| --- | --- | --- |
+| `environment` | 是 | 环境名；除查询权限外，git-push 需要 `api` 或 `write_repository` |
+| `repoDir` | 是 | 工作区别名、分支目录或绝对路径，如 `lms/master` |
+| `message` | 是 | 提交信息 |
+| `branch` | 否 | 默认且必须等于工作区绑定分支；不能借此把改动推到其他分支 |
+
+```text
+git-push environment=cameroon-uat repoDir=lms/master message="fix: 修正对账金额精度"
+```
+
+行为：
+
+- 下载清单 `commitSha` 对应的 archive 到临时目录，与当前工作区逐文件比较内容。
+- 本地新增、修改、删除分别转换为 GitLab `create`、`update`、`delete` action；
+  合法 UTF-8 文本按文本发送，二进制内容自动使用 Base64。
+- 一次 `POST /projects/:id/repository/commits` 创建一个提交。该接口直接推进分支，
+  不经过本地 commit，也没有本地 Git 历史。
+- 不包含 `.git` 目录和根目录 `.md-agent-workspace.json`；空目录不会生成 action。
+- 不解析 `.gitignore`。除上述保留路径外，工作区里所有新增/修改/删除的普通文件都会
+  进入同一个提交，调用前必须清理构建产物、依赖缓存、日志和敏感文件。
+- 推送前查询远端分支 HEAD，必须仍等于工作区清单中的 `commitSha`。不一致说明基线
+  已过期，工具拒绝推送，需先 `git-pull`；不会 force push 或自动 merge。
+- GitLab 11.5 的 Commits API 没有“仅当 HEAD 等于旧 SHA 才更新”的原子条件参数；
+  本工具在发送前校验，两个请求之间仍存在极小的并发窗口，受保护分支应同时启用服务端保护规则。
+- 只允许推送真实的 branch 快照；tag、commit SHA 和精确流水线 SHA 快照只读。
+- 没有差异时不创建空提交。创建成功后清单的 `commitSha`/`commitDate` 更新为新提交，
+  后续再次 push 以新提交为基线。
+- 服务端对提交成功但响应超时的请求不做自动重试，避免重复提交。
+
+返回：项目路径、分支、旧/新提交 SHA、新增/修改/删除数量及文件列表（最多展示 20 个）。
+
+---
+
+### 7.5 git-fetch
 
 **作用**：查询远程分支和标签元数据。
 
@@ -418,7 +467,7 @@ git-pull environment=cameroon-uat repoDir=lms/MTN-Feature-Cameroon branch=MTN-Fe
 
 ---
 
-### 7.5 git-log
+### 7.6 git-log
 
 **作用**：通过 GitLab commits API 查询提交历史。
 
@@ -448,7 +497,7 @@ git-log environment=cameroon-uat repoDir=lms path=src/main/java since=2026-08-01
 
 ---
 
-### 7.6 git-show-commit
+### 7.7 git-show-commit
 
 **作用**：查看单次提交元信息和改动文件清单。
 
@@ -502,7 +551,7 @@ git-log environment=cameroon-uat repoDir=lms path=src/main/java since=2026-08-01
 
 ---
 
-### 7.7 git-show-diff
+### 7.8 git-show-diff
 
 **作用**：输出单提交或区间提交的标准 unified diff 文本。
 
@@ -533,7 +582,7 @@ git-show-diff environment=cameroon-uat repoDir=lms commitId=MTN-Feature/Ghana ba
 
 ---
 
-### 7.8 git-worktree-add
+### 7.9 git-worktree-add
 
 **作用**：为分支创建独立 API 快照工作区；工具名保留 worktree 以兼容 Agent。
 
@@ -561,7 +610,7 @@ git-worktree-add environment=cameroon-uat repoDir=lms branch=MTN-Feature/Uganda
 
 ---
 
-### 7.9 git-worktree-list
+### 7.10 git-worktree-list
 
 **作用**：列出某个项目在 `git.base-dir` 下的所有分支快照目录。
 
@@ -578,7 +627,7 @@ git-worktree-list environment=cameroon-uat repoDir=lms
 
 ---
 
-### 7.10 git-worktree-remove
+### 7.11 git-worktree-remove
 
 **作用**：删除一个 API 快照工作区。
 
@@ -597,7 +646,7 @@ git-worktree-remove environment=cameroon-uat repoDir=lms path=lms/MTN-Feature-Ug
 
 ---
 
-### 7.11 git-pipeline-checkout
+### 7.12 git-pipeline-checkout
 
 **作用**：根据流水线 ID 或部署镜像名，把流水线的精确提交物化到 `<repo>/pipeline-<id>/`。
 
@@ -618,7 +667,7 @@ git-pipeline-checkout environment=cameroon-uat repoDir=lms image=harbor.example.
 
 ---
 
-### 7.12 git-worktree-prune
+### 7.13 git-worktree-prune
 
 **作用**：清理下载/解压失败留下的临时文件。
 
@@ -704,7 +753,7 @@ git-show-diff environment=cameroon-uat repoDir=lms/master commitId=HEAD~1
 | worktree | 共享对象库 | 每分支独立文件树 |
 | 并发 | 受 Git 锁/工作区限制 | 目录隔离，可并行 |
 | 历史查询 | 依赖本地历史 | 直接查 GitLab API |
-| 未提交改动 | 支持 | 不支持（只读分析） |
+| 未提交改动 | 支持 | 保留在快照目录；可由 `git-push` 写成远端提交 |
 | 磁盘占用 | 共享对象库，较小 | 每分支一份文件树，较大 |
 
 兼容参数（语义已变化）：
@@ -727,7 +776,8 @@ git-show-diff environment=cameroon-uat repoDir=lms/master commitId=HEAD~1
 4. diff 接口不返回文件级增删行数，本地按文本统计。
 5. `compare` 的 diff 同样需要本地统计行数。
 6. archive 是文件树快照，不提供 Git 历史对象。
-7. 没有 checkout / worktree / status / stash / rebase API。
+7. 没有 checkout / worktree / status / stash / rebase API；`git-push` 基于 archive
+   文件树差异调用 Commits API，不是原生 Git 客户端协议。
 8. `context` 不能自定义；需要不同上下文只能本地二次处理。
 9. archive 下载耗时受仓库大小影响，建议配置足够的 `archive-timeout-ms`。
 
@@ -744,11 +794,12 @@ mvn -pl md-agent-server -am -DskipTests compile
 ### 11.2 单元测试
 
 ```powershell
-mvn -pl md-agent-server -am "-Dtest=GitlabWorkspaceManagerTest,GitlabPipelineTest,GitlabProjectCommitsTest,GitlabCommitDiffTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
+mvn -pl md-agent-server -am "-Dtest=GitlabWorkspaceManagerTest,GitlabWorkspaceManagerPushTest,GitlabPushPlanTest,GitlabPipelineTest,GitlabProjectCommitsTest,GitlabCommitDiffTest" "-Dsurefire.failIfNoSpecifiedTests=false" test
 ```
 
 覆盖：目录名扁平化、项目/分支 URL 编码、ZIP 单根目录剥离、ZIP 路径穿越防护、
-工作区清单读取、递归删除、流水线 ID/镜像 tag 解析、GitLab API 映射逻辑。
+工作区清单读取、递归删除、流水线 ID/镜像 tag 解析、GitLab API 映射逻辑，以及
+`git-push` 的文件树差异、action 排序、UTF-8/Base64 编码、POST 请求体和清单推进。
 
 ### 11.3 真实 GitLab 全链路测试
 
@@ -805,7 +856,8 @@ workspace/code/lms/
 
 1. **磁盘**：每个分支目录都是一份完整文件树，长期运行需定期 `git-worktree-remove`。
 2. **超时**：大仓库首次 clone 可能超过 30 秒，必须依赖 `archive-timeout-ms`。
-3. **token**：只读分析建议使用最小权限 token；不要在前端或日志中暴露。
+3. **token**：只读分析使用 `read_api` / `read_repository`；只有确实需要 `git-push`
+   的环境或专用环境才授予 `api` / `write_repository`，并按分支保护限制写权限。不要在前端或日志中暴露 token。
 4. **并发**：并行分支数受 GitLab 服务端带宽和本地磁盘限制，建议按需 2~4 个。
 5. **清理**：异常中断后先 `git-worktree-prune environment=cameroon-uat repoDir=lms dryRun=true` 查看，再执行清理。
 6. **版本锚定**：分析结论必须标注分支和 commit SHA，避免“代码已更新但结论未更新”。

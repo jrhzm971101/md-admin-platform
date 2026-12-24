@@ -42,7 +42,7 @@ public class GitClone extends AbstractGitTool {
 
                     说明:
                     - 实现调用 GET /projects/:id/repository/archive.zip?sha=<commit>
-                    - 不生成 .git，不能 commit/push，也不会修改 GitLab 仓库
+                    - 不生成 .git，本工具不修改 GitLab；后续对分支快照的本地改动可用 git-push 写回
                     - 同一仓库的不同分支会用 git-worktree-add 放到 lms/ 下的不同子目录
                     """
     )

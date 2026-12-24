@@ -33,7 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * GitLab REST API 只读工具的公共基类。
+ * GitLab REST API 工具的公共基类。
  *
  * <p>继承本类的工具都走 GitLab 服务端接口，因此在这里统一下沉四件事：
  * <ul>
@@ -44,7 +44,9 @@ import java.util.Map;
  *   <li>时间：GitLab 返回的 ISO 时间统一转成本地时区展示，避免调用方自己换算。</li>
  * </ul>
  *
- * <p>本类只提供 {@code GET}，继承者均为只读查询工具，不会修改任何仓库。
+ * <p>本类只封装查询使用的 {@code GET}。仓库写入统一由
+ * {@link GitlabWorkspaceManager#push} 管理，{@link GitPush} 复用这里的连接约定和
+ * HTTP 错误说明，不直接拼接写请求。
  *
  * <p>工具方法必须显式传 {@code environment}：同一个工具可以连 huojintech、cmr-gitlab
  * 等不同 GitLab 实例，不再依赖全局唯一的固定地址和凭据。

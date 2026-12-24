@@ -40,7 +40,7 @@ public class GitPull extends AbstractGitTool {
                     - 查询 GET /repository/branches/:branch 获取最新 commit SHA
                     - SHA 相同: 不重复下载；SHA 不同: 下载 archive 后原子替换目录
                     - 只更新目标快照目录，不影响其它分支目录
-                    - 不支持本地未提交改动合并（快照目录只用于只读分析）
+                    - 不合并本地未提交改动；更新会重建快照，请先保存并重新应用本地改动，之后可用 git-push 写回
                     """
     )
     public String pull(

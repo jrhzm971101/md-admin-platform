@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 public class GitlabProperties {
 
     /**
-     * 本地代码仓库根目录。clone/checkout/pull 传入的相对 repoDir 会拼接到此目录下；
+     * 本地代码仓库根目录。clone/checkout/pull/push 传入的相对 repoDir 会拼接到此目录下；
      * repoDir 传绝对路径时则直接使用，不受此配置影响。
      */
     private String baseDir = "workspace/code";

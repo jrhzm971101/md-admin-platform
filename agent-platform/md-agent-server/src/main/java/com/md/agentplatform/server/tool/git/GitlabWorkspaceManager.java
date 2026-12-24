@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
@@ -46,7 +47,8 @@ import java.util.zip.ZipFile;
  * <p>本类不再依赖本地 Git/JGit。本地目录布局为 {@code <gitlab.base-dir>/<repo>/<branch>/}：
  * 一个仓库对应一个目录，仓库目录下按分支建子目录。目录内容来自
  * {@code GET /projects/:id/repository/archive.zip?sha=...}。多个分支使用不同子目录，因此可以并行
- * 下载、并行分析，不存在 Git 索引锁或 worktree 元数据冲突。
+ * 下载、并行分析，不存在 Git 索引锁或 worktree 元数据冲突。分析快照仍为只读语义；
+ * 只有 {@link #push} 会把本地文件差异经 GitLab Commits API 写成远端提交。
  */
 @Component
 public class GitlabWorkspaceManager {
@@ -135,6 +137,34 @@ public class GitlabWorkspaceManager {
         headers.setAccept(List.of(MediaType.APPLICATION_JSON));
         ResponseEntity<String> response = apiTemplate.exchange(
                 uri, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        String body = response.getBody();
+        return notBlank(body) ? JsonUtil.parse(body) : null;
+    }
+
+    /**
+     * POST JSON 到 GitLab。动态 token 遇到 401 时清缓存并重试一次；POST 已送达但响应
+     * 超时的情况不会盲目重试，避免重复创建提交。
+     */
+    private JsonNode post(String environment, URI uri, ObjectNode payload) {
+        GitlabAccess access = access(environment);
+        try {
+            return post(access, uri, payload);
+        } catch (HttpStatusCodeException e) {
+            if (e.getStatusCode().value() == 401 && access.dynamic()) {
+                gitlabTokenProvider.invalidate(environment);
+                return post(access(environment), uri, payload);
+            }
+            throw e;
+        }
+    }
+
+    private JsonNode post(GitlabAccess access, URI uri, ObjectNode payload) {
+        HttpHeaders headers = new HttpHeaders();
+        access.apply(headers);
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<String> response = apiTemplate.exchange(
+                uri, HttpMethod.POST, new HttpEntity<>(JsonUtil.stringify(payload), headers), String.class);
         String body = response.getBody();
         return notBlank(body) ? JsonUtil.parse(body) : null;
     }
@@ -464,6 +494,132 @@ public class GitlabWorkspaceManager {
         WorkspaceManifest existing = readManifest(base.path());
         String kind = existing == null ? "base" : existing.kind();
         return ensureAt(environment, project, alias, resolved, base.path(), kind, true, force);
+    }
+
+    /**
+     * 将工作区相对物化基线的本地改动，通过 GitLab Commits API 提交到其绑定的远端分支。
+     *
+     * <p>本地快照没有 .git，因此“push”在这里等价于：重新取得基线文件树、计算
+     * create/update/delete 差异，再调用 {@code POST /projects/:id/repository/commits}
+     * 一次生成远端提交并推进分支。成功后会更新工作区清单中的 commitSha，使后续 push
+     * 以新提交为基线。
+     *
+     * <p>只允许向快照原本绑定的真实分支推送；tag/commit/流水线精确 SHA 快照和已有本地
+     * 改动的非当前分支均拒绝。远端分支 HEAD 必须仍等于清单中的 commitSha，避免基于
+     * 已经明显落后的旧基线继续提交。
+     */
+    public PushResult push(String environment, String repoDir, String branch, String message) {
+        if (!notBlank(environment)) {
+            throw new IllegalArgumentException("environment 不能为空");
+        }
+        if (!notBlank(repoDir)) {
+            throw new IllegalArgumentException("repoDir 不能为空");
+        }
+        if (!notBlank(message)) {
+            throw new IllegalArgumentException("message 不能为空");
+        }
+
+        Project project = resolveProject(environment, repoDir);
+        Path workspaceDir = localManifestDir(repoDir);
+        WorkspaceManifest manifest;
+        if (workspaceDir != null) {
+            manifest = readManifestForEnv(workspaceDir, environment);
+        } else {
+            Workspace base = baseWorkspace(project, aliasOf(environment, repoDir, project));
+            if (base == null) {
+                throw new IllegalArgumentException(
+                        "本地还没有该仓库的可推送工作区，请先执行 git-clone 或 git-checkout: " + repoDir);
+            }
+            workspaceDir = base.path().toAbsolutePath().normalize();
+            manifest = readManifest(workspaceDir);
+        }
+        if (manifest == null) {
+            throw new IllegalArgumentException("目录不是 API 工作区: " + workspaceDir);
+        }
+        if (manifest.projectId() != project.id()) {
+            throw new IllegalArgumentException("工作区属于另一个 GitLab 项目（projectId="
+                    + manifest.projectId() + "），不能推送到 " + project.pathWithNamespace());
+        }
+        if (!"branch".equals(manifest.refType())) {
+            throw new IllegalArgumentException("工作区绑定的是 " + manifest.refType()
+                    + "，不是可写分支；请用 git-checkout 切换到目标分支后重试");
+        }
+        String targetBranch = notBlank(branch) ? normalizeBranch(branch) : manifest.branch();
+        if (!manifest.branch().equals(targetBranch)) {
+            throw new IllegalArgumentException("该工作区绑定分支 " + manifest.branch()
+                    + "，不能直接推送到 " + targetBranch + "；请先为其他分支创建独立工作区");
+        }
+
+        ReentrantLock lock = workspaceLocks.computeIfAbsent(workspaceDir, ignored -> new ReentrantLock());
+        lock.lock();
+        try {
+            RefCommit remote = resolveRef(environment, project, targetBranch);
+            if (!"branch".equals(remote.type())) {
+                throw new IllegalArgumentException("远端分支不存在: " + targetBranch);
+            }
+            if (!manifest.commitSha().equals(remote.commitId())) {
+                throw new IllegalStateException("远端分支 " + targetBranch + " 已更新到 "
+                        + shortHash(remote.commitId()) + "，当前工作区基线为 "
+                        + shortHash(manifest.commitSha())
+                        + "。请先用 git-pull 更新工作区并保留本地改动后重试");
+            }
+
+            Path staging = null;
+            try {
+                staging = Files.createTempDirectory(baseDir(), ".git-push-");
+                Path archive = staging.resolve("base.zip");
+                Path baseTree = staging.resolve("base");
+                Files.createDirectories(baseTree);
+                downloadArchive(environment, project, manifest.commitSha(), archive);
+                extractZip(archive, baseTree);
+
+                List<GitlabPushPlan.Change> changes = GitlabPushPlan.diff(baseTree, workspaceDir);
+                if (changes.isEmpty()) {
+                    return new PushResult(project, targetBranch, manifest.commitSha(), manifest.commitSha(),
+                            workspaceDir, false, List.of());
+                }
+
+                ObjectNode payload = GitlabPushPlan.payload(targetBranch, message.trim(), changes);
+                URI commitsUri = uri(environment, "/projects/" + project.id()
+                        + "/repository/commits", List.of());
+                JsonNode response;
+                try {
+                    response = post(environment, commitsUri, payload);
+                } catch (ResourceAccessException e) {
+                    throw new IllegalStateException("向 GitLab 发送提交时连接中断或超时，远端可能已经创建提交。"
+                            + "请先用 git-fetch / git-log 确认分支最新提交，不要盲目重试", e);
+                }
+                String commitSha = text(response, "id");
+                if (!notBlank(commitSha)) {
+                    throw new IllegalStateException("GitLab 创建提交成功，但响应缺少 commit id");
+                }
+                String commitDate = text(response, "committed_date");
+                RefCommit created = new RefCommit(targetBranch, commitSha,
+                        notBlank(commitDate) ? commitDate : Instant.now().toString(), "branch");
+                try {
+                    writeManifest(environment, workspaceDir, project, manifest.alias(), created, manifest.kind());
+                } catch (RuntimeException e) {
+                    throw new IllegalStateException("远端已创建提交 " + shortHash(commitSha)
+                            + "，但更新本地工作区清单失败: " + e.getMessage()
+                            + "。请执行 git-pull 同步该提交，避免把本次推送误判为失败后重试", e);
+                }
+
+                List<PushResult.Change> summary = changes.stream()
+                        .map(change -> new PushResult.Change(change.action(), change.path()))
+                        .toList();
+                logger.info("GitLab API 提交成功: project={} branch={} base={} commit={} changes={}",
+                        project.pathWithNamespace(), targetBranch, shortHash(manifest.commitSha()),
+                        shortHash(commitSha), changes.size());
+                return new PushResult(project, targetBranch, commitSha, manifest.commitSha(),
+                        workspaceDir, true, summary);
+            } catch (IOException e) {
+                throw new IllegalStateException("推送准备失败: " + e.getMessage(), e);
+            } finally {
+                deleteQuietly(staging);
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     private Workspace ensureAt(String environment, Project project, String alias, RefCommit resolved, Path target,
@@ -1296,5 +1452,20 @@ public class GitlabWorkspaceManager {
 
     public record WorkspaceEntry(String alias, String branch, String commitSha, Path path,
                                  String fetchedAt, String kind) {
+    }
+
+    /**
+     * git-push 结果。pushed=false 表示基线与工作区内容一致，没有调用创建提交接口。
+     */
+    public record PushResult(Project project, String branch, String commitSha, String previousCommitSha,
+                             Path workspace, boolean pushed, List<Change> changes) {
+
+        public PushResult {
+            changes = changes == null ? List.of() : List.copyOf(changes);
+        }
+
+        /** action 为 GitLab Commits API 的 create/update/delete。 */
+        public record Change(String action, String path) {
+        }
     }
 }

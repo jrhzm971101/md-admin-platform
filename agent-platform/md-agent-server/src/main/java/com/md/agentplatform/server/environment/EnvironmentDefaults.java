@@ -183,7 +183,7 @@ public final class EnvironmentDefaults {
 
     private static GroupSeed gitlab() {
         EnvGroupEntity group = group("gitlab", "GitLab", 80,
-                "GitLab 站点地址与鉴权信息。git-clone / git-checkout / gitlab-* 这类工具按 environment 读取这里。");
+                "GitLab 站点地址与鉴权信息。git-* / gitlab-* 工具按 environment 读取这里；git-push 需要写仓库权限。");
         List<EnvGroupKeyEntity> keys = new ArrayList<>();
         keys.add(key("gitlab", "url", "站点地址", "STRING", true, false, 10,
                 "https://git.huojintech.com",
@@ -198,7 +198,8 @@ public final class EnvironmentDefaults {
         keys.add(key("gitlab", "token", "静态访问令牌", "STRING", false, true, 30,
                 "glpat-xxxxxxxxxxxxxxxxxxxx",
                 "可选。Personal Access Token，通过 PRIVATE-TOKEN 头传递；非空时优先使用。"
-                        + "留空则按 authMode 用 username/password 动态获取。注意 glft- 开头的 Feed Token 不能用于 API"));
+                        + "留空则按 authMode 用 username/password 动态获取。git-push 需要 api 或 write_repository 权限。"
+                        + "注意 glft- 开头的 Feed Token 不能用于 API"));
         keys.add(key("gitlab", "username", "用户名", "STRING", false, false, 40, "jinran",
                 "动态鉴权登录名；使用静态 token 时仅作备注"));
         keys.add(key("gitlab", "password", "密码", "STRING", false, true, 50, "********",
@@ -208,7 +209,7 @@ public final class EnvironmentDefaults {
         keys.add(key("gitlab", "oauthClientSecret", "OAuth Client Secret", "STRING", false, true, 70, null,
                 "可选。GitLab OAuth 应用 client_secret"));
         keys.add(key("gitlab", "oauthScope", "OAuth Scope", "STRING", false, false, 80, "read_api",
-                "可选。OAuth scope，如 read_api；不填则由 GitLab 按应用授权范围决定"));
+                "可选。只读工具用 read_api；git-push 需要 api 或 write_repository。不填则由 GitLab 按应用授权范围决定"));
         keys.add(key("gitlab", "oauthTokenUrl", "OAuth Token 地址", "STRING", false, false, 90, null,
                 "可选。默认取站点根地址 + /oauth/token；GitLab 部署在子路径时填写"));
         keys.add(key("gitlab", "tokenCacheSeconds", "Token 缓存秒数", "INT", false, false, 100, "3600",
