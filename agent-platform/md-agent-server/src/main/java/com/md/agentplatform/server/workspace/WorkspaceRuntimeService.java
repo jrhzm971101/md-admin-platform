@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.model.workspace.response.WorkspaceRuntimeViews;
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.agent.AgentDefinitionResolver;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.SandboxProperties;
 import io.agentscope.core.agent.Agent;
@@ -68,6 +69,7 @@ public class WorkspaceRuntimeService {
                             String.CASE_INSENSITIVE_ORDER);
 
     private final AgentManager agentManager;
+    private final AgentDefinitionResolver definitionResolver;
     private final WorkspaceAdminService workspaceAdmin;
     private final WorkspaceRuntimeMapper runtimeMapper;
     private final SandboxProperties sandboxProperties;
@@ -77,6 +79,7 @@ public class WorkspaceRuntimeService {
 
     public WorkspaceRuntimeService(
             AgentManager agentManager,
+            AgentDefinitionResolver definitionResolver,
             WorkspaceAdminService workspaceAdmin,
             WorkspaceRuntimeMapper runtimeMapper,
             SandboxProperties sandboxProperties,
@@ -85,6 +88,7 @@ public class WorkspaceRuntimeService {
             ObjectProvider<SandboxSnapshotSpec> snapshotSpecProvider,
             ObjectMapper objectMapper) {
         this.agentManager = agentManager;
+        this.definitionResolver = definitionResolver;
         this.workspaceAdmin = workspaceAdmin;
         this.runtimeMapper = runtimeMapper;
         this.sandboxProperties = sandboxProperties;
@@ -111,12 +115,13 @@ public class WorkspaceRuntimeService {
         String dir = normalizeDirectoryPath(rawPath, rules);
 
         if (sandboxProperties.isEnabled()) {
+            IsolationScope isolationScope = isolationScope(agentName);
             boolean memoryOnly = MEMORY_DIR.equals(dir) || dir.startsWith(MEMORY_DIR + "/");
             List<WorkspaceRuntimeViews.EntryRow> entries = new ArrayList<>();
             boolean localPresent = false;
             if ((dir.isEmpty() || memoryOnly) && hasMemoryRule(rules)) {
                 List<WorkspaceRuntimeViews.EntryRow> local = listLocalRuntime(
-                        runtimeMemoryRoot(harness, uid, sid), dir).stream()
+                        runtimeMemoryRoot(harness, isolationScope, uid, sid), dir).stream()
                         .filter(entry -> visible(entry.path(), entry.directory(), rules))
                         .toList();
                 entries.addAll(local);
@@ -129,7 +134,7 @@ public class WorkspaceRuntimeService {
             if (snapshotRequested) {
                 SnapshotRef snapshot = null;
                 try {
-                    snapshot = resolveSnapshot(harness, uid, sid);
+                    snapshot = resolveSnapshot(harness, isolationScope, uid, sid);
                     int before = entries.size();
                     try (InputStream input = snapshot.client().download(snapshot.id())) {
                         entries.addAll(listArchive(
@@ -189,15 +194,16 @@ public class WorkspaceRuntimeService {
         String path = normalizeFilePath(rawPath, rules);
 
         if (sandboxProperties.isEnabled()) {
+            IsolationScope isolationScope = isolationScope(agentName);
             if (isMemoryPath(path)) {
                 ArchiveFile file = readLocalRuntimeFile(
-                        runtimeMemoryRoot(harness, uid, sid),
+                        runtimeMemoryRoot(harness, isolationScope, uid, sid),
                         path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
                 return new WorkspaceRuntimeViews.FileView(
                         agentName, uid, sid, path, file.content(), file.sizeBytes(),
                         file.modifiedAtMs(), "LOCAL", null, file.truncated(), true);
             }
-            SnapshotRef snapshot = resolveSnapshot(harness, uid, sid);
+            SnapshotRef snapshot = resolveSnapshot(harness, isolationScope, uid, sid);
             ArchiveFile file;
             try (InputStream input = snapshot.client().download(snapshot.id())) {
                 file = readArchiveFile(
@@ -224,13 +230,22 @@ public class WorkspaceRuntimeService {
      * 追加命名空间：SESSION → sessionId，USER → userId，AGENT/GLOBAL → 无前缀。
      */
     Path runtimeMemoryRoot(HarnessAgent harness, String userId, String sessionId) {
+        return runtimeMemoryRoot(
+                harness, sandboxProperties.getIsolationScope(), userId, sessionId);
+    }
+
+    private Path runtimeMemoryRoot(
+            HarnessAgent harness,
+            IsolationScope isolationScope,
+            String userId,
+            String sessionId) {
         WorkspaceManager manager = harness.getWorkspaceManager();
         Path agentRoot = manager == null || manager.getWorkspace() == null
                 ? null : manager.getWorkspace().toAbsolutePath().normalize();
         if (agentRoot == null) {
             throw new WorkspaceAdminException("该 agent 没有可用的工作区目录");
         }
-        return runtimeMemoryRoot(agentRoot, sandboxProperties.getIsolationScope(), userId, sessionId);
+        return runtimeMemoryRoot(agentRoot, isolationScope, userId, sessionId);
     }
 
     static Path runtimeMemoryRoot(
@@ -355,7 +370,11 @@ public class WorkspaceRuntimeService {
         return resolved;
     }
 
-    private SnapshotRef resolveSnapshot(HarnessAgent harness, String userId, String sessionId) {
+    private SnapshotRef resolveSnapshot(
+            HarnessAgent harness,
+            IsolationScope isolationScope,
+            String userId,
+            String sessionId) {
         if (harness.getStateStore() == null) {
             throw new WorkspaceAdminException(
                     "该 Agent 没有状态存储，无法定位运行态快照", true);
@@ -365,7 +384,7 @@ public class WorkspaceRuntimeService {
                 .sessionId(sessionId)
                 .build();
         SandboxIsolationKey key = SandboxIsolationKey.resolve(
-                sandboxProperties.getIsolationScope(), context, harness.getAgentId())
+                isolationScope, context, harness.getAgentId())
                 .orElseThrow(() -> new WorkspaceAdminException(
                         "当前 Sandbox 隔离范围无法定位到会话快照", true));
         SessionSandboxStateStore stateStore =
@@ -534,6 +553,20 @@ public class WorkspaceRuntimeService {
             throw new WorkspaceAdminException("只有 HARNESS agent 有运行态工作区: " + agentName);
         }
         return harness;
+    }
+
+    private IsolationScope isolationScope(String agentName) {
+        var definition = definitionResolver.resolve(agentName);
+        String configured = definition == null ? null : definition.getIsolationScope();
+        if (configured == null || configured.isBlank()) {
+            return sandboxProperties.getIsolationScope();
+        }
+        try {
+            return IsolationScope.valueOf(configured.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException error) {
+            throw new WorkspaceAdminException(
+                    "Agent " + agentName + " 的 isolation-scope 非法: " + configured);
+        }
     }
 
     private String normalizeDirectoryPath(String rawPath, List<VisibleRule> rules) {

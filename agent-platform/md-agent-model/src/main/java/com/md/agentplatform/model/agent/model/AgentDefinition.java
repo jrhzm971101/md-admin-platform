@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -131,8 +132,19 @@ public class AgentDefinition {
     /** HARNESS 类型专用：可路由的子 Agent 名列表。 */
     private List<String> subAgents = new ArrayList<>();
 
+    /**
+     * 子 Agent 工作区模式，key=子 Agent 名，value=ISOLATED|SHARED。
+     *
+     * <p>只影响平台按名路由的 HARNESS 子 Agent：SHARED 会让子 Agent 复用父 Agent
+     * 当前调用的同一套 SandboxBackedFilesystem；未配置或 ISOLATED 保持独立 SESSION 沙箱。
+     */
+    private Map<String, String> subAgentWorkspaceModes = new LinkedHashMap<>();
+
     /** HARNESS 工作区（相对 workspace-root）。 */
     private String workspace;
+
+    /** HARNESS Sandbox 隔离范围；空值使用全局 agent-platform.sandbox.isolation-scope。 */
+    private String isolationScope;
 
     /**
      * HARNESS 历史工作区后端字段。

@@ -23,6 +23,9 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 /**
  * 行束 → {@link AgentDefinition} 的<b>唯一转换点</b>。
@@ -280,6 +283,7 @@ public class AgentDefinitionResolver {
         }
         def.setAgentId(w.getHarnessAgentId());
         def.setWorkspace(w.getWorkspacePath());
+        def.setIsolationScope(w.getIsolationScope());
         def.setFsBackend(w.getFsBackend());
         def.setEnvironment(w.getEnvironment());
         def.setEnvironmentMemory(w.getEnvironmentMemory());
@@ -329,19 +333,27 @@ public class AgentDefinitionResolver {
             return;
         }
         List<String> names = new ArrayList<>(rows.size());
+        Map<String, String> workspaceModes = new LinkedHashMap<>();
         for (AgentSubAgentEntity row : rows) {
             if (row.getSubName() != null && !row.getSubName().isBlank()) {
-                names.add(row.getSubName());
+                String name = row.getSubName().trim();
+                names.add(name);
+                String mode = row.getWorkspaceMode() == null
+                        || row.getWorkspaceMode().isBlank()
+                        ? "ISOLATED"
+                        : row.getWorkspaceMode().trim().toUpperCase(Locale.ROOT);
+                workspaceModes.put(name,
+                        "SHARED".equals(mode) ? "SHARED" : "ISOLATED");
             }
             warnOnUnusedSubAgentColumns(def.getName(), row);
         }
         def.setSubAgents(names);
+        def.setSubAgentWorkspaceModes(workspaceModes);
     }
 
     /** 子 agent 扩展列目前不参与装配：配了就告警，避免「页面填了却没效果」这种最难查的问题。 */
     private void warnOnUnusedSubAgentColumns(String agentName, AgentSubAgentEntity row) {
         boolean hasExtras = row.getSubDescription() != null
-                || row.getWorkspaceMode() != null
                 || row.getWorkspacePath() != null
                 || row.getInlineAgentsBody() != null
                 || row.getModelRef() != null

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -186,6 +187,15 @@ public class ControlPlaneValidator {
                                     AgentDefinitionBundle bundle, List<String> problems) {
         AgentWorkspaceEntity workspace = bundle.getWorkspace();
         AgentRuntimeEntity runtime = bundle.getRuntime();
+        if (workspace != null && isNotBlank(workspace.getIsolationScope())) {
+            String scope = workspace.getIsolationScope().trim().toUpperCase(Locale.ROOT);
+            if (!Set.of("SESSION", "USER", "AGENT", "GLOBAL").contains(scope)) {
+                problems.add("隔离范围只能是 SESSION / USER / AGENT / GLOBAL: "
+                        + workspace.getIsolationScope());
+            } else {
+                workspace.setIsolationScope(scope);
+            }
+        }
         if (runtime != null) {
             if (runtime.getMaxContextTokens() != null && runtime.getMaxContextTokens() <= 0) {
                 problems.add("max-context-tokens 必须大于 0: " + runtime.getMaxContextTokens());

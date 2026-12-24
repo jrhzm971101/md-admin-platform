@@ -37,6 +37,8 @@ import io.agentscope.core.tool.mcp.McpClientWrapper;
 import io.agentscope.extensions.mysql.state.MysqlAgentStateStore;
 import io.agentscope.extensions.sandbox.kubernetes.KubernetesFilesystemSpec;
 import io.agentscope.harness.agent.HarnessAgent;
+import io.agentscope.harness.agent.IsolationScope;
+import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.memory.MemoryConfig;
 import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import io.agentscope.harness.agent.memory.compaction.ToolResultEvictionConfig;
@@ -185,9 +187,25 @@ public class ConfigurableAgentBuilder {
      * 线程），内部的线程交接见 {@link #onAssemblyThread}。
      */
     public Agent build(AgentDefinition def, Function<String, Agent> subAgentResolver) {
+        return build(def, subAgentResolver, name -> null);
+    }
+
+    /**
+     * 带子 Agent 定义解析器的装配入口。
+     *
+     * <p>普通 ISOLATED 子 Agent 继续按名字复用全局注册实例；绑定为 SHARED 的 HARNESS
+     * 子 Agent 需要在每次派发时基于自己的最新定义构建一个共享父工作区的运行实例。
+     */
+    public Agent build(
+            AgentDefinition def,
+            Function<String, Agent> subAgentResolver,
+            Function<String, AgentDefinition> subAgentDefinitionResolver) {
         return onAssemblyThread(() -> {
             boolean harness = def.getType() == AgentDefinition.Type.HARNESS;
-            Agent agent = harness ? buildHarness(def, subAgentResolver) : buildReact(def);
+            Agent agent = harness
+                    ? buildHarness(def, subAgentResolver, subAgentDefinitionResolver,
+                    null, null)
+                    : buildReact(def);
             runTraceMiddleware.registerAgentKind(def.getName(),
                     harness ? AgentTraceRun.AGENT_KIND_HARNESS : AgentTraceRun.AGENT_KIND_REACT);
             ContextPolicyResolver.EffectiveContextPolicy contextPolicy = contextPolicyOf(def);
@@ -318,17 +336,31 @@ public class ConfigurableAgentBuilder {
 
     // ==================== HARNESS ====================
 
-    private Agent buildHarness(AgentDefinition def, Function<String, Agent> subAgentResolver) {
+    private Agent buildHarness(
+            AgentDefinition def,
+            Function<String, Agent> subAgentResolver,
+            Function<String, AgentDefinition> subAgentDefinitionResolver,
+            AbstractFilesystem sharedFilesystem,
+            Path sharedWorkspace) {
         validateTools(def);
         ContextPolicyResolver.EffectiveContextPolicy contextPolicy = contextPolicyOf(def);
         CompiledAgentPermission permission = permissionCompiler.compile(def);
+        Path resolvedWorkspace = sharedWorkspace != null
+                ? sharedWorkspace
+                : Path.of(platformProperties.getWorkspaceRoot(), resolveHarnessWorkspace(def));
         HarnessAgent.Builder builder = HarnessAgent.builder()
                 .name(def.getName())
-                .workspace(Path.of(platformProperties.getWorkspaceRoot(), resolveHarnessWorkspace(def)))
+                .workspace(resolvedWorkspace)
                 .model(modelFactory.resolve(def.getModelRef()))
                 .permissionContext(permission.context());
 
-        applyFilesystem(builder, def);
+        if (sharedFilesystem != null) {
+            builder.abstractFilesystem(sharedFilesystem);
+            log.info("[Agent] {} 作为 SHARED 子 Agent 复用父 Agent 文件系统，不申请独立沙箱",
+                    def.getName());
+        } else {
+            applyFilesystem(builder, def);
+        }
 
         // 工具 bean / MCP 任一非空，或平台为 HARNESS 自动注入产物工具时，显式构建 toolkit。
         // 注意：e2 等纯编排 HARNESS 没有直接工具，但必须有 artifact-upload-file 才能把
@@ -351,10 +383,48 @@ public class ConfigurableAgentBuilder {
         applyTuning(builder, def, contextPolicy);
         applyTrace(builder, def);
         builder.middleware(businessErrorGuard);
+        Map<String, AtomicReference<AbstractFilesystem>> sharedFilesystemRefs =
+                new LinkedHashMap<>();
         for (String subAgentName : def.getSubAgents()) {
-            builder.subagentFactory(subAgentName, subAgentResolver);
+            String workspaceMode = def.getSubAgentWorkspaceModes()
+                    .getOrDefault(subAgentName, "ISOLATED");
+            if ("SHARED".equalsIgnoreCase(workspaceMode)
+                    && sandboxProperties.isEnabled()
+                    && sharedFilesystem == null) {
+                AtomicReference<AbstractFilesystem> filesystemRef = new AtomicReference<>();
+                sharedFilesystemRefs.put(subAgentName, filesystemRef);
+                builder.subagentFactory(subAgentName, ignored -> {
+                    AbstractFilesystem parentFilesystem = filesystemRef.get();
+                    AgentDefinition childDef = subAgentDefinitionResolver.apply(subAgentName);
+                    if (parentFilesystem == null
+                            || childDef == null
+                            || childDef.getType() != AgentDefinition.Type.HARNESS) {
+                        return subAgentResolver.apply(subAgentName);
+                    }
+                    return buildHarness(
+                            childDef,
+                            subAgentResolver,
+                            subAgentDefinitionResolver,
+                            parentFilesystem,
+                            resolvedWorkspace);
+                });
+            } else {
+                builder.subagentFactory(subAgentName, subAgentResolver);
+            }
         }
         Agent agent = builder.build();
+        if (!sharedFilesystemRefs.isEmpty() && agent instanceof HarnessAgent harness
+                && harness.getWorkspaceManager() != null) {
+            AbstractFilesystem parentFilesystem =
+                    harness.getWorkspaceManager().getFilesystem();
+            if (parentFilesystem == null) {
+                throw new IllegalStateException(
+                        "Agent " + def.getName() + " 配置了 SHARED 子 Agent，但父文件系统未初始化");
+            }
+            sharedFilesystemRefs.values().forEach(ref -> ref.set(parentFilesystem));
+            log.info("[Agent] {} 绑定 SHARED 子 Agent: {}（复用父 SandboxBackedFilesystem）",
+                    def.getName(), sharedFilesystemRefs.keySet());
+        }
         preRegisterRuntimeSkillTool(agent, def, repo);
         permissionCompiler.publishRuntimeContext(def.getName(), permission.context());
         return agent;
@@ -426,7 +496,8 @@ public class ConfigurableAgentBuilder {
                 .serverPort(sandboxProperties.getServerPort())
                 .snapshotSpec(agentSandboxSnapshotSpec);
 
-        sandbox.isolationScope(sandboxProperties.getIsolationScope());
+        IsolationScope isolationScope = isolationScopeOf(def);
+        sandbox.isolationScope(isolationScope);
         sandbox.executionGuard(agentSandboxExecutionGuard.scopedToAgent(def.getName()));
         sandbox.workspaceProjectionEnabled(true);
         sandbox.workspaceProjectionRoots(sandboxProperties.getWorkspaceProjectionRoots());
@@ -442,13 +513,27 @@ public class ConfigurableAgentBuilder {
                 def.getName(),
                 sandboxProperties.getNamespace(),
                 sandboxProperties.getWarmPoolName(),
-                sandboxProperties.getIsolationScope(),
+                isolationScope,
                 sandboxProperties.isSessionReuse(),
                 notBlank(sandboxProperties.getRouterUrl())
                         ? sandboxProperties.getRouterUrl() : "port-forward");
         if ("REMOTE".equalsIgnoreCase(def.getFsBackend())) {
             log.warn("[Agent] {} 的 fs_backend=REMOTE 已废弃，当前由全局 Sandbox 接管", def.getName());
         }
+    }
+
+    private IsolationScope isolationScopeOf(AgentDefinition def) {
+        if (def.getIsolationScope() != null && !def.getIsolationScope().isBlank()) {
+            try {
+                return IsolationScope.valueOf(
+                        def.getIsolationScope().trim().toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException error) {
+                throw new IllegalStateException(
+                        "Agent " + def.getName() + " 的 isolation-scope 非法: "
+                                + def.getIsolationScope(), error);
+            }
+        }
+        return sandboxProperties.getIsolationScope();
     }
 
     private static void requireSandboxBean(Object bean, String beanName) {

@@ -3,6 +3,7 @@ package com.md.agentplatform.server.controlplane;
 import com.md.agentplatform.model.agent.entity.AgentEntity;
 import com.md.agentplatform.model.agent.entity.AgentMemoryEntity;
 import com.md.agentplatform.model.agent.entity.AgentRuntimeEntity;
+import com.md.agentplatform.model.agent.entity.AgentWorkspaceEntity;
 import com.md.agentplatform.model.agent.model.AgentDefinitionBundle;
 import com.md.agentplatform.model.common.exception.ControlPlaneValidationException;
 import org.junit.jupiter.api.Test;
@@ -99,6 +100,25 @@ class ControlPlaneValidatorContextConfigTest {
                 () -> validator.validate(bundle));
 
         assertTrue(error.getMessage().contains("不允许关闭上下文保护"));
+    }
+
+    @Test
+    void validatesPerAgentIsolationScope() {
+        AgentDefinitionBundle invalid = harnessBundle();
+        AgentWorkspaceEntity workspace = new AgentWorkspaceEntity();
+        workspace.setIsolationScope("TENANT");
+        invalid.setWorkspace(workspace);
+        ControlPlaneValidationException error = assertThrows(
+                ControlPlaneValidationException.class,
+                () -> validator.validate(invalid));
+        assertTrue(error.getMessage().contains("隔离范围"));
+
+        AgentDefinitionBundle valid = harnessBundle();
+        AgentWorkspaceEntity normalized = new AgentWorkspaceEntity();
+        normalized.setIsolationScope("agent");
+        valid.setWorkspace(normalized);
+        assertDoesNotThrow(() -> validator.validate(valid));
+        assertTrue("AGENT".equals(normalized.getIsolationScope()));
     }
 
     private static AgentDefinitionBundle harnessBundle() {

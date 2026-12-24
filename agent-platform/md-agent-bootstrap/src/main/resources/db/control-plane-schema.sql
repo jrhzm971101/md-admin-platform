@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_workspace`
     -- (a) 工作区与路径
     `harness_agent_id`                 VARCHAR(128)          DEFAULT NULL COMMENT 'HARNESS Agent 唯一 ID',
     `workspace_path`                   VARCHAR(255)          DEFAULT NULL COMMENT '相对 workspace-root；空则默认 harness/{agentName}',
+    `isolation_scope`                  VARCHAR(16)           DEFAULT NULL COMMENT 'Sandbox 隔离范围：SESSION|USER|AGENT|GLOBAL；空值使用全局配置',
     `fs_backend`                       VARCHAR(16)           DEFAULT NULL COMMENT '历史兼容字段；当前仅支持 LOCAL/Sandbox，REMOTE 按 LOCAL 处理',
     `environment`                      VARCHAR(64)           DEFAULT NULL COMMENT '运行环境标识（区域/环境名，参与工作区上下文渲染）',
     `environment_memory`               VARCHAR(255)          DEFAULT NULL COMMENT '环境记忆目录（相对 workspace-root）',

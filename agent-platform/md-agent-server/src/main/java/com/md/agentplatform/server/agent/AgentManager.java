@@ -124,7 +124,8 @@ public class AgentManager {
             throw new IllegalArgumentException("Agent name 不能为空");
         }
         // 装配委托通用 builder；subagentFactory 用 agents::get 惰性路由（运行时新建立即可用）
-        Agent agent = configurableAgentBuilder.build(def, agents::get);
+        Agent agent = configurableAgentBuilder.build(
+                def, agents::get, definitionResolver::resolve);
 
         // 记下这个 agent 的子 agent 执行形态（见 subagentPolicies 的注释）。
         // 刻意放在 build 之后、与替换实例同一段：build 抛异常时不该用新策略覆盖掉仍在服役的旧实例。

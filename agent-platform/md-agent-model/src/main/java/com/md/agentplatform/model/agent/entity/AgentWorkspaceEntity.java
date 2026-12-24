@@ -56,6 +56,15 @@ public class AgentWorkspaceEntity {
     /** 相对 workspace-root；空则装配层默认 harness/{agentName}。 */
     private String workspacePath;
 
+    /**
+     * Sandbox 隔离范围：SESSION | USER | AGENT | GLOBAL。
+     *
+     * <p>空值回落全局 {@code agent-platform.sandbox.isolation-scope}。该字段只影响
+     * 当前 Agent 的 SandboxIsolationKey，不改变其它 Agent；SHARED 子 Agent 不申请独立
+     * 沙箱，始终复用父调用的当前沙箱。
+     */
+    private String isolationScope;
+
     private String environment;
 
     private String environmentMemory;
