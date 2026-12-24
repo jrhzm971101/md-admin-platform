@@ -18,6 +18,7 @@ import com.md.agentplatform.server.permission.RuleContextCompiler;
 import com.md.agentplatform.server.sandbox.MysqlSandboxExecutionGuard;
 import com.md.agentplatform.server.sandbox.SessionReusableKubernetesSandboxClient;
 import com.md.agentplatform.server.workspace.WorkspaceConfigService;
+import com.md.agentplatform.server.chat.ChatAttachmentSandboxService;
 import com.md.agentplatform.server.workspace.WorkspaceConfigSyncMiddleware;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.toolgroup.model.ToolGroupSpec;
@@ -144,6 +145,9 @@ public class ConfigurableAgentBuilder {
 
     @Autowired
     private WorkspaceConfigService workspaceConfigService;
+
+    @Autowired
+    private ChatAttachmentSandboxService chatAttachmentSandboxService;
 
     /** 将数据库 PermissionRule 编译为 AgentScope 权限上下文。 */
     @Autowired
@@ -507,7 +511,8 @@ public class ConfigurableAgentBuilder {
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);
         }
-        builder.middleware(new WorkspaceConfigSyncMiddleware(workspaceConfigService, def.getName()));
+        builder.middleware(new WorkspaceConfigSyncMiddleware(
+                workspaceConfigService, def.getName(), chatAttachmentSandboxService));
     }
 
     /**

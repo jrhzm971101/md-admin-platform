@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.workspace;
 
+import com.md.agentplatform.server.chat.ChatAttachmentSandboxService;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -32,10 +33,19 @@ public final class WorkspaceConfigSyncMiddleware implements MiddlewareBase {
 
     private final WorkspaceConfigService service;
     private final String agentName;
+    private final ChatAttachmentSandboxService attachmentService;
 
     public WorkspaceConfigSyncMiddleware(WorkspaceConfigService service, String agentName) {
+        this(service, agentName, null);
+    }
+
+    public WorkspaceConfigSyncMiddleware(
+            WorkspaceConfigService service,
+            String agentName,
+            ChatAttachmentSandboxService attachmentService) {
         this.service = service;
         this.agentName = agentName;
+        this.attachmentService = attachmentService;
     }
 
     @Override
@@ -65,14 +75,20 @@ public final class WorkspaceConfigSyncMiddleware implements MiddlewareBase {
                         })
                         .subscribeOn(Schedulers.boundedElastic())
                         .then();
-        return preSync.thenMany(Flux.defer(() -> {
-            Flux<AgentEvent> stream = next.apply(input);
+        Mono<AgentInput> preparedInput = preSync.then(Mono.fromCallable(() ->
+                        attachmentService == null
+                                ? input
+                                : attachmentService.materialize(
+                                        acquired.getSandbox(), ctx, input))
+                .subscribeOn(Schedulers.boundedElastic()));
+        return preparedInput.flatMapMany(effectiveInput -> {
+            Flux<AgentEvent> stream = next.apply(effectiveInput);
             return stream
                     .concatWith(Flux.defer(() ->
                             flushWorkspace(ctx, acquired.getSandbox()).thenMany(Flux.empty())))
                     .onErrorResume(error -> Flux.defer(() ->
                             flushWorkspace(ctx, acquired.getSandbox()).thenMany(Flux.error(error))));
-        }));
+        });
     }
 
     private Mono<Void> flushWorkspace(RuntimeContext ctx, io.agentscope.harness.agent.sandbox.Sandbox sandbox) {
