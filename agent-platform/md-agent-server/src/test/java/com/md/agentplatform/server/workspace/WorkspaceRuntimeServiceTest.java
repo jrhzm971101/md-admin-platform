@@ -57,6 +57,50 @@ class WorkspaceRuntimeServiceTest {
     }
 
     @Test
+    void browsesConfiguredTosDirectoriesWhileHidingDotFilesAndUnlistedPaths() throws Exception {
+        byte[] archive = archive(
+                "./code/mintech/src/Main.java", "class Main {}",
+                "./code/mintech/.git/config", "must stay hidden",
+                "./outputs/report.md", "not configured",
+                "./node_modules/pkg/index.js", "excluded from snapshot");
+        List<String> visible = List.of("code/", "MEMORY.md");
+
+        List<WorkspaceRuntimeViews.EntryRow> root = WorkspaceRuntimeService.listArchive(
+                new ByteArrayInputStream(archive), "", visible);
+        assertThat(root).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("code");
+
+        List<WorkspaceRuntimeViews.EntryRow> repository = WorkspaceRuntimeService.listArchive(
+                new ByteArrayInputStream(archive), "code/mintech", visible);
+        assertThat(repository).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("code/mintech/src");
+
+        List<WorkspaceRuntimeViews.EntryRow> source = WorkspaceRuntimeService.listArchive(
+                new ByteArrayInputStream(archive), "code/mintech/src", visible);
+        assertThat(source).extracting(WorkspaceRuntimeViews.EntryRow::path)
+                .containsExactly("code/mintech/src/Main.java");
+
+        WorkspaceRuntimeService.ArchiveFile file = WorkspaceRuntimeService.readArchiveFile(
+                new ByteArrayInputStream(archive), "code/mintech/src/Main.java");
+        assertThat(file.content()).isEqualTo("class Main {}");
+    }
+
+    @Test
+    void parsesDirectoryAndFileVisibilityRulesFromConfiguration() {
+        List<WorkspaceRuntimeService.VisibleRule> rules =
+                WorkspaceRuntimeService.parseVisibleRules(
+                        List.of("code/", "outputs/reports/", "MEMORY.md"));
+
+        assertThat(rules).containsExactly(
+                new WorkspaceRuntimeService.VisibleRule("code", true),
+                new WorkspaceRuntimeService.VisibleRule("outputs/reports", true),
+                new WorkspaceRuntimeService.VisibleRule("MEMORY.md", false));
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> WorkspaceRuntimeService.parseVisibleRules(List.of("../secret/")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void readsSnapshotPointerFromFrameworkSandboxState() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         mapper.findAndRegisterModules();

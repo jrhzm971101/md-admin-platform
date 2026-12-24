@@ -68,7 +68,6 @@ public class SandboxProperties {
          * 目录规则以 {@code /} 结尾；也支持 Java glob，例如 {@code code/**}。
          */
         private List<String> excludePaths = List.of(
-                "code/",
                 "node_modules/",
                 "target/",
                 "dist/",

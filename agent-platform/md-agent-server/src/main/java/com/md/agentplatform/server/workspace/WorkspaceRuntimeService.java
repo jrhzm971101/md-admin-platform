@@ -32,11 +32,14 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -104,21 +107,71 @@ public class WorkspaceRuntimeService {
         HarnessAgent harness = harnessOf(agentName);
         String uid = normalizeUserId(userId);
         String sid = normalizeSessionId(sessionId);
-        String dir = normalizeDirectoryPath(rawPath);
+        List<VisibleRule> rules = visibleRules();
+        String dir = normalizeDirectoryPath(rawPath, rules);
 
         if (sandboxProperties.isEnabled()) {
-            // HARNESS 在 sandbox-backed filesystem 下把 MEMORY.md / memory/** 写宿主工作区
-            // （见 WorkspaceManager#memoryFilesRouteToLiveSandbox），而不是写沙箱 /workspace；
-            // 因此运行态记忆必须从工作区 PVC 读取，不能从 TOS 沙箱快照读取。
-            Path memoryRoot = runtimeMemoryRoot(harness, uid, sid);
+            boolean memoryOnly = MEMORY_DIR.equals(dir) || dir.startsWith(MEMORY_DIR + "/");
+            List<WorkspaceRuntimeViews.EntryRow> entries = new ArrayList<>();
+            boolean localPresent = false;
+            if ((dir.isEmpty() || memoryOnly) && hasMemoryRule(rules)) {
+                List<WorkspaceRuntimeViews.EntryRow> local = listLocalRuntime(
+                        runtimeMemoryRoot(harness, uid, sid), dir).stream()
+                        .filter(entry -> visible(entry.path(), entry.directory(), rules))
+                        .toList();
+                entries.addAll(local);
+                localPresent = !local.isEmpty();
+            }
+
+            boolean snapshotRequested = !memoryOnly && (dir.isEmpty() || !isMemoryPath(dir));
+            boolean snapshotHasEntries = false;
+            String snapshotId = null;
+            if (snapshotRequested) {
+                SnapshotRef snapshot = null;
+                try {
+                    snapshot = resolveSnapshot(harness, uid, sid);
+                    int before = entries.size();
+                    try (InputStream input = snapshot.client().download(snapshot.id())) {
+                        entries.addAll(listArchive(
+                                input, dir,
+                                runtimeProperties.getWorkspace().getRuntimeVisiblePaths()));
+                    }
+                    snapshotHasEntries = entries.size() > before;
+                    if (snapshotHasEntries) {
+                        snapshotId = snapshot.id();
+                    }
+                } catch (WorkspaceAdminException error) {
+                    // 根目录仍应能看到 PVC 中的记忆；只有用户明确进入快照目录时才报快照错误。
+                    if (!dir.isEmpty() || entries.isEmpty()) {
+                        throw error;
+                    }
+                    log.warn("[WorkspaceRuntime] {} / {} 根目录快照不可用，仅展示本地运行态记忆: {}",
+                            agentName, sid, error.getMessage());
+                } catch (Exception error) {
+                    if (!dir.isEmpty() || entries.isEmpty()) {
+                        throw new WorkspaceAdminException(
+                                "读取 TOS 会话快照失败: " + error.getMessage());
+                    }
+                    log.warn("[WorkspaceRuntime] {} / {} 读取快照失败，仅展示本地记忆: {}",
+                            agentName, sid, error.getMessage());
+                }
+            }
+            entries.sort(ENTRY_ORDER);
+            String source;
+            if (memoryOnly) {
+                source = "LOCAL";
+            } else if (snapshotHasEntries) {
+                source = dir.isEmpty() && localPresent ? "MIXED" : "TOS_SNAPSHOT";
+            } else {
+                source = "LOCAL";
+            }
             return new WorkspaceRuntimeViews.DirectoryView(
-                    agentName, uid, sid, dir, "LOCAL", null,
-                    listLocalRuntime(memoryRoot, dir));
+                    agentName, uid, sid, dir, source, snapshotId, entries);
         }
 
         var dirView = workspaceAdmin.listDir(agentName, uid, rawPath);
         List<WorkspaceRuntimeViews.EntryRow> entries = dirView.entries().stream()
-                .filter(row -> isRuntimePath(row.path(), row.directory()))
+                .filter(row -> visible(row.path(), row.directory(), rules))
                 .map(row -> new WorkspaceRuntimeViews.EntryRow(
                         row.name(), row.path(), row.directory(), row.size(),
                         parseMillis(row.modifiedAt()), true))
@@ -132,15 +185,30 @@ public class WorkspaceRuntimeService {
         HarnessAgent harness = harnessOf(agentName);
         String uid = normalizeUserId(userId);
         String sid = normalizeSessionId(sessionId);
-        String path = normalizeFilePath(rawPath);
+        List<VisibleRule> rules = visibleRules();
+        String path = normalizeFilePath(rawPath, rules);
 
         if (sandboxProperties.isEnabled()) {
-            Path memoryRoot = runtimeMemoryRoot(harness, uid, sid);
-            ArchiveFile file = readLocalRuntimeFile(
-                    memoryRoot, path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
+            if (isMemoryPath(path)) {
+                ArchiveFile file = readLocalRuntimeFile(
+                        runtimeMemoryRoot(harness, uid, sid),
+                        path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
+                return new WorkspaceRuntimeViews.FileView(
+                        agentName, uid, sid, path, file.content(), file.sizeBytes(),
+                        file.modifiedAtMs(), "LOCAL", null, file.truncated(), true);
+            }
+            SnapshotRef snapshot = resolveSnapshot(harness, uid, sid);
+            ArchiveFile file;
+            try (InputStream input = snapshot.client().download(snapshot.id())) {
+                file = readArchiveFile(
+                        input, path, runtimeProperties.getWorkspace().getRuntimeReadBytes());
+            } catch (Exception error) {
+                throw new WorkspaceAdminException(
+                        "读取 TOS 会话快照文件失败: " + error.getMessage());
+            }
             return new WorkspaceRuntimeViews.FileView(
                     agentName, uid, sid, path, file.content(), file.sizeBytes(),
-                    file.modifiedAtMs(), "LOCAL", null, file.truncated(), true);
+                    file.modifiedAtMs(), "TOS_SNAPSHOT", snapshot.id(), file.truncated(), true);
         }
 
         var file = workspaceAdmin.readFile(agentName, uid, path);
@@ -233,7 +301,7 @@ public class WorkspaceRuntimeService {
                         child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 String name = child.getFileName().toString();
                 String childPath = directory + "/" + name;
-                if (!isRuntimePath(childPath, attrs.isDirectory())) {
+                if (!isMemoryRuntimePath(childPath, attrs.isDirectory())) {
                     continue;
                 }
                 entries.add(new WorkspaceRuntimeViews.EntryRow(
@@ -354,12 +422,18 @@ public class WorkspaceRuntimeService {
 
     static List<WorkspaceRuntimeViews.EntryRow> listArchive(InputStream input, String directory)
             throws Exception {
+        return listArchive(input, directory, List.of("memory/", "MEMORY.md"));
+    }
+
+    static List<WorkspaceRuntimeViews.EntryRow> listArchive(
+            InputStream input, String directory, List<String> visiblePaths) throws Exception {
+        List<VisibleRule> rules = parseVisibleRules(visiblePaths);
         Map<String, Accumulator> children = new LinkedHashMap<>();
         try (TarArchiveInputStream tar = new TarArchiveInputStream(input)) {
             TarArchiveEntry entry;
             while ((entry = tar.getNextTarEntry()) != null) {
                 String path = archivePath(entry.getName());
-                if (path == null || !isRuntimePath(path, entry.isDirectory())) {
+                if (path == null || !visible(path, entry.isDirectory(), rules)) {
                     continue;
                 }
                 addVisibleChild(children, path, entry, directory);
@@ -402,29 +476,15 @@ public class WorkspaceRuntimeService {
             String path,
             TarArchiveEntry entry,
             String directory) {
-        if (directory.isEmpty()) {
-            if (MEMORY_FILE.equals(path)) {
-                children.put(MEMORY_FILE, Accumulator.file(
-                        MEMORY_FILE, MEMORY_FILE, entry));
-            } else if (MEMORY_DIR.equals(path) || path.startsWith(MEMORY_DIR + "/")) {
-                children.computeIfAbsent(MEMORY_DIR,
-                        ignored -> Accumulator.directory(MEMORY_DIR, MEMORY_DIR));
-            }
-            return;
-        }
-
-        String prefix = directory + "/";
-        if (!path.startsWith(prefix)) {
-            return;
-        }
-        String remainder = path.substring(prefix.length());
-        if (remainder.isEmpty()) {
+        String remainder = directory.isEmpty() ? path : path.startsWith(directory + "/")
+                ? path.substring(directory.length() + 1) : null;
+        if (remainder == null || remainder.isEmpty()) {
             return;
         }
         int slash = remainder.indexOf('/');
         boolean nested = slash >= 0;
         String name = nested ? remainder.substring(0, slash) : remainder;
-        String childPath = prefix + name;
+        String childPath = directory.isEmpty() ? name : directory + "/" + name;
         if (nested || entry.isDirectory()) {
             children.merge(childPath, Accumulator.directory(name, childPath),
                     Accumulator::preferDirectory);
@@ -447,11 +507,19 @@ public class WorkspaceRuntimeService {
         if (path.isEmpty() || ".".equals(path)) {
             return null;
         }
-        try {
-            return new WorkspacePathGuard().validate(path);
-        } catch (WorkspacePathException e) {
+        String[] segments = path.split("/", -1);
+        if (segments.length > 32) {
             return null;
         }
+        for (String segment : segments) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
+                    || segment.startsWith(".") || segment.length() > 240
+                    || segment.indexOf('\0') >= 0 || segment.indexOf(':') >= 0
+                    || segment.codePoints().anyMatch(Character::isISOControl)) {
+                return null;
+            }
+        }
+        return path;
     }
 
     private HarnessAgent harnessOf(String agentName) {
@@ -468,36 +536,101 @@ public class WorkspaceRuntimeService {
         return harness;
     }
 
-    private String normalizeDirectoryPath(String rawPath) {
+    private String normalizeDirectoryPath(String rawPath, List<VisibleRule> rules) {
         if (rawPath == null || rawPath.isBlank() || "/".equals(rawPath.trim())) {
             return "";
         }
-        String path = new WorkspacePathGuard().validate(rawPath);
-        if (!MEMORY_DIR.equals(path) && !path.startsWith(MEMORY_DIR + "/")) {
-            throw new WorkspacePathException("运行态目录只允许 memory/: " + path);
+        String path = archivePath(rawPath);
+        if (path == null) {
+            throw new WorkspacePathException("运行态目录路径非法: " + rawPath);
+        }
+        if (!visible(path, true, rules)) {
+            throw new WorkspacePathException("运行态目录未在 Nacos 可见范围中开放: " + path);
         }
         return path;
     }
 
-    private String normalizeFilePath(String rawPath) {
+    private String normalizeFilePath(String rawPath, List<VisibleRule> rules) {
         if (rawPath == null || rawPath.isBlank()) {
             throw new WorkspacePathException("文件路径不能为空");
         }
-        String path = new WorkspacePathGuard().validate(rawPath);
-        if (MEMORY_FILE.equals(path)) {
-            return path;
+        String path = archivePath(rawPath);
+        if (path == null) {
+            throw new WorkspacePathException("运行态文件路径非法: " + rawPath);
         }
-        if (path.startsWith(MEMORY_DIR + "/") && path.length() > MEMORY_DIR.length() + 1) {
-            return path;
+        if (!visible(path, false, rules)) {
+            throw new WorkspacePathException("运行态文件未在 Nacos 可见范围中开放: " + path);
         }
-        throw new WorkspacePathException(
-                "运行态文件只允许 MEMORY.md 与 memory/** : " + path);
+        return path;
     }
 
-    private static boolean isRuntimePath(String path, boolean directory) {
+    private static boolean isMemoryPath(String path) {
+        return MEMORY_FILE.equals(path) || path.startsWith(MEMORY_DIR + "/");
+    }
+
+    private static boolean isMemoryRuntimePath(String path, boolean directory) {
         return MEMORY_FILE.equals(path) && !directory
                 || MEMORY_DIR.equals(path) && directory
                 || path.startsWith(MEMORY_DIR + "/");
+    }
+
+    private List<VisibleRule> visibleRules() {
+        return parseVisibleRules(runtimeProperties.getWorkspace().getRuntimeVisiblePaths());
+    }
+
+    static List<VisibleRule> parseVisibleRules(List<String> configured) {
+        if (configured == null || configured.isEmpty()) {
+            return List.of();
+        }
+        Set<VisibleRule> rules = new LinkedHashSet<>();
+        for (String raw : configured) {
+            String value = raw == null ? "" : raw.trim();
+            if (value.isEmpty() || value.startsWith("/") || value.contains("\\")) {
+                throw new IllegalArgumentException(
+                        "agent-platform.runtime.workspace.runtime-visible-paths 存在非法路径: " + raw);
+            }
+            boolean directory = value.endsWith("/");
+            while (value.endsWith("/")) {
+                value = value.substring(0, value.length() - 1);
+            }
+            String path = archivePath(value);
+            if (path == null || path.indexOf('*') >= 0 || path.indexOf('?') >= 0
+                    || path.indexOf('[') >= 0 || path.indexOf(']') >= 0) {
+                throw new IllegalArgumentException(
+                        "agent-platform.runtime.workspace.runtime-visible-paths 存在非法路径: " + raw);
+            }
+            rules.add(new VisibleRule(path, directory));
+        }
+        return List.copyOf(rules);
+    }
+
+    private static boolean visible(
+            String path, boolean directory, List<VisibleRule> rules) {
+        for (VisibleRule rule : rules) {
+            if (rule.directory()) {
+                if (path.equals(rule.path()) || path.startsWith(rule.path() + "/")) {
+                    return true;
+                }
+                // 让根目录和中间目录可进入，例如配置 outputs/reports/ 时仍能看到 outputs/。
+                if (directory && rule.path().startsWith(path + "/")) {
+                    return true;
+                }
+            } else if (path.equals(rule.path())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasMemoryRule(List<VisibleRule> rules) {
+        for (VisibleRule rule : rules) {
+            if (rule.directory()
+                    && (MEMORY_DIR.equals(rule.path())
+                    || rule.path().startsWith(MEMORY_DIR + "/"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String normalizeUserId(String userId) {
@@ -537,6 +670,9 @@ public class WorkspaceRuntimeService {
     private static Long modifiedAt(TarArchiveEntry entry) {
         Date date = entry.getLastModifiedDate();
         return date == null ? null : date.getTime();
+    }
+
+    record VisibleRule(String path, boolean directory) {
     }
 
     private record SnapshotRef(RemoteSnapshotClient client, String id) {

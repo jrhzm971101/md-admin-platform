@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * 可运维的运行参数。
@@ -217,6 +218,15 @@ public class PlatformRuntimeProperties {
         private int versionDefaultLimit = 50;
         /** 配置版本列表最大条数。 */
         private int versionMaxLimit = 200;
+        /**
+         * 运行态工作区页面允许只读浏览的路径，使用工作区相对路径。
+         *
+         * <p>目录以 {@code /} 结尾（如 {@code code/}），文件写完整路径（如
+         * {@code MEMORY.md}）。该配置位于 Nacos，可在不发版的情况下调整页面可见范围。
+         * 它只控制浏览权限；是否写入 TOS 会话快照由
+         * {@code agent-platform.sandbox.snapshot.exclude-paths} 控制。
+         */
+        private List<String> runtimeVisiblePaths = List.of("code/", "memory/", "MEMORY.md");
     }
 
     @Getter
