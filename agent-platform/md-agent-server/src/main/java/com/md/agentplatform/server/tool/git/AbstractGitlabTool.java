@@ -152,6 +152,32 @@ public abstract class AbstractGitlabTool extends AbstractGitTool {
         return notBlank(body) ? JsonUtil.parse(body) : null;
     }
 
+    /**
+     * GET 纯文本响应（例如 GitLab Job trace / logs）。鉴权与 GET JSON 相同：
+     * 动态 token 401 时清缓存并重试一次。
+     */
+    protected String getText(String environment, URI uri) {
+        GitlabAccess access = gitlabAccess(environment);
+        try {
+            return getText(access, uri);
+        } catch (HttpStatusCodeException e) {
+            if (e.getStatusCode().value() == 401 && access.dynamic()) {
+                gitlabTokenProvider.invalidate(environment);
+                return getText(gitlabAccess(environment), uri);
+            }
+            throw e;
+        }
+    }
+
+    protected String getText(GitlabAccess access, URI uri) {
+        HttpHeaders headers = new HttpHeaders();
+        access.apply(headers);
+        headers.setAccept(List.of(MediaType.ALL));
+        ResponseEntity<String> response = restTemplate.exchange(
+                uri, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        return response.getBody() == null ? "" : response.getBody();
+    }
+
     /** 把 HTTP 状态码翻译成中文原因，并记录服务端返回体。 */
     protected String describeHttpError(String toolName, HttpStatusCodeException e, String subject) {
         int status = e.getStatusCode().value();

@@ -28,7 +28,6 @@ class ImageRegistryClientTest {
 
     private static final String ENV = "cameroon-uat";
     private static final String TOKEN = "unit-test-only-env-token";
-    private static final String RANCHER_REGISTRY_TOKEN = "unit-test-only-cmr-token";
 
     private HttpServer server;
     private final List<Captured> requests = new ArrayList<>();
@@ -169,34 +168,20 @@ class ImageRegistryClientTest {
     }
 
     @Test
-    void rancherEnvironmentUsesItsOwnRegistryCredentials() {
-        responder = (path, query) -> Response.ok("""
-                {"metadata":{"totalItems":1},"items":[]}
-                """);
+    void rancherEnvironmentIsRejectedBecauseCmrIsIsolatedFromRancher() {
         Rancher rancher = new Rancher();
         rancher.setUrl("https://rancher.example.com");
         rancher.setToken("token-api-key:api-secret");
         rancher.setClusterId("local");
         rancher.setNamespace("mtn-cdi-test");
-        rancher.setImageRegistryUrl("http://127.0.0.1:" + server.getAddress().getPort());
-        rancher.setImageRegistryNamespace("cmr");
-        rancher.setImageRegistryIntegration("harbor");
-        rancher.setImageRegistryToken(RANCHER_REGISTRY_TOKEN);
         ImageRegistryClient rancherClient = new ImageRegistryClient(new RancherStubRegistry(rancher), runtime);
 
-        ImageRegistryClient.Page<ImageRegistryClient.ImageProject> page =
-                rancherClient.listProjects(ENV, 1);
-
-        assertTrue(page.items().isEmpty());
-        assertEquals("/integrations/v1alpha1/namespaces/cmr/projects", requests.get(0).path());
-        assertEquals("Bearer " + RANCHER_REGISTRY_TOKEN, requests.get(0).authorization());
-        assertFalse(requests.get(0).authorization().contains(rancher.getToken()));
-
-        responder = (path, query) -> new Response(401, "{\"message\":\"expired\"}");
         ImageToolException error = assertThrows(ImageToolException.class,
                 () -> rancherClient.listProjects(ENV, 1));
-        assertTrue(error.getMessage().contains("rancher.imageRegistryToken"), error.getMessage());
-        assertFalse(error.getMessage().contains(RANCHER_REGISTRY_TOKEN));
+
+        assertTrue(error.getMessage().contains("Rancher 测试环境"), error.getMessage());
+        assertTrue(error.getMessage().contains("CICD"), error.getMessage());
+        assertTrue(requests.isEmpty(), "Rancher 环境不应向 CMR 发出任何请求");
     }
 
     private K8s config() {

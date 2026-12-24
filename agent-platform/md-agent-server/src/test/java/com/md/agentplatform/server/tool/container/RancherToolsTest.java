@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.EnvironmentProperties.Rancher;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
-import com.md.agentplatform.server.tool.container.image.ImageRegistryClient;
 import com.md.agentplatform.server.tool.container.image.ImageToolException;
 import com.md.agentplatform.server.tool.container.image.ImageWorkload;
 import com.sun.net.httpserver.HttpExchange;
@@ -172,8 +171,9 @@ class RancherToolsTest {
                     "harbor.example.com/mtn/mindigital-risk-web:" + (reads.get() <= 1 ? "135" : "136")));
         };
 
-        RancherImageClient.UpdateResult result = imageClient.updateImageTag(
-                ENV, ImageWorkload.DEPLOYMENT, "risk-web", null, "mindigital-risk-web", "136");
+        RancherImageClient.UpdateResult result = imageClient.updateComponentImage(
+                ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
+                "harbor.example.com/mtn/mindigital-risk-web:136");
 
         assertTrue(result.changed());
         assertEquals(CLUSTER, result.clusterId());
@@ -207,8 +207,8 @@ class RancherToolsTest {
                 """);
 
         ImageToolException error = assertThrows(ImageToolException.class,
-                () -> imageClient.updateImageTag(ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
-                        "mindigital-risk-web", "136"));
+                () -> imageClient.updateComponentImage(ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
+                        "harbor.example.com/mtn/mindigital-risk-web:136"));
 
         assertTrue(error.getMessage().contains("必须指定 container"), error.getMessage());
         assertEquals(1, requests.size());
@@ -220,8 +220,9 @@ class RancherToolsTest {
         responder = request -> Response.json(
                 deployment("rv-1", "harbor.example.com/mtn/mindigital-risk-web:136"));
 
-        RancherImageClient.UpdateResult result = imageClient.updateImageTag(
-                ENV, ImageWorkload.DEPLOYMENT, "risk-web", null, "mindigital-risk-web", "136");
+        RancherImageClient.UpdateResult result = imageClient.updateComponentImage(
+                ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
+                "harbor.example.com/mtn/mindigital-risk-web:136");
 
         assertFalse(result.changed());
         assertEquals(1, requests.size(), "镜像已一致时只 GET，不发送 PATCH");
@@ -230,14 +231,13 @@ class RancherToolsTest {
 
     @Test
     void registersFiveRancherToolsAndMarksOnlyUpdateAsWrite() {
-        ImageRegistryClient registry = mock(ImageRegistryClient.class);
         RancherImageClient image = mock(RancherImageClient.class);
         Toolkit toolkit = new Toolkit();
         toolkit.registerTool(new RancherGetComputeComponentList(client));
         toolkit.registerTool(new RancherGetComponentDetail(client));
         toolkit.registerTool(new RancherGetComponentPods(client));
         toolkit.registerTool(new RancherGetPodLogs(client));
-        toolkit.registerTool(new RancherUpdateComponentImage(registry, image));
+        toolkit.registerTool(new RancherUpdateComponentImage(image));
 
         assertTrue(toolkit.getToolNames().containsAll(Set.of(
                 "rancher-get-compute-component-list", "rancher-get-component-detail",
@@ -255,41 +255,43 @@ class RancherToolsTest {
         Map<String, Object> parameters = (Map<String, Object>) schema.getParameters();
         @SuppressWarnings("unchecked")
         List<String> required = (List<String>) parameters.get("required");
-        assertEquals(Set.of("environment", "component", "registryProject", "repository", "tag"),
+        assertEquals(Set.of("environment", "component", "image"),
                 Set.copyOf(required));
     }
 
     @Test
-    void updateToolValidatesArtifactBeforeCallingRancher() throws Exception {
-        ImageRegistryClient registry = mock(ImageRegistryClient.class);
+    void updateToolUsesCicdImageDirectlyWithoutCmrValidation() throws Exception {
         RancherImageClient image = mock(RancherImageClient.class);
-        when(registry.requireArtifact(ENV, "mtn", "mindigital-risk-web", "136"))
-                .thenReturn(new ImageRegistryClient.ImageArtifact(
-                        "136", List.of("136"), "sha256:abc",
-                        "harbor.example.com/mtn/mindigital-risk-web:136", "2026-12-17T01:02:03Z"));
-        when(image.updateImageTag(ENV, ImageWorkload.DEPLOYMENT, "risk-web",
-                null, "mindigital-risk-web", "136"))
+        when(image.updateComponentImage(ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
+                "registry.example.com/cicd/risk-web:136"))
                 .thenReturn(new RancherImageClient.UpdateResult(
                         ENV, CLUSTER, "deployment", NAMESPACE, "risk-web", "api",
                         "harbor.example.com/mtn/risk-web:135",
-                        "harbor.example.com/mtn/risk-web:136", true, "rv-1"));
+                        "registry.example.com/cicd/risk-web:136", true, "rv-1"));
 
-        JsonNode result = JSON.readTree(new RancherUpdateComponentImage(registry, image).update(
-                ENV, "risk-web", "mtn", "mindigital-risk-web", "136", null, null));
+        JsonNode result = JSON.readTree(new RancherUpdateComponentImage(image).update(
+                ENV, "risk-web", "registry.example.com/cicd/risk-web:136", null, null));
 
-        assertTrue(result.path("success").asBoolean());
+        assertTrue(result.path("success").asBoolean(), result.toString());
         assertEquals("rancher", result.path("provider").asText());
         assertEquals(CLUSTER, result.path("clusterId").asText());
         assertEquals(NAMESPACE, result.path("namespace").asText());
-        assertTrue(result.path("artifactValidated").asBoolean());
+        assertEquals("cicd", result.path("imageSource").asText());
         assertTrue(result.path("changed").asBoolean());
+        assertEquals("registry.example.com/cicd/risk-web:136", result.path("image").asText());
+        assertTrue(result.path("artifactValidated").isMissingNode(),
+                "Rancher 与 CMR 隔离，不应再返回 CMR 制品校验字段");
 
-        when(registry.requireArtifact(ENV, "mtn", "mindigital-risk-web", "missing"))
-                .thenThrow(new ImageToolException("仓库中不存在制品 tag=missing"));
-        JsonNode failed = JSON.readTree(new RancherUpdateComponentImage(registry, image).update(
-                ENV, "risk-web", "mtn", "mindigital-risk-web", "missing", null, null));
+        when(image.updateComponentImage(ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
+                "not-a-full-image"))
+                .thenThrow(new ImageToolException("image 必须包含 tag 或 sha256 digest"));
+        JsonNode failed = JSON.readTree(new RancherUpdateComponentImage(image).update(
+                ENV, "risk-web", "not-a-full-image", null, null));
         assertFalse(failed.path("success").asBoolean());
-        verify(image, times(1)).updateImageTag(any(), any(), any(), any(), any(), any());
+        assertTrue(failed.path("error").asText().contains("tag 或 sha256 digest"),
+                failed.path("error").asText());
+        verify(image).updateComponentImage(ENV, ImageWorkload.DEPLOYMENT, "risk-web", null,
+                "registry.example.com/cicd/risk-web:136");
     }
 
     private void handle(HttpExchange exchange) throws IOException {

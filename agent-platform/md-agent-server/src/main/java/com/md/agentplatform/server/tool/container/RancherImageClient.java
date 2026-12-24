@@ -6,22 +6,23 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.md.agentplatform.server.tool.container.image.ImageToolException;
 import com.md.agentplatform.server.tool.container.image.ImageWorkload;
-import com.md.agentplatform.server.tool.container.image.KubernetesImageClient;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 通过 Rancher 集群代理修改工作负载 Pod 模板中的一个普通容器镜像。
+ * 通过 Rancher 集群代理修改工作负载 Pod 模板中的一个普通容器镜像引用。
  *
  * <p>Kubernetes 对象仍使用 Strategic Merge Patch，并携带读取时的 resourceVersion；PATCH 后重新
- * GET 核对目标镜像。此客户端只读取环境目录 rancher 分组，与 Portal 的 KubernetesImageClient 分离。
+ * GET 核对目标镜像。镜像引用直接来自 CICD 流水线 docker build 产物，不查询 CMR、不做制品校验。
+ * 此客户端只读取环境目录 rancher 分组，与 Portal 的 KubernetesImageClient 分离。
  */
 @Component
 class RancherImageClient {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int MAX_IMAGE_LENGTH = 512;
 
     private final RancherClient client;
 
@@ -29,8 +30,8 @@ class RancherImageClient {
         this.client = client;
     }
 
-    UpdateResult updateImageTag(String environment, ImageWorkload workload, String component,
-                                String requestedContainer, String registryRepository, String tag) {
+    UpdateResult updateComponentImage(String environment, ImageWorkload workload, String component,
+                                      String requestedContainer, String targetImage) {
         if (environment == null || environment.isBlank()) {
             throw new ImageToolException("environment 必填");
         }
@@ -40,14 +41,7 @@ class RancherImageClient {
         if (component == null || component.isBlank()) {
             throw new ImageToolException("component 必填");
         }
-        if (registryRepository == null || registryRepository.isBlank()) {
-            throw new ImageToolException("repository 必填");
-        }
-        String imageTag = tag == null ? "" : tag.trim();
-        if (!imageTag.matches("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")) {
-            throw new ImageToolException("tag 不合法；只允许镜像 tag 本身，不能包含镜像地址、"
-                    + "冒号、@ 或空白，如 135、v1.2.3");
-        }
+        String newImage = validateImage(targetImage);
 
         String env = environment.trim();
         String clusterId = client.clusterId(env);
@@ -67,15 +61,6 @@ class RancherImageClient {
             throw new ImageToolException("容器 " + containerName + " 当前没有 image 字段");
         }
 
-        KubernetesImageClient.ParsedImage parsed = KubernetesImageClient.parseImage(previousImage);
-        String repository = registryRepository.trim();
-        if (!parsed.repositoryBase().equals(repository)
-                && !parsed.repositoryBase().endsWith("/" + repository)) {
-            throw new ImageToolException("当前容器镜像仓库 " + parsed.repositoryBase()
-                    + " 与所选仓库 " + repository + " 不一致；本工具只替换当前镜像仓库的 tag");
-        }
-
-        String newImage = parsed.repositoryBase() + ":" + imageTag;
         if (newImage.equals(previousImage)) {
             return new UpdateResult(env, clusterId, workload.value(), namespace, name, containerName,
                     previousImage, newImage, false, resourceVersion);
@@ -96,6 +81,39 @@ class RancherImageClient {
         }
         return new UpdateResult(env, clusterId, workload.value(), namespace, name, containerName,
                 previousImage, newImage, true, resourceVersion);
+    }
+
+    /**
+     * 校验 CICD 产出的完整镜像引用。不再限定与旧镜像同一仓库：测试环境的 CICD 镜像仓库与
+     * Portal 的 CMR 仓库是两套体系，允许直接替换为新流水线产物。
+     */
+    private static String validateImage(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            throw new ImageToolException("image 必填，请传入 CICD 流水线 docker build 产出的完整镜像引用");
+        }
+        if (value.length() > MAX_IMAGE_LENGTH) {
+            throw new ImageToolException("image 过长（最多 " + MAX_IMAGE_LENGTH + " 个字符）");
+        }
+        if (value.chars().anyMatch(Character::isWhitespace) || value.contains("://")
+                || value.chars().anyMatch(ch -> ch < 0x20 || ch == 0x7f)) {
+            throw new ImageToolException("image 格式不合法：应为不含协议、空白或控制字符的镜像引用，"
+                    + "如 registry.example.com/team/app:135");
+        }
+        if (value.startsWith("/") || value.endsWith("/") || value.contains("//")) {
+            throw new ImageToolException("image 格式不合法：仓库路径不能为空或包含连续斜杠");
+        }
+        String lastSegment = value.substring(value.lastIndexOf('/') + 1);
+        boolean hasTag = lastSegment.contains(":") && !lastSegment.endsWith(":");
+        boolean hasDigest = value.matches(".+@sha256:[0-9a-fA-F]{64}");
+        if (!hasTag && !hasDigest) {
+            throw new ImageToolException("image 必须包含 tag 或 sha256 digest，"
+                    + "如 registry.example.com/team/app:135；不能只传仓库地址或 tag");
+        }
+        if (value.contains("@") && !hasDigest) {
+            throw new ImageToolException("image 的 digest 格式不合法，应为 @sha256:<64 位十六进制>");
+        }
+        return value;
     }
 
     private static String resourcePath(String namespace, ImageWorkload workload, String component) {

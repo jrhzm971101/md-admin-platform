@@ -21,9 +21,10 @@ public class GetImageProjects {
     @Tool(
             name = "get-image-projects",
             description = """
-                    查询指定环境的 CMR 镜像仓库项目。environment 选择环境，CMR 地址、namespace、
-                    integration 和 Bearer token 由环境目录的 k8s（Portal 环境）或 rancher（Rancher
-                    环境）配置提供，不接受模型传入凭据。本工具只访问 CMR Integration API，不访问集群。
+                    查询指定环境的 CMR 镜像仓库项目，仅适用于 UAT/生产的 Portal 环境（k8s 分组）。
+                    测试 Rancher 与 CMR 仓库隔离，Rancher 环境调用会被拒绝且镜像来自 CICD。
+                    CMR 地址、namespace、integration 和 Bearer token 由环境目录的 k8s 配置提供，
+                    不接受模型传入凭据。本工具只访问 CMR Integration API，不访问集群。
                     返回每个项目的 name、integration、address 与 labels；更新镜像时把项目 name
                     传给 get-image-repositories。结果分页，hasMore=true 时用 page+1 继续查询。
                     """,

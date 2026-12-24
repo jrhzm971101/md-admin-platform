@@ -29,8 +29,8 @@ class EnvironmentDefaultsTest {
         assertTrue(keyCodes("k8s").containsAll(Set.of("url", "namespace", "token")));
         assertTrue(keyCodes("rancher").containsAll(
                 Set.of("url", "token", "clusterId", "namespace")));
-        assertTrue(keyCodes("rancher").containsAll(Set.of(
-                "imageRegistryUrl", "imageRegistryNamespace", "imageRegistryToken")));
+        assertTrue(keyCodes("rancher").stream().noneMatch(code -> code.startsWith("imageRegistry")),
+                "测试 Rancher 与 CMR 镜像仓库隔离，rancher 分组不应声明任何镜像仓库字段");
     }
 
     private static Set<String> keyCodes(String groupCode) {

@@ -11,6 +11,7 @@ import com.md.agentplatform.server.chat.SubagentProgressBroker;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.model.ModelIdentity;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
+import com.md.agentplatform.server.workspace.CodeReviewService;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.model.trace.model.AgentTraceErrorCode;
@@ -40,6 +41,7 @@ import io.agentscope.core.model.ToolSchema;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
@@ -161,28 +163,40 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     private final PlatformRuntimeProperties runtimeProperties;
     private final AnalyticsTelemetryService analyticsTelemetry;
     private final SubagentProgressBroker progressBroker;
+    /** 代码改动基线记录器；懒解析，避免与 AgentManager 形成构造环。 */
+    private final ObjectProvider<CodeReviewService> codeReviewServiceProvider;
 
     @Autowired
     public AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
                                    PlatformRuntimeProperties runtimeProperties,
                                    AnalyticsTelemetryService analyticsTelemetry,
-                                   SubagentProgressBroker progressBroker) {
+                                   SubagentProgressBroker progressBroker,
+                                   ObjectProvider<CodeReviewService> codeReviewServiceProvider) {
         this.traceRegistry = traceRegistry;
         this.runtimeProperties = runtimeProperties;
         this.analyticsTelemetry = analyticsTelemetry;
         this.progressBroker = progressBroker;
+        this.codeReviewServiceProvider = codeReviewServiceProvider;
     }
 
     /** 单测兼容：不装配运营事实采集。 */
     AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
                             PlatformRuntimeProperties runtimeProperties) {
-        this(traceRegistry, runtimeProperties, null, null);
+        this(traceRegistry, runtimeProperties, null, null, null);
+    }
+
+    /** 单测兼容：不装配代码改动基线记录。 */
+    AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
+                            PlatformRuntimeProperties runtimeProperties,
+                            AnalyticsTelemetryService analyticsTelemetry,
+                            SubagentProgressBroker progressBroker) {
+        this(traceRegistry, runtimeProperties, analyticsTelemetry, progressBroker, null);
     }
 
     AgentRunTraceMiddleware(AgentTraceRegistry traceRegistry,
                             PlatformRuntimeProperties runtimeProperties,
                             AnalyticsTelemetryService analyticsTelemetry) {
-        this(traceRegistry, runtimeProperties, analyticsTelemetry, null);
+        this(traceRegistry, runtimeProperties, analyticsTelemetry, null, null);
     }
 
     /**
@@ -1012,7 +1026,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             }
         }
 
-        return next.apply(input)
+        return Flux.defer(() -> {
+                    captureCodeReviewBaseline(agent, ctx, state);
+                    return next.apply(input);
+                })
                 .doOnNext(event -> {
                     if (event instanceof ToolResultStartEvent started) {
                         textById.computeIfAbsent(started.getToolCallId(), key -> new StringBuilder());
@@ -1148,6 +1165,31 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         dataById.remove(callId);
                     }
                 });
+    }
+
+    /**
+     * 根 Harness Agent 首次行动前捕获仓库 HEAD 基线，作为后面代码审查页面的 diff 基准。
+     * 失败只记 debug，绝不阻断业务工具执行。
+     */
+    private void captureCodeReviewBaseline(Agent agent, RuntimeContext ctx, RunState state) {
+        if (state == null || ctx == null || agent == null || codeReviewServiceProvider == null
+                || state.traceRun == null) {
+            return;
+        }
+        try {
+            if (!state.isRootAgent(agent) || !"harness".equals(agentKind(agent))) {
+                return;
+            }
+            CodeReviewService service = codeReviewServiceProvider.getIfAvailable();
+            if (service == null) {
+                return;
+            }
+            service.ensureBaseline(agent.getName(), ctx.getUserId(), ctx.getSessionId(),
+                    state.traceRun.getRunId());
+        } catch (Exception error) {
+            org.slf4j.LoggerFactory.getLogger(AgentRunTraceMiddleware.class)
+                    .debug("[CodeReview] 捕获基线失败: {}", error.getMessage());
+        }
     }
 
     // ==================================================================================

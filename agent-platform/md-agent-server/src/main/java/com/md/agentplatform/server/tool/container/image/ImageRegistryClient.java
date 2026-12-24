@@ -32,9 +32,11 @@ import java.util.Map;
 /**
  * CMR Integration API 的只读镜像仓库客户端。
  *
- * <p>这是 CMR 自身的 Integration API，与集群访问供应商无关。地址、CMR namespace、integration
- * 与 Bearer token 按 environment 解析：优先使用配置完整的 k8s 分组以兼容 Portal，其次使用
- * rancher 分组以支持测试环境。token 只进入 Authorization 请求头，不进入返回值、异常或日志。
+ * <p>只服务于 UAT/生产的 Portal 环境（{@code k8s} 分组）：CMR 是 opco 本地镜像仓库，
+ * 与测试环境的 Rancher 相互隔离。测试环境镜像来自 CICD 流水线 docker build 产物，
+ * 不查询 CMR，因此这里不会读取或回退到 {@code rancher} 分组。地址、CMR namespace、
+ * integration 与 Bearer token 都取自 {@code k8s} 分组；token 只进入 Authorization
+ * 请求头，不进入返回值、异常或日志。
  */
 @Component
 public class ImageRegistryClient {
@@ -212,18 +214,13 @@ public class ImageRegistryClient {
         } catch (RuntimeException e) {
             throw new ImageToolException(safeMessage(e), e);
         }
-        if (k8s != null && hasRegistryConfig(k8s)) {
-            return k8sRegistryConfig(k8s);
-        }
-        if (rancher != null && hasRegistryConfig(rancher)) {
-            return rancherRegistryConfig(rancher);
-        }
-        // 保留旧环境的明确报错，指出缺失的具体 k8s.* 键。
         if (k8s != null) {
             return k8sRegistryConfig(k8s);
         }
         if (rancher != null) {
-            return rancherRegistryConfig(rancher);
+            throw new ImageToolException("环境 " + env + " 是 Rancher 测试环境，"
+                    + "CMR 镜像仓库仅适用于 UAT/生产的 Portal 环境；Rancher 与 CMR 仓库隔离，"
+                    + "镜像来自 CICD 流水线 docker build，不支持通过 get-image-* 查询 CMR");
         }
         throw new ImageToolException("环境 " + env + " 未配置 k8s 或 rancher 的镜像仓库信息");
     }
@@ -239,43 +236,12 @@ public class ImageRegistryClient {
                 "k8s.token");
     }
 
-    private static RegistryConfig rancherRegistryConfig(Rancher rancher) {
-        return registryConfig(
-                required(rancher.getImageRegistryUrl(),
-                        "rancher.imageRegistryUrl（CMR 控制台根地址或完整 Integration API 前缀）"),
-                required(rancher.getImageRegistryNamespace(),
-                        "rancher.imageRegistryNamespace（CMR Integration API 的 namespace，如 cmr）"),
-                rancher.getImageRegistryIntegration(),
-                required(rancher.getImageRegistryToken(),
-                        "rancher.imageRegistryToken（CMR Integration API 的独立 Bearer Token）"),
-                "rancher.imageRegistryToken");
-    }
-
     private static RegistryConfig registryConfig(String url, String namespace,
                                                  String integrationValue, String token,
                                                  String tokenKey) {
         String integration = firstNonBlank(integrationValue, "harbor");
         String apiBase = normalizeBase(url);
         return new RegistryConfig(apiBase, namespace, integration, token, tokenKey);
-    }
-
-    private static boolean hasRegistryConfig(K8s k8s) {
-        return anyText(k8s.getImageRegistryUrl(), k8s.getImageRegistryNamespace(),
-                k8s.getImageRegistryIntegration());
-    }
-
-    private static boolean hasRegistryConfig(Rancher rancher) {
-        return anyText(rancher.getImageRegistryUrl(), rancher.getImageRegistryNamespace(),
-                rancher.getImageRegistryIntegration(), rancher.getImageRegistryToken());
-    }
-
-    private static boolean anyText(String... values) {
-        for (String value : values) {
-            if (value != null && !value.isBlank()) {
-                return true;
-            }
-        }
-        return false;
     }
 
     static String normalizeBase(String raw) {

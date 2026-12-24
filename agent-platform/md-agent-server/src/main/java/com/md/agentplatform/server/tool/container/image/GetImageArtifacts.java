@@ -22,10 +22,11 @@ public class GetImageArtifacts {
             name = "get-image-artifacts",
             description = """
                     查询指定环境的 CMR 项目和镜像仓库下的制品。project 和 repository 必须逐级来自
-                    get-image-projects、get-image-repositories。每个制品返回 id、tags、digest、
-                    pullReference、createdAt；部署新版本时从 tags 中明确选定一个 tag 传给
-                    update-component-image（Portal 环境）或 rancher-update-component-image
-                    （Rancher 环境），不能凭印象构造 tag。hasMore=true 时用 page+1 继续查询。
+                    get-image-projects、get-image-repositories。只适用于 UAT/生产的 Portal 环境；
+                    测试 Rancher 与 CMR 隔离，镜像来自 CICD 流水线，不要用本工具查询。
+                    每个制品返回 id、tags、digest、pullReference、createdAt；Portal 环境部署新版本时
+                    从 tags 中明确选定一个 tag 传给 update-component-image，不能凭印象构造 tag。
+                    hasMore=true 时用 page+1 继续查询。
                     """,
             readOnly = true)
     public String list(

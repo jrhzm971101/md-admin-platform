@@ -47,11 +47,6 @@ Strategic Merge Patch 的展示与更新语义和 Portal 工具保持一致。
 | `token` | 是 | Rancher API Key，格式 `accessKey:secretKey` |
 | `clusterId` | 是 | 目标集群 ID，如 `local` 或 `c-m-xxxxx` |
 | `namespace` | 是 | 目标业务命名空间，工具参数不能覆盖 |
-| `imageRegistryUrl` | 更新/镜像查询时 | CMR 控制台根地址或完整 Integration API 前缀 |
-| `imageRegistryNamespace` | 更新/镜像查询时 | CMR Integration API namespace，如 `cmr` |
-| `imageRegistryIntegration` | 否 | 默认 `harbor` |
-| `imageRegistryToken` | 更新/镜像查询时 | CMR 的独立 Bearer Token |
-
 例如实例 `rancher-saas-test` 绑定 `cameroon-test` 环境，值均为占位符：
 
 ```yaml
@@ -60,14 +55,10 @@ rancher / rancher-saas-test:
   token: ${RANCHER_API_KEY}
   clusterId: local
   namespace: saas-test-ns
-  imageRegistryUrl: https://cmr.example.com
-  imageRegistryNamespace: cmr
-  imageRegistryIntegration: harbor
-  imageRegistryToken: ${CMR_TOKEN}
 ```
 
-`imageRegistryToken` 与 Rancher API Key 分开，避免把 Rancher 凭据发送到 CMR 站点。不执行镜像更新或
-CMR 查询的测试环境可以不填四个镜像仓库键。
+测试 Rancher 与 CMR 镜像仓库完全隔离：喀麦隆 CMR 是 opco 本地仓库，Rancher 读取不到其中的镜像。
+Rancher 分组只保存上面 4 个连接键，不声明、不读取任何 CMR 镜像仓库字段。
 
 当前分组模型没有跨实例继承字段：如果为多个 namespace 建多个 `rancher` 实例，公共的连接字段需要
 在各实例分别保存；这是平台实例配置模型的现状，不改变“同一 Rancher、按 namespace 隔离”的运行时语义。
@@ -82,7 +73,7 @@ CMR 查询的测试环境可以不填四个镜像仓库键。
 | `rancher-get-component-detail` | `rancherGetComponentDetail` | 只读 |
 | `rancher-get-component-pods` | `rancherGetComponentPods` | 只读 |
 | `rancher-get-pod-logs` | `rancherGetPodLogs` | 只读 |
-| `rancher-update-component-image` | `rancherUpdateComponentImage` | 写，需审批/权限规则 |
+| `rancher-update-component-image` | `rancherUpdateComponentImage` | 写，需审批/权限规则；`image` 取 CICD 产出 |
 
 代码实现不会自动修改线上 Agent、Skill 或权限规则。要让部署 Agent 实际可见，管理员还需在控制面为
 Rancher 测试工具建立工具组（或直接绑定到对应 Agent/Skill），并在提示词中规定：
@@ -91,18 +82,28 @@ Rancher 测试工具建立工具组（或直接绑定到对应 Agent/Skill），
 - UAT/生产 Portal 环境继续使用原有工具；
 - `rancher-update-component-image` 是写工具，遵守与原 `update-component-image` 相同的确认和审批边界。
 
-## 四、CMR 镜像查询的复用
+## 四、与 CMR 镜像仓库的边界
 
 `get-image-projects`、`get-image-repositories`、`get-image-artifacts` 访问的是 CMR Integration API，
-不访问 Portal 或 Rancher 集群代理，因此不复制三个工具。CMR 客户端按环境的配置选择凭据：
+只适用于 UAT/生产的 Portal 环境（`k8s` 分组，Bearer Token 取 `k8s.token`）。CMR 是 opco 本地仓库，
+与测试 Rancher 相互隔离：绑定 `rancher` 分组的环境调用这三个工具会被直接拒绝，并提示 Rancher 镜像
+来自 CICD，不会读取 Rancher API Key，也不会回退到任何 CMR 凭据。
 
-1. `k8s` 分组配置了镜像仓库信息时，沿用 `k8s.token`，UAT/生产行为不变；
-2. 否则使用 `rancher` 分组的 `imageRegistryToken`；
-3. 两边都没有镜像仓库配置时返回明确的未配置错误。
+Rancher 测试环境的镜像由 CICD 流水线 `docker build` 产出，流水线输出的是完整镜像引用
+（如 `registry.example.com/team/app:135` 或 `@sha256:<digest>`）。`rancher-update-component-image`
+的必填参数是 `image`（完整目标镜像引用），不再有 `registryProject` / `repository` / `tag`，
+也不做 CMR 制品校验：
 
-镜像写入仍按集群供应商分开：Portal 用 `update-component-image`，Rancher 用
-`rancher-update-component-image`。两者都先验证 CMR 制品 tag，再读取工作负载、检查容器/仓库、
-使用带 `resourceVersion` 的 Strategic Merge Patch，并在写后重新 GET 核对。
+需要从 GitLab 流水线定位镜像时，先用 `gitlab-pipelines` 按分支/提交找到 pipeline，
+再用 `gitlab-pipeline-images` 读取构建 Job 日志并提取 `docker build/tag/push` 输出的完整镜像引用；
+`gitlab-pipeline-detail` 仍用于从镜像反查流水线对应的精确 commit。
+
+1. 读取工作负载当前容器镜像并确认 `resourceVersion`；
+2. 将容器镜像替换为传入的完整引用（允许与旧镜像不同仓库/仓库地址）；
+3. 使用带 `resourceVersion` 的 Strategic Merge Patch 更新；
+4. PATCH 后重新 GET 核对目标镜像。
+
+Portal 的 `update-component-image` 行为不变：仍先向 CMR 校验制品 tag，再只替换当前镜像的 tag。
 
 ## 五、实现与验证
 
@@ -121,4 +122,5 @@ mvn -pl agent-platform/md-agent-server -am `
 ```
 
 覆盖 Rancher 代理路径、Basic Auth、Portal 配置隔离、namespace 级路径强制、Pod 的 `/api/v1` 路径、
-日志查询、多容器写前拦截、PATCH 后 GET 复查、读写标记、CMR Rancher 凭据选择，以及既有 Portal 工具回归。
+日志查询、多容器写前拦截、PATCH 后 GET 复查、读写标记、Rancher 环境拒绝 CMR 查询、CICD 完整镜像
+引用校验，以及既有 Portal 工具回归。
