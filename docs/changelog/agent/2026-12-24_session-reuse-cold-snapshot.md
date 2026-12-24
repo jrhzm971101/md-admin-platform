@@ -18,6 +18,10 @@ SESSION 复用已经保留存活 SandboxClaim，但框架默认在每次 `releas
 `SandboxIdleCleanupJob` 删除 claim 前通过 Kubernetes exec 流式读取工作区 tar 并上传
 原 snapshot id。
 
+清理任务使用的 ServiceAccount 在 `md-agent-sandbox` namespace 需要
+`pods/exec` 的 `create` 与 `get` 权限：前者用于建立 exec 子资源请求，后者用于
+Fabric8 WebSocket 升级。缺少权限时清理任务会拒绝删除 claim，不会跳过冷快照。
+
 ## 页面读取
 
 运行态文件按以下顺序选择来源：
