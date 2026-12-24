@@ -546,13 +546,13 @@ public class WorkspaceRuntimeService {
         RuntimeContext context =
                 RuntimeContext.builder().userId(userId).sessionId(sessionId).build();
         ExecResult stat = sandbox.exec(
-                context, "stat -c '%F\\037%s\\037%Y' -- " + q(absolute), 15);
+                context, "stat -c '%F|%s|%Y' -- " + q(absolute), 15);
         if (stat == null || !stat.ok()) {
             throw new WorkspaceAdminException(
                     "实时沙箱中不存在该文件: " + relativePath);
         }
         String[] metadata = lines(stat.stdout()).stream().findFirst()
-                .orElse("").split("\\u001f", -1);
+                .orElse("").split("\\|", -1);
         if (metadata.length < 3 || !metadata[0].contains("regular")) {
             throw new WorkspaceAdminException("实时沙箱路径不是普通文件: " + relativePath);
         }

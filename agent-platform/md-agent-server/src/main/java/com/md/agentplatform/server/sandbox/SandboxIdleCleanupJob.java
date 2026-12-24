@@ -4,6 +4,7 @@ import com.md.agentplatform.server.config.SandboxProperties;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import io.agentscope.extensions.sandbox.kubernetes.client.crd.SandboxClaim;
 import io.fabric8.kubernetes.client.dsl.ExecWatch;
+import io.fabric8.kubernetes.client.dsl.ExecListener;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.slf4j.Logger;
@@ -15,6 +16,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 清理超过空闲时间的 SESSION 沙箱。
@@ -112,13 +114,30 @@ public class SandboxIdleCleanupJob {
             throw new IllegalStateException(
                     "claim 缺少 snapshot-id 或 sandbox-name 注解，拒绝无快照删除");
         }
+        AtomicReference<Throwable> execFailure = new AtomicReference<>();
         try (ExecWatch watch = kubernetesClient.pods()
                 .inNamespace(namespace)
                 .withName(podName)
+                .usingListener(new ExecListener() {
+                    @Override
+                    public void onFailure(Throwable failure, ExecListener.Response response) {
+                        execFailure.set(failure);
+                    }
+
+                    @Override
+                    public void onClose(int code, String reason) {
+                        // exitCode() 会给出最终退出码，这里无需处理。
+                    }
+                })
                 .exec("tar", "--exclude=./.agentscope-tmp", "-cf", "-",
                         "-C", properties.getWorkspaceRoot(), ".")) {
             snapshotSpec.build(snapshotId).persist(watch.getOutput());
             Integer exit = watch.exitCode().get(10, TimeUnit.MINUTES);
+            if (execFailure.get() != null) {
+                throw new IllegalStateException(
+                        "sandbox tar exec 失败: " + execFailure.get().getMessage(),
+                        execFailure.get());
+            }
             if (exit == null || exit != 0) {
                 String error = new String(
                         watch.getError().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
