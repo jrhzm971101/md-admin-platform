@@ -392,22 +392,17 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
         if (existing == null) {
             return false;
         }
-        // ── 类型不可变更（2026-09-22）──
-        // 为什么必须在这里挡：advanceDraft 只继承治理字段（created_* / published_*），不继承
-        // agentType —— 请求体里带什么就落什么。而"换类型"实际是"整批换掉这个 agent 的行结构"：
-        // HARNESS → REACT 会连同 md_agent_sub_agent 的全部行一起丢掉（replaceAgentRows 先删后插），
-        // 而别的 agent 可能正引它当子 agent；REACT → HARNESS 则会留下一份全空的 workspace 行。
-        // 损失发生在保存那一刻，却要到很久之后（某条编排链走到某一步"没反应"）才暴露，所以直接拒。
+        // ── 类型变更（2026-09-22；2026-12-24 允许 REACT → HARNESS）──
+        // advanceDraft 只继承治理字段，不继承 agentType。降级 HARNESS → REACT 会丢掉子 Agent
+        // 和 workspace 结构，继续禁止。升级 REACT → HARNESS 必须携带完整 workspace 行，随后
+        // replaceAgentRows 会原子替换全部关联行；升级前版本仍保留，必要时可显式回滚。
         String existingType = normalizeType(existing.getAgentType());
         String incomingType = normalizeType(incoming.getAgentType());
-        if (incomingType != null && existingType != null && !existingType.equals(incomingType)) {
-            throw new ControlPlaneValidationException("agent 类型不可变更（" + existingType + " → "
-                    + incomingType + "）。需要 " + incomingType + " 请新建一个，再把 "
-                    + incoming.getAgentName() + " 挂成它的子 agent。");
+        validateAgentTypeTransition(existingType, incomingType, bundle);
+        if (incomingType == null || incomingType.equals(existingType)) {
+            // 漏传或写成小写时以库里的归一值为准，避免校验放行后类型字段又漂移。
+            incoming.setAgentType(existingType);
         }
-        // 类型一律以库里的为准：漏传、写成小写都归一到旧值。放在校验之前，
-        // 是为了让"校验放行了"与"字段真的没被改写"是同一件事，不留缝隙。
-        incoming.setAgentType(existingType);
         validateAgentContent(bundle);
         long now = System.currentTimeMillis();
         incoming.advanceDraft(existing, operator, now);
@@ -691,6 +686,26 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     /** 类型比对用的归一：抹平大小写与首尾空白，避免 "react" 被当成"换了一种类型"。 */
     private static String normalizeType(String raw) {
         return raw == null ? null : raw.trim().toUpperCase(Locale.ROOT);
+    }
+
+    static void validateAgentTypeTransition(
+            String existingType,
+            String incomingType,
+            AgentDefinitionBundle bundle) {
+        if (incomingType == null || incomingType.equals(existingType)) {
+            return;
+        }
+        if ("REACT".equals(existingType) && "HARNESS".equals(incomingType)) {
+            if (bundle == null
+                    || bundle.getWorkspace() == null
+                    || isBlank(bundle.getWorkspace().getWorkspacePath())) {
+                throw new ControlPlaneValidationException(
+                        "REACT 升级为 HARNESS 必须提供 workspace 配置");
+            }
+            return;
+        }
+        throw new ControlPlaneValidationException("agent 类型不可从 " + existingType
+                + " 变更为 " + incomingType + "；仅支持 REACT → HARNESS 升级");
     }
 
     /** null 安全的集合遍历：调用方不必在每个循环前写一遍 List.of() 兜底。 */
