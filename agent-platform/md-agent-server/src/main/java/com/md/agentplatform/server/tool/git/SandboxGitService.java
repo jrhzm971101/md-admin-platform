@@ -382,7 +382,10 @@ public class SandboxGitService {
             throw new IllegalStateException("当前沙箱不支持文件传输，无法注入 Git 凭据");
         }
         GitlabAccess access = tokenProvider.access(environment);
-        String path = "/tmp/" + ASKPASS_PREFIX + UUID.randomUUID().toString().replace("-", "") + ".sh";
+        // Native SandboxFileTransfer only accepts paths under the workspace file API root.
+        // Keep the short-lived helper beside the workspace and always remove it in close().
+        String path = codeRoot() + "/" + ASKPASS_PREFIX
+                + UUID.randomUUID().toString().replace("-", "") + ".sh";
         String script = """
                 #!/bin/sh
                 case "$1" in
@@ -391,6 +394,10 @@ public class SandboxGitService {
                 esac
                 """.formatted(singleQuote(access.token()));
         try {
+            if (!transfer.supportsFileTransfer(path)) {
+                throw new IllegalStateException(
+                        "当前沙箱文件接口不支持工作区凭据助手路径: " + path);
+            }
             transfer.uploadFile(path, script.getBytes(StandardCharsets.UTF_8));
             ExecResult chmod = sandbox.exec(
                     runtimeContext, "chmod 700 -- " + q(path), 10);

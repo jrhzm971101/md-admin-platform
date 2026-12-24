@@ -78,7 +78,7 @@ class SandboxGitServiceTest {
                 .orElseThrow();
         assertTrue(script.contains(TOKEN));
         assertTrue(commands.stream().anyMatch(command ->
-                command.startsWith("rm -f -- '/tmp/.md-git-askpass-")));
+                command.startsWith("rm -f -- '/workspace/code/.md-git-askpass-")));
     }
 
     @Test
@@ -248,7 +248,11 @@ class SandboxGitServiceTest {
     }
 
     private static Sandbox sandbox() {
-        return mock(Sandbox.class, withSettings().extraInterfaces(SandboxFileTransfer.class));
+        Sandbox sandbox = mock(Sandbox.class,
+                withSettings().extraInterfaces(SandboxFileTransfer.class));
+        when(((SandboxFileTransfer) sandbox).supportsFileTransfer(anyString()))
+                .thenReturn(true);
+        return sandbox;
     }
 
     private static GitlabWorkspaceManager.Project project() {
