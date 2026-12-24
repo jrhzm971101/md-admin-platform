@@ -93,13 +93,13 @@ public class SandboxIdleCleanupJob {
                     log.info("[sandbox-cleanup] 删除空闲 SESSION 沙箱 claim={}/{}，空闲 {}s",
                             namespace, name, Math.max(0, (now - lastUsedAt) / 1000));
                 } catch (Exception e) {
-                    log.warn("[sandbox-cleanup] 删除空闲 claim 失败 claim={}/{}: {}",
-                            namespace, name, e.getMessage());
+                    log.warn("[sandbox-cleanup] 删除空闲 claim 失败 claim={}/{}",
+                            namespace, name, e);
                 }
             }
         } catch (Exception e) {
-            log.warn("[sandbox-cleanup] 列出 SESSION 沙箱失败 namespace={}: {}",
-                    namespace, e.getMessage());
+            log.warn("[sandbox-cleanup] 列出 SESSION 沙箱失败 namespace={}",
+                    namespace, e);
         }
     }
 
