@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,10 +27,13 @@ public class GitPush extends AbstractGitlabTool {
     @Autowired
     private GitlabWorkspaceManager workspaceManager;
 
+    @Autowired
+    private SandboxGitService sandboxGitService;
+
     @Tool(
             name = TOOL,
             description = """
-                    把本地 API 工作区的改动通过 GitLab API 推送到其绑定的远端分支。
+                    把代码工作区的改动提交并推送到其绑定的远端分支。
 
                     适用场景:
                     - 已在 git-clone / git-checkout / git-pull 得到的快照目录中新增、修改或删除文件
@@ -42,13 +46,10 @@ public class GitPush extends AbstractGitlabTool {
                     - branch: 兼容其他 git 工具的目标分支（选填）；默认并只能使用工作区已绑定的真实分支
 
                     行为:
-                    - 对比工作区与清单中 commitSha 对应的 archive，生成 create/update/delete actions
-                    - POST /projects/:id/repository/commits，一次请求创建一个提交并推进远端分支
-                    - 文本按 UTF-8 提交；二进制文件自动使用 Base64，保持字节不变
-                    - 不推送 .git 目录和 .md-agent-workspace.json；空目录也不推送
-                    - 不解析 .gitignore；工作区内其它普通文件都会被当作待推送内容，调用前请清理构建产物和敏感文件
-                    - 远端分支必须仍停在本地清单记录的提交；否则拒绝并要求先 git-pull，绝不 force push
-                    - 没有文件差异时不创建空提交；成功后更新本地清单的 commitSha
+                    - Harness 沙箱模式：在 /workspace/code 内执行 git add -A / git commit / git push，
+                      遵守 .gitignore；只允许推送到当前绑定的分支，绝不 force push
+                    - 没有本地改动且没有待推送提交时返回“没有可推送改动”
+                    - 非沙箱调用保持 GitLab Commits API 快照兼容模式
 
                     返回: 项目、分支、旧/新提交 SHA、变更数量及文件列表。
 
@@ -57,10 +58,19 @@ public class GitPush extends AbstractGitlabTool {
                     """
     )
     public String push(
+            String environment,
+            String repoDir,
+            String message,
+            String branch) {
+        return push(environment, repoDir, message, branch, null);
+    }
+
+    public String push(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "工作区别名、仓库分支目录或绝对路径（必填），如 lms 或 lms/master") String repoDir,
             @ToolParam(name = "message", description = "提交信息（必填），说明本次改动目的") String message,
-            @ToolParam(name = "branch", description = "目标分支（选填）；默认且必须与工作区绑定分支一致") String branch
+            @ToolParam(name = "branch", description = "目标分支（选填）；默认且必须与工作区绑定分支一致") String branch,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-push called, environment:{}, repoDir:{}, branch:{}", environment, repoDir, branch);
 
@@ -75,6 +85,33 @@ public class GitPush extends AbstractGitlabTool {
         }
 
         try {
+            if (sandboxGitService != null && sandboxGitService.active(runtimeContext)) {
+                SandboxGitService.PushResult result = sandboxGitService.pushRepository(
+                        runtimeContext, environment, repoDir, branch, message);
+                if (!result.pushed()) {
+                    return "[git-push] ✅ 没有可推送的改动，未创建空提交。分支: "
+                            + result.branch() + ", 提交: "
+                            + GitlabWorkspaceManager.shortHash(result.commitSha());
+                }
+                StringBuilder text = new StringBuilder("[git-push] ✅ 已通过沙箱 Git 推送: ")
+                        .append(result.path())
+                        .append(", 分支: ").append(result.branch())
+                        .append(", 提交: ")
+                        .append(GitlabWorkspaceManager.shortHash(result.previousCommitSha()))
+                        .append(" -> ")
+                        .append(GitlabWorkspaceManager.shortHash(result.commitSha()))
+                        .append("\n变更: ").append(result.changes().size()).append(" 个文件");
+                if (!result.changes().isEmpty()) {
+                    List<String> shown = result.changes().subList(
+                            0, Math.min(MAX_RETURNED_CHANGES, result.changes().size()));
+                    text.append("\n文件: ").append(String.join("; ", shown));
+                    int hidden = result.changes().size() - shown.size();
+                    if (hidden > 0) {
+                        text.append("; ... 另有 ").append(hidden).append(" 个文件");
+                    }
+                }
+                return text.toString();
+            }
             GitlabWorkspaceManager.PushResult result =
                     workspaceManager.push(environment, repoDir, branch, message);
             if (!result.pushed()) {

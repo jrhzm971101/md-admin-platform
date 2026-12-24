@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.stereotype.Component;
@@ -15,31 +16,34 @@ import org.springframework.stereotype.Component;
 @PlatformTool
 public class GitWorktreeAdd extends AbstractWorktreeTool {
 
+    public String add(
+            String environment,
+            String repoDir,
+            String branch,
+            String path,
+            String force,
+            String detach,
+            String update) {
+        return add(environment, repoDir, branch, path, force, detach, update, null);
+    }
+
     @Tool(
             name = "git-worktree-add",
             description = """
-                    通过 GitLab API 为指定分支创建独立代码快照目录（原 git worktree add 的替代实现）。
+                    为指定版本准备独立代码工作区。
 
-                    适用场景:
-                    - 同时分析多条分支（如对比 Cameroon / Uganda）
-                    - 已经 clone 了基准目录，需要为另一个分支准备独立目录
-                    - 多个分析任务并行执行，互不影响
+                    Harness 有活动沙箱时，在沙箱 /workspace/code/<repo>/<branch> 执行真实 Git，
+                    与 edit_file / execute / Maven / git-push 使用同一份隔离文件；没有本地改动时
+                    会复用目录，update=true 会尝试快进更新。force=true 才会覆盖已有工作区。
 
-                    参数说明:
-                    - environment: 环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录的 gitlab 分组读取
-                    - repoDir: 仓库别名/基准目录/项目路径/ID（必填），如 lms
-                    - branch: 分支/标签/SHA（必填），如 MTN-Feature/CDI，也接受 origin/MTN-Feature/CDI
-                    - path: 分支子目录名（选填，默认 <branch>，父目录固定为仓库目录）
-                    - force: 目录已存在且分支不同/非 API 工作区时是否覆盖（选填，默认 false）
-                    - detach: 兼容旧参数；API 快照本身不绑定本地分支，可忽略
-                    - update: 是否刷新到远端最新 SHA（选填，默认 true）
-
-                    返回: 工作区绝对路径、分支、commit SHA。
-
-                    说明:
-                    - 仓库目录固定为 gitlab.base-dir/<alias>，每个分支是它下面的独立子目录，目录之间没有共享索引锁
-                    - 多个 git-worktree-add 可以并行调用
-                    - 目录内没有 .git，只用于本地读取/检索/分析
+                    参数:
+                    - environment: GitLab 环境名
+                    - repoDir: 仓库别名或沙箱工作区路径
+                    - branch: 分支、标签或 commit SHA
+                    - path: 可选分支工作区目录名，默认安全化后的 branch
+                    - force: 是否允许覆盖已有目录
+                    - detach: Git checkout 参数，保持兼容
+                    - update: 复用已有分支时是否快进到远端最新
                     """
     )
     public String add(
@@ -49,7 +53,8 @@ public class GitWorktreeAdd extends AbstractWorktreeTool {
             @ToolParam(name = "path", description = "工作区目录名（选填），默认 <branch>") String path,
             @ToolParam(name = "force", description = "是否覆盖已有目录（选填，默认 false）") String force,
             @ToolParam(name = "detach", description = "兼容旧参数；API 快照无需 detach") String detach,
-            @ToolParam(name = "update", description = "是否刷新到远端最新 SHA（选填，默认 true）") String update
+            @ToolParam(name = "update", description = "是否刷新到远端最新 SHA（选填，默认 true）") String update,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-worktree-add called, environment:{}, repoDir:{}, branch:{}, path:{}, force:{}, detach:{}, update:{}",
                 environment, repoDir, branch, path, force, detach, update);
@@ -65,10 +70,19 @@ public class GitWorktreeAdd extends AbstractWorktreeTool {
         }
 
         try {
-            GitlabWorkspaceManager.Project project = resolveProject(environment, repoDir);
-            String alias = resolveAlias(environment, repoDir, project);
             boolean forceFlag = parseBool(force, false);
             boolean updateFlag = parseBool(update, true);
+            if (sandboxActive(runtimeContext)) {
+                SandboxGitService.CloneResult workspace = sandboxGitService.createWorkspace(
+                        runtimeContext, environment, repoDir, branch, path, forceFlag, updateFlag);
+                return "[git-worktree-add] ✅ 沙箱 Git 工作区已就绪: " + workspace.path()
+                        + ", 分支: " + workspace.branch()
+                        + ", 提交: " + GitlabWorkspaceManager.shortHash(workspace.commitSha())
+                        + (workspace.created() ? "\n已在沙箱创建独立分支目录。"
+                        : "\n复用已有目录，未覆盖本地修改。");
+            }
+            GitlabWorkspaceManager.Project project = resolveProject(environment, repoDir);
+            String alias = resolveAlias(environment, repoDir, project);
             GitlabWorkspaceManager.Workspace workspace = workspaceManager.ensureWorkspace(
                     environment, project, alias, branch.trim(), path, updateFlag, forceFlag);
 

@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,10 @@ import java.util.List;
 @Component
 @PlatformTool
 public class GitWorktreeList extends AbstractWorktreeTool {
+
+    public String list(String environment, String repoDir) {
+        return list(environment, repoDir, null);
+    }
 
     @Tool(
             name = "git-worktree-list",
@@ -39,7 +44,8 @@ public class GitWorktreeList extends AbstractWorktreeTool {
     )
     public String list(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
-            @ToolParam(name = "repoDir", description = "仓库别名/任意工作区目录/项目路径/ID（必填）") String repoDir
+            @ToolParam(name = "repoDir", description = "仓库别名/任意工作区目录/项目路径/ID（必填）") String repoDir,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-worktree-list called, environment:{}, repoDir:{}", environment, repoDir);
 
@@ -51,6 +57,24 @@ public class GitWorktreeList extends AbstractWorktreeTool {
         }
 
         try {
+            if (sandboxActive(runtimeContext)) {
+                List<SandboxGitService.WorkspaceInfo> workspaces =
+                        sandboxGitService.listWorkspaces(runtimeContext, environment, repoDir);
+                if (workspaces.isEmpty()) {
+                    return "[git-worktree-list] 沙箱内暂无代码工作区。请先执行 git-clone。";
+                }
+                StringBuilder message = new StringBuilder("[git-worktree-list] 沙箱代码工作区 ")
+                        .append(workspaces.size()).append(" 个\n");
+                int index = 1;
+                for (SandboxGitService.WorkspaceInfo workspace : workspaces) {
+                    message.append(index++).append(". ").append(workspace.path())
+                            .append(" | 分支: ").append(workspace.branch())
+                            .append(" | 提交: ").append(GitlabWorkspaceManager.shortHash(workspace.commitSha()))
+                            .append(workspace.dirty() ? " | 有未提交改动" : " | 工作区干净")
+                            .append('\n');
+                }
+                return message.toString().trim();
+            }
             GitlabWorkspaceManager.Project project = resolveProject(environment, repoDir);
             List<GitlabWorkspaceManager.WorkspaceEntry> entries =
                     workspaceManager.listWorkspaces(environment, project);

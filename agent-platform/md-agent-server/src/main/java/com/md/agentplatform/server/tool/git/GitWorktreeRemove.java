@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.stereotype.Component;
@@ -13,6 +14,10 @@ import java.nio.file.Path;
 @Component
 @PlatformTool
 public class GitWorktreeRemove extends AbstractWorktreeTool {
+
+    public String remove(String environment, String repoDir, String path, String force) {
+        return remove(environment, repoDir, path, force, null);
+    }
 
     @Tool(
             name = "git-worktree-remove",
@@ -38,7 +43,8 @@ public class GitWorktreeRemove extends AbstractWorktreeTool {
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "仓库别名/任意工作区目录/项目路径/ID（必填）") String repoDir,
             @ToolParam(name = "path", description = "要删除的工作区目录名或绝对路径（必填）") String path,
-            @ToolParam(name = "force", description = "删除 base 基准目录时需传 true（选填）") String force
+            @ToolParam(name = "force", description = "删除有未提交改动的工作区时需传 true（选填）") String force,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-worktree-remove called, environment:{}, repoDir:{}, path:{}, force:{}", environment, repoDir, path, force);
 
@@ -53,6 +59,13 @@ public class GitWorktreeRemove extends AbstractWorktreeTool {
         }
 
         try {
+            if (sandboxActive(runtimeContext)) {
+                boolean forceFlag = parseBool(force, false);
+                sandboxGitService.removeWorkspace(
+                        runtimeContext, repoDir, path, forceFlag);
+                return "[git-worktree-remove] ✅ 已删除沙箱工作区: " + path
+                        + "（其它分支目录不受影响）";
+            }
             GitlabWorkspaceManager.Project project = resolveProject(environment, repoDir);
             Path target = workspaceManager.resolveWorkspacePath(path);
             workspaceManager.removeWorkspace(environment, project, target, parseBool(force, false));

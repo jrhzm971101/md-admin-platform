@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,18 @@ public class GitPipelineCheckout extends AbstractGitlabTool {
 
     @Autowired
     private GitlabWorkspaceManager workspaceManager;
+
+    @Autowired
+    private SandboxGitService sandboxGitService;
+
+    public String checkout(
+            String environment,
+            String repoDir,
+            String pipelineId,
+            String image,
+            String path) {
+        return checkout(environment, repoDir, pipelineId, image, path, null);
+    }
 
     @Tool(
             name = "git-pipeline-checkout",
@@ -60,7 +73,8 @@ public class GitPipelineCheckout extends AbstractGitlabTool {
             @ToolParam(name = "repoDir", description = "仓库别名/仓库目录/项目路径/ID（必填），如 lms") String repoDir,
             @ToolParam(name = "pipelineId", description = "流水线 ID 或 URL（选填），如 109478") String pipelineId,
             @ToolParam(name = "image", description = "镜像名（选填），如 harbor.example.com/mtn/lms:109478") String image,
-            @ToolParam(name = "path", description = "分支子目录名（选填，默认 pipeline-<id>）") String path
+            @ToolParam(name = "path", description = "分支子目录名（选填，默认 pipeline-<id>）") String path,
+            RuntimeContext runtimeContext
     ) {
         String source = notBlank(pipelineId) ? pipelineId : image;
         logger.info("git-pipeline-checkout called, environment:{}, repoDir:{}, pipelineId:{}, image:{}, path:{}",
@@ -77,10 +91,30 @@ public class GitPipelineCheckout extends AbstractGitlabTool {
         }
 
         try {
-            GitlabWorkspaceManager.Project project = workspaceManager.resolveProject(environment, repoDir);
-            String alias = workspaceManager.aliasOf(environment, repoDir, project);
+            boolean sandboxMode = sandboxGitService != null
+                    && sandboxGitService.active(runtimeContext);
+            GitlabWorkspaceManager.Project project = sandboxMode
+                    ? sandboxGitService.resolveProject(runtimeContext, environment, repoDir)
+                    : workspaceManager.resolveProject(environment, repoDir);
             GitlabWorkspaceManager.Pipeline pipeline = workspaceManager.pipeline(environment, project, source);
             String targetName = notBlank(path) ? path.trim() : "pipeline-" + pipeline.id();
+            if (sandboxMode) {
+                SandboxGitService.CloneResult workspace = sandboxGitService.checkoutExactCommit(
+                        runtimeContext, environment, project, repoDir,
+                        pipeline.sha(), targetName);
+                StringBuilder message = new StringBuilder("[" + TOOL + "] ✅ 已按流水线在沙箱准备代码: ")
+                        .append(workspace.path())
+                        .append("\n流水线: #").append(pipeline.id())
+                        .append(" (").append(pipeline.status()).append(")")
+                        .append(", 分支: ").append(pipeline.ref())
+                        .append(", 精确提交: ").append(shortSha(pipeline.sha()))
+                        .append("\n保留 .git 元数据，可直接读取、修改和用 Maven 编译。");
+                if ("failed".equalsIgnoreCase(pipeline.status())) {
+                    message.append("\n⚠️ 该流水线状态为 failed，请确认环境镜像是否确实由该流水线产出。");
+                }
+                return message.toString();
+            }
+            String alias = workspaceManager.aliasOf(environment, repoDir, project);
             GitlabWorkspaceManager.Workspace workspace = workspaceManager.ensureWorkspace(
                     environment, project, alias, pipeline.sha(), targetName, true, false);
             workspaceManager.registerAlias(environment, alias, project);

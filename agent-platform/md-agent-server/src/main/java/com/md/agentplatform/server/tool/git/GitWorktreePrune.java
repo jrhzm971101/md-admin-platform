@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.stereotype.Component;
@@ -13,6 +14,10 @@ import java.util.List;
 @Component
 @PlatformTool
 public class GitWorktreePrune extends AbstractWorktreeTool {
+
+    public String prune(String environment, String repoDir, String dryRun) {
+        return prune(environment, repoDir, dryRun, null);
+    }
 
     @Tool(
             name = "git-worktree-prune",
@@ -37,7 +42,8 @@ public class GitWorktreePrune extends AbstractWorktreeTool {
     public String prune(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "仓库别名/任意工作区目录/项目路径/ID（必填）") String repoDir,
-            @ToolParam(name = "dryRun", description = "是否只查看不删除（选填，默认 false）") String dryRun
+            @ToolParam(name = "dryRun", description = "是否只查看不删除（选填，默认 false）") String dryRun,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-worktree-prune called, environment:{}, repoDir:{}, dryRun:{}", environment, repoDir, dryRun);
 
@@ -49,8 +55,18 @@ public class GitWorktreePrune extends AbstractWorktreeTool {
         }
 
         try {
-            resolveProject(environment, repoDir);
             boolean dryRunFlag = parseBool(dryRun, false);
+            if (sandboxActive(runtimeContext)) {
+                List<String> sandboxItems = sandboxGitService.pruneTempWorkspaces(
+                        runtimeContext, repoDir, dryRunFlag);
+                if (sandboxItems.isEmpty()) {
+                    return "[git-worktree-prune] 沙箱内无需清理：没有超时的临时工作区";
+                }
+                return "[git-worktree-prune] " + (dryRunFlag ? "待清理" : "✅ 已清理")
+                        + " " + sandboxItems.size() + " 项: "
+                        + String.join(", ", sandboxItems);
+            }
+            resolveProject(environment, repoDir);
             List<String> pruned = workspaceManager.pruneTempDirs(dryRunFlag);
             if (pruned.isEmpty()) {
                 return "[git-worktree-prune] 无需清理：没有超时的临时文件";

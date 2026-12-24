@@ -1,5 +1,6 @@
 package com.md.agentplatform.server.tool.git;
 
+import io.agentscope.core.agent.RuntimeContext;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -13,11 +14,18 @@ public abstract class AbstractWorktreeTool extends AbstractGitTool {
     @Autowired
     protected GitlabWorkspaceManager workspaceManager;
 
+    @Autowired
+    protected SandboxGitService sandboxGitService;
+
     protected GitlabWorkspaceManager.Project resolveProject(String environment, String repoDir) {
         return workspaceManager.resolveProject(environment, repoDir);
     }
 
     protected String resolveAlias(String environment, String repoDir, GitlabWorkspaceManager.Project project) {
         return workspaceManager.aliasOf(environment, repoDir, project);
+    }
+
+    protected boolean sandboxActive(RuntimeContext runtimeContext) {
+        return sandboxGitService != null && sandboxGitService.active(runtimeContext);
     }
 }

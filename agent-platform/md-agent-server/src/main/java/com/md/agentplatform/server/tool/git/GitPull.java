@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,10 +20,13 @@ public class GitPull extends AbstractGitTool {
     @Autowired
     private GitlabWorkspaceManager workspaceManager;
 
+    @Autowired
+    private SandboxGitService sandboxGitService;
+
     @Tool(
             name = "git-pull",
             description = """
-                    通过 GitLab API 刷新本地代码快照到远端最新提交（不执行本地 merge/rebase）。
+                    刷新代码工作区到远端分支最新提交。
 
                     适用场景:
                     - 用户说"更新一下代码"、"拉取最新代码"
@@ -37,16 +41,20 @@ public class GitPull extends AbstractGitTool {
                     返回: 目录绝对路径、分支、提交 SHA；返回中会说明是复用还是重新物化。
 
                     说明:
-                    - 查询 GET /repository/branches/:branch 获取最新 commit SHA
-                    - SHA 相同: 不重复下载；SHA 不同: 下载 archive 后原子替换目录
-                    - 只更新目标快照目录，不影响其它分支目录
-                    - 不合并本地未提交改动；更新会重建快照，请先保存并重新应用本地改动，之后可用 git-push 写回
+                    - Harness 沙箱模式：执行真实 git fetch + git merge --ff-only，保留本地未提交改动；
+                      如远端改写了历史或本地有冲突则安全失败，不会强推或覆盖
+                    - 非沙箱调用保持 GitLab archive API 快照刷新兼容模式
                     """
     )
+    public String pull(String environment, String repoDir, String branch) {
+        return pull(environment, repoDir, branch, null);
+    }
+
     public String pull(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "基准目录/分支快照目录/别名（必填），如 lms 或 lms/MTN-Feature-Cameroon") String repoDir,
-            @ToolParam(name = "branch", description = "要拉取的分支（选填），默认沿用目录当前分支") String branch
+            @ToolParam(name = "branch", description = "要拉取的分支（选填），默认沿用目录当前分支") String branch,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-pull called, environment:{}, repoDir:{}, branch:{}", environment, repoDir, branch);
 
@@ -58,6 +66,15 @@ public class GitPull extends AbstractGitTool {
         }
 
         try {
+            if (sandboxGitService != null && sandboxGitService.active(runtimeContext)) {
+                SandboxGitService.PullResult result = sandboxGitService.pullRepository(
+                        runtimeContext, environment, repoDir, branch);
+                return "[git-pull] ✅ " + (result.updated() ? "已快进更新" : "已是最新提交")
+                        + ": " + result.path()
+                        + ", 分支: " + result.branch()
+                        + ", 提交: " + GitlabWorkspaceManager.shortHash(result.previousCommitSha())
+                        + " -> " + GitlabWorkspaceManager.shortHash(result.commitSha());
+            }
             GitlabWorkspaceManager.Project project = workspaceManager.resolveProject(environment, repoDir);
             GitlabWorkspaceManager.Workspace workspace =
                     workspaceManager.refresh(environment, project, repoDir, branch, false);

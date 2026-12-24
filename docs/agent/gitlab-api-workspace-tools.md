@@ -1,29 +1,60 @@
-# Git 工具全 GitLab API 化改造说明
+# Harness 沙箱 Git 工作区说明
 
-## 一、结论
+## 一、当前模式
 
-本次改造把原先依赖 JGit 的 Git 工具全部改为 **GitLab REST API 工作区物化模式**，
-并保留一个显式的写入入口 `git-push`：
+Harness Agent 的代码工作区统一放在所调度沙箱的：
 
-- 不再依赖 JGit，不再需要本地 `.git` 目录。
-- 仍然支持本地读取、检索、分析代码。
-- 支持同一仓库同时准备多条分支的独立目录，可以并行分析、互不干扰。
-- 本地布局为“一个仓库一个目录，目录下按分支分子目录”。
-- 可从部署镜像 tag 反查流水线，并按流水线精确 commit 物化代码。
-- 保留原有工具名，但所有工具新增必填参数 `environment`；GitLab 地址和鉴权信息从环境目录读取，不再使用全局固定配置。
-- `git-push` 把无 `.git` 工作区相对基线的文件差异转换为 GitLab Commits API 的
-  `create/update/delete` actions，一次请求创建远端提交并推进原分支；它不是本地 `git push` 命令。
+```text
+/workspace/code/<repo>/<branch>
+```
 
-需要明确的是：GitLab 11.5 **没有**本地 checkout / worktree / merge / commit 这类工作区 API。
-因此本方案不是“远程执行 git checkout”，而是：
+沙箱镜像提供 Git、JDK 21、Maven 和 Node.js，因此“拉代码、修改、编译、提交、推送”
+都在同一个会话沙箱里完成：
 
-> 用 GitLab API 解析分支最新 commit，下载该 commit 的 archive.zip，
-> 解压成独立目录。一个分支一个目录，以目录隔离代替 Git 工作区。
+```text
+git-clone -> read_file/edit_file -> execute(./mvnw ...) -> git-push
+```
 
-这正好满足“本地读取分析 + 并行”的目标。需要写回 GitLab 时，由 `git-push` 把本地
-文件差异直接写成远端提交；仍然没有本地 `.git`、本地提交历史或合并冲突处理。
+代码不会落到平台 Pod 的本地磁盘，也不依赖平台 Pod 内安装 Git/Maven。不同会话使用不同
+Sandbox，代码目录、未提交修改、Maven `target/` 和 Git 凭据临时文件随会话隔离。
+工作区随 Sandbox 生命周期销毁，需要长期保留的内容应提交到 Git 或上传到对象存储。
+
+GitLab 凭据只保存在平台服务端。执行 Git 命令前，服务端把短期 `GIT_ASKPASS` 脚本上传到
+沙箱 `/tmp`，命令结束立即删除；模型入参、SSE、命令文本和日志中都不会出现 token。
+
+### 工具分工
+
+| 工具 | Harness 有活动沙箱时 |
+| --- | --- |
+| `git-clone` | 在 `/workspace/code/<repo>/<branch>` 真实 `git clone`，默认浅克隆深度 1，`depth=0` 为完整克隆 |
+| `git-checkout` | 为另一分支准备独立目录；已有目录不覆盖本地改动 |
+| `git-worktree-add` | 在沙箱创建指定版本的独立目录；可复用或显式 `force=true` 重建 |
+| `git-pull` | `git fetch + git merge --ff-only`；保留未提交改动，冲突或历史分叉时安全失败 |
+| `git-push` | `git add -A + git commit + git push`；遵守 `.gitignore`，不 force push，只推当前分支 |
+| `git-worktree-list` | 列出沙箱内仓库目录、分支、HEAD 和是否有未提交改动 |
+| `git-worktree-remove` | 删除指定分支目录；有未提交改动时必须显式 `force=true` |
+| `git-worktree-prune` | 清理代码目录内超过 10 分钟的临时工作区目录 |
+| `git-pipeline-checkout` | 在沙箱按流水线精确 commit 拉取 detached HEAD |
+| `git-fetch` / `git-log` / `git-show-*` | 查询 GitLab 远端元数据与历史，不写入代码工作区 |
+
+沙箱模式的关键约束：
+
+- 所有文件操作必须使用同一个会话沙箱；不要让 `execute` 去改平台 Pod 的 `/tmp` 或其它目录。
+- `git-push` 只提交到目录当前分支；tag、commit 和流水线快照为 detached HEAD，不能直接推送。
+- `force=true` 会覆盖或丢弃沙箱目录中的未提交修改，只在用户明确确认后使用。
+- 单个沙箱当前资源限制为 2 CPU / 2 GiB 内存 / 5 GiB 临时存储；大仓库和 Maven 构建需关注空间。
+
+### 非 Harness 兼容模式
+
+没有活动 Sandbox 的调用仍保留 GitLab archive API 快照模式：通过 GitLab API 下载某个
+commit 的文件树到平台配置的 `git.base-dir/<alias>/<branch>`，目录没有 `.git`，写回使用
+GitLab Commits API。该模式只用于兼容旧的非沙箱调用，不是 Harness 的默认代码工作区。
 
 ---
+
+> 以下第二至第十二章描述**没有活动 Sandbox 时的 GitLab API 兼容模式**。Harness 在线时
+> 以第一章的沙箱目录和真实 Git 行为为准；排查线上 Harness 问题时应先确认调用发生在
+> 会话沙箱内，不要把兼容模式的“无 `.git` / archive / Commits API”当成当前执行路径。
 
 ## 二、改造目标与边界
 

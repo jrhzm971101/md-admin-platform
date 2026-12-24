@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.git;
 
 import com.md.agentplatform.server.agent.PlatformTool;
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,10 +20,13 @@ public class GitCheckout extends AbstractGitTool {
     @Autowired
     private GitlabWorkspaceManager workspaceManager;
 
+    @Autowired
+    private SandboxGitService sandboxGitService;
+
     @Tool(
             name = "git-checkout",
             description = """
-                    通过 GitLab API 准备指定分支的独立代码快照目录（等效于 checkout）。
+                    准备指定分支的独立代码工作区（沙箱内执行真实 Git）。
 
                     适用场景:
                     - 用户明确说"切换到 xx 分支"或"看一下 xx 分支的代码"
@@ -36,16 +40,21 @@ public class GitCheckout extends AbstractGitTool {
                     返回: 独立目录的绝对路径、分支、commit SHA。
 
                     说明:
-                    - 实现调用 GET /repository/archive.zip?sha=<该分支最新 commit>
-                    - 不切换、不删除、不修改仓库基准目录和其它分支目录
-                    - 目录固定为 <alias>/<branch>；同一分支重复调用会复用或刷新该目录
-                    - 本工具不修改远端；只有 branch 快照可由 git-push 写回原分支，tag/commit 快照只读
+                    - Harness 沙箱模式：在 /workspace/code/<alias>/<branch> 执行 git clone，分支目录相互隔离
+                    - 同一分支目录已存在时复用，不覆盖本地修改
+                    - 非沙箱调用保持 GitLab archive API 快照兼容模式
+                    - 本工具不修改远端；branch 工作区可由 git-push 写回，tag/commit 为只读 detached HEAD
                     """
     )
+    public String checkout(String environment, String repoDir, String branch) {
+        return checkout(environment, repoDir, branch, null);
+    }
+
     public String checkout(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
             @ToolParam(name = "repoDir", description = "已 git-clone 的别名/目录（必填），如 lms") String repoDir,
-            @ToolParam(name = "branch", description = "分支/标签/commit SHA（必填），如 main、develop") String branch
+            @ToolParam(name = "branch", description = "分支/标签/commit SHA（必填），如 main、develop") String branch,
+            RuntimeContext runtimeContext
     ) {
         logger.info("git-checkout called, environment:{}, repoDir:{}, branch:{}", environment, repoDir, branch);
 
@@ -60,6 +69,15 @@ public class GitCheckout extends AbstractGitTool {
         }
 
         try {
+            if (sandboxGitService != null && sandboxGitService.active(runtimeContext)) {
+                SandboxGitService.CloneResult result = sandboxGitService.checkoutBranch(
+                        runtimeContext, environment, repoDir, branch);
+                return "[git-checkout] ✅ 沙箱分支工作区已就绪: " + result.path()
+                        + ", 分支: " + result.branch()
+                        + ", 提交: " + GitlabWorkspaceManager.shortHash(result.commitSha())
+                        + ", 类型: " + result.refType()
+                        + (result.reused() ? "（复用已有目录，未覆盖本地修改）" : "");
+            }
             GitlabWorkspaceManager.Project project = workspaceManager.resolveProject(environment, repoDir);
             String alias = workspaceManager.aliasOf(environment, repoDir, project);
             GitlabWorkspaceManager.Workspace workspace =
