@@ -33,7 +33,20 @@ public class SubagentProgressBroker {
             String callId,
             String name,
             String summary,
+            String phase,
+            String state,
+            String kind,
             long atMs) {
+
+        /** 兼容旧调用：没有生命周期字段时按开始动作处理。 */
+        public ToolAction(
+                String runId,
+                String callId,
+                String name,
+                String summary,
+                long atMs) {
+            this(runId, callId, name, summary, "start", "RUNNING", "tool", atMs);
+        }
     }
 
     private final Map<String, Sinks.Many<ChildProgress>> streams = new ConcurrentHashMap<>();

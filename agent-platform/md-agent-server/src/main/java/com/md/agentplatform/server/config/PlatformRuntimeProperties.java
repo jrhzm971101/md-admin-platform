@@ -71,6 +71,13 @@ public class PlatformRuntimeProperties {
         positive("trace.text-chars", trace.getTextChars());
         positive("trace.args-chars", trace.getArgsChars());
         positive("trace.label-chars", trace.getLabelChars());
+        String toolDetailMode = trace.getToolDetailMode();
+        if (toolDetailMode == null || !("FULL".equalsIgnoreCase(toolDetailMode.trim())
+                || "SUMMARY".equalsIgnoreCase(toolDetailMode.trim()))) {
+            throw new IllegalArgumentException(
+                    "agent-platform.runtime.trace.tool-detail-mode 只能是 FULL 或 SUMMARY: "
+                            + toolDetailMode);
+        }
         duration("trace.async-poll-timeout", trace.getAsyncPollTimeout());
         duration("trace.shutdown-flush-timeout", trace.getShutdownFlushTimeout());
         positive("trace.stream-wakeup-buffer", trace.getStreamWakeupBuffer());
@@ -303,6 +310,13 @@ public class PlatformRuntimeProperties {
         private int textChars = 300;
         private int argsChars = 500;
         private int labelChars = 60;
+        /**
+         * 轨迹里的普通工具调用落库粒度：
+         * FULL 每个工具单独一对事件；SUMMARY 只单独保留关键工具，其余在 run 收口时折叠成统计节点。
+         *
+         * <p>默认 SUMMARY，避免长任务把普通工具逐条写爆；需要排障时显式切 FULL。
+         */
+        private String toolDetailMode = "SUMMARY";
         private Duration asyncPollTimeout = Duration.ofMillis(200);
         private Duration shutdownFlushTimeout = Duration.ofSeconds(10);
         private int streamWakeupBuffer = 256;
@@ -334,6 +348,7 @@ public class PlatformRuntimeProperties {
         private Git git = new Git();
         private GitLab gitlab = new GitLab();
         private ImageRegistry imageRegistry = new ImageRegistry();
+        private Rancher rancher = new Rancher();
         private SkyWalking skywalking = new SkyWalking();
         private Grafana grafana = new Grafana();
         private Nacos nacos = new Nacos();
@@ -394,6 +409,14 @@ public class PlatformRuntimeProperties {
         private int pageSize = 100;
         /** 更新前按 tag 查制品时最多扫描的页数，避免无界翻页。 */
         private int maxPages = 20;
+        private int timeoutMs = 15_000;
+        private int maxErrorBodyChars = 500;
+    }
+
+    /** Rancher Kubernetes 代理的 HTTP 请求参数。 */
+    @Getter
+    @Setter
+    public static class Rancher {
         private int timeoutMs = 15_000;
         private int maxErrorBodyChars = 500;
     }

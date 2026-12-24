@@ -372,6 +372,11 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         /** 各类事件出现次数，收尾时随 run 的 output 一起落进 Registry。 */
         private final Map<String, Integer> eventCounts = new ConcurrentHashMap<>();
 
+        /** SUMMARY 模式：普通工具只累计次数，run 收口时写一条折叠统计节点。 */
+        private final Map<String, AtomicInteger> foldedToolCounts = new ConcurrentHashMap<>();
+        private final AtomicLong foldedToolFirstAtMs = new AtomicLong(Long.MAX_VALUE);
+        private final AtomicLong foldedToolLastAtMs = new AtomicLong();
+
         /**
          * 子会话 id → 后台任务号。
          *
@@ -482,6 +487,61 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         /** 取（必要时创建）某个 agent 的模型调用折叠区。 */
         ModelCallFold foldFor(String agentName) {
             return modelCallFolds.computeIfAbsent(agentName, key -> new ModelCallFold());
+        }
+
+        void recordFoldedTool(String agentName, String toolName, long atMs) {
+            String agent = agentName == null || agentName.isBlank() ? "unknown" : agentName;
+            String tool = toolName == null || toolName.isBlank() ? "unknown" : toolName;
+            foldedToolCounts.computeIfAbsent(agent + " · " + tool, key -> new AtomicInteger())
+                    .incrementAndGet();
+            foldedToolFirstAtMs.accumulateAndGet(atMs, Math::min);
+            foldedToolLastAtMs.accumulateAndGet(atMs, Math::max);
+        }
+
+        /**
+         * 在根 run 完成前写入折叠统计节点。时间取最后一个普通工具完成的时刻、耗时为 0，
+         * 避免这个覆盖整轮时间的汇总节点在成树时把其它阶段错误收编成自己的子节点。
+         */
+        void flushFoldedTools(AgentTraceRegistry registry) {
+            if (registry == null || traceRun == null || foldedToolCounts.isEmpty()) {
+                return;
+            }
+            Map<String, Integer> tools = new LinkedHashMap<>();
+            int total = 0;
+            for (Map.Entry<String, AtomicInteger> entry : foldedToolCounts.entrySet()) {
+                int count = entry.getValue().get();
+                if (count <= 0) {
+                    continue;
+                }
+                tools.put(entry.getKey(), count);
+                total += count;
+            }
+            if (total <= 0) {
+                return;
+            }
+            long firstAt = foldedToolFirstAtMs.get();
+            long lastAt = foldedToolLastAtMs.get();
+            if (lastAt <= 0) {
+                lastAt = System.currentTimeMillis();
+            }
+            Map<String, Object> input = new LinkedHashMap<>();
+            input.put("toolCount", total);
+            input.put("tools", tools);
+            input.put("folded", true);
+            int seq = registry.beginStage(
+                    traceRun, PHASE_ACTING, "常规工具调用汇总 · " + total + " 项",
+                    lastAt, input);
+            if (seq <= 0) {
+                return;
+            }
+            Map<String, Object> output = new LinkedHashMap<>();
+            output.put("toolCount", total);
+            output.put("tools", tools);
+            output.put("folded", true);
+            if (firstAt != Long.MAX_VALUE && lastAt >= firstAt) {
+                output.put("spanMs", lastAt - firstAt);
+            }
+            registry.endStage(traceRun, seq, 0, output, null);
         }
 
         /**
@@ -676,9 +736,6 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         RunState state = ctx.get(RUN_STATE_KEY);
         // 轮次按 agent 名分桶取号：一批子 agent 是并发进入本方法的，整轮共用一个计数器必然抢号。
         int iteration = state == null ? -1 : state.nextIteration(agent.getName());
-        if (state != null && state.isSubagentForProgress(agent)) {
-            publishChildProgress(state, agent, iteration, "thinking", null, null, "running");
-        }
 
         // ---------- 输入 ----------
         // 请求侧的数据此刻已全部已知，直接写进下面的 beginStage —— 页面在"推理进行中"就能
@@ -730,11 +787,6 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                 })
                 .doFinally(signal -> {
                     long costMs = System.currentTimeMillis() - start;
-                    if (state != null && state.isSubagentForProgress(agent)) {
-                        publishChildProgress(
-                                state, agent, iteration, "thinking", null, null, signalState(signal));
-                    }
-
                     Map<String, Object> stepOutput = new LinkedHashMap<>();
                     stepOutput.put("text", digest(
                             text.toString(), runtimeProperties.getTrace().getTextChars()));
@@ -870,6 +922,8 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         Map<String, Integer> stageSeqByCallId = new ConcurrentHashMap<>();
         Map<String, String> toolNameByCallId = new ConcurrentHashMap<>();
         Map<String, String> actionSummaryByCallId = new ConcurrentHashMap<>();
+        Map<String, Boolean> keyActionByCallId = new ConcurrentHashMap<>();
+        Map<String, DeferredToolStage> deferredToolByCallId = new ConcurrentHashMap<>();
         Map<String, ToolIdentity> toolIdentityByCallId = new ConcurrentHashMap<>();
         Map<String, String> skillIdByCallId = new ConcurrentHashMap<>();
         Map<String, String> skillPathByCallId = new ConcurrentHashMap<>();
@@ -881,9 +935,15 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         Map<String, String> phaseByCallId = new ConcurrentHashMap<>();
         // 子会话标识，同 onReasoning：每个工具调用节点也带上，成树方按它归位。
         String agentSession = ctx == null ? null : ctx.getSessionId();
+        boolean compactProgress = state != null
+                && (state.isSubagentForProgress(agent) || "harness".equals(agentKind(agent)));
+        boolean summaryTrace = isSummaryToolTrace();
         for (ToolUseBlock call : calls) {
             toolNameByCallId.put(call.getId(), call.getName());
             String actionSummary = describeToolAction(call);
+            boolean keyAction = AgentToolProgressPolicy.isKeyAction(
+                    call.getName(), actionSummary);
+            keyActionByCallId.put(call.getId(), keyAction);
             if (!actionSummary.isBlank()) {
                 actionSummaryByCallId.put(call.getId(), actionSummary);
             }
@@ -919,19 +979,30 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             }
             toolIdentityByCallId.put(call.getId(),
                     toolIdentity(agent.getName(), call.getName(), stageInput));
-            int callStageSeq = traceRegistry.beginStage(state == null ? null : state.traceRun, phase,
-                    title, start, stageInput);
-            if (state != null && state.isSubagentForProgress(agent) && !PHASE_SUBAGENT.equals(phase)) {
+            boolean traceIndividual = !summaryTrace || keyAction;
+            int callStageSeq = 0;
+            if (traceIndividual) {
+                callStageSeq = traceRegistry.beginStage(state == null ? null : state.traceRun, phase,
+                        title, start, stageInput);
+            } else {
+                deferredToolByCallId.put(call.getId(),
+                        new DeferredToolStage(start, phase, title, stageInput));
+            }
+            boolean isChildAgent = state != null && state.isSubagentForProgress(agent);
+            boolean publishProgress = !actionSummary.isBlank()
+                    && (!compactProgress || keyAction);
+            if (isChildAgent && !PHASE_SUBAGENT.equals(phase) && publishProgress) {
                 publishChildProgress(
                         state, agent, state.currentIteration(agent.getName()),
                         "tool", call.getName(), actionSummary, "running");
             }
-            if (state != null && !state.isSubagentForProgress(agent)
-                    && !actionSummary.isBlank()) {
+            if (state != null && !isChildAgent && publishProgress) {
                 String bridgeRunId = state.progressRunId();
                 if (bridgeRunId != null && !bridgeRunId.isBlank() && progressBroker != null) {
                     progressBroker.publishToolAction(new SubagentProgressBroker.ToolAction(
                             bridgeRunId, call.getId(), call.getName(), actionSummary,
+                            "start", "RUNNING",
+                            PHASE_SUBAGENT.equals(phase) ? "subagent" : "tool",
                             System.currentTimeMillis()));
                 }
             }
@@ -963,17 +1034,39 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         String text = decodeToolText(
                                 textById.getOrDefault(callId, new StringBuilder()).toString());
                         String toolName = toolNameByCallId.get(callId);
-                        if (state != null && state.isSubagentForProgress(agent)
-                                && !PHASE_SUBAGENT.equals(phaseByCallId.get(callId))) {
-                            String resultState = end.getState() == null
-                                    ? "UNKNOWN" : end.getState().name();
-                            if (hasBusinessError(text)) {
-                                resultState = "BUSINESS_ERROR";
-                            }
+                        String resultState = end.getState() == null
+                                ? "UNKNOWN" : end.getState().name();
+                        if (hasBusinessError(text)) {
+                            resultState = "BUSINESS_ERROR";
+                        }
+                        boolean toolFailed = !"SUCCESS".equalsIgnoreCase(resultState);
+                        boolean keyAction = keyActionByCallId.getOrDefault(callId, false);
+                        boolean isChildAgent = state != null && state.isSubagentForProgress(agent);
+                        boolean isSubagentDispatch = PHASE_SUBAGENT.equals(phaseByCallId.get(callId));
+                        if (isChildAgent && !isSubagentDispatch
+                                && (!compactProgress || keyAction || toolFailed)) {
                             publishChildProgress(
                                     state, agent, state.currentIteration(agent.getName()),
                                     "tool", toolName,
                                     actionSummaryByCallId.getOrDefault(callId, ""), resultState);
+                        }
+                        if (state != null && !isChildAgent && compactProgress
+                                && !actionSummaryByCallId.getOrDefault(callId, "").isBlank()
+                                && (keyAction || toolFailed)) {
+                            String bridgeRunId = state.progressRunId();
+                            if (bridgeRunId != null && !bridgeRunId.isBlank()
+                                    && progressBroker != null) {
+                                progressBroker.publishToolAction(
+                                        new SubagentProgressBroker.ToolAction(
+                                                bridgeRunId,
+                                                callId,
+                                                toolName,
+                                                actionSummaryByCallId.get(callId),
+                                                "end",
+                                                toolFailed ? "ERROR" : "SUCCESS",
+                                                isSubagentDispatch ? "subagent" : "tool",
+                                                System.currentTimeMillis()));
+                            }
                         }
                         List<String> dataBlocks = dataById.getOrDefault(callId, List.of());
                         long costMs = System.currentTimeMillis() - start;
@@ -988,10 +1081,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                                     end.getState() == null ? "UNKNOWN" : end.getState().name());
                         }
 
-                        // 收口这个工具的阶段：句柄是开始时按 toolCallId 存下的，不需要再回查请求侧。
-                        // 拿不到句柄时 stageSeq 传 0，endStage 会直接跳过 —— 观测数据宁可少一条，
-                        // 也不要写出没有起点、前端会整段丢弃的孤儿完成事件。
+                        // 收口这个工具的阶段：关键工具在开始时已有句柄；折叠模式下普通工具
+                        // 不单独写库，成功时只累计计数，失败时补记一对事件，保证错误可追踪。
                         Integer callStageSeq = stageSeqByCallId.get(callId);
+                        DeferredToolStage deferred = deferredToolByCallId.remove(callId);
                         Map<String, Object> resultOutput = toolResultOutput(end, text, dataBlocks);
                         if (TOOL_LOAD_SKILL.equals(toolNameByCallId.get(callId))) {
                             Set<String> groupsAfter = activatedToolGroups(ctx);
@@ -1034,9 +1127,21 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                                 state.rememberAsyncTask(childSession, taskId);
                             }
                         }
-                        traceRegistry.endStage(state == null ? null : state.traceRun,
-                                callStageSeq == null ? 0 : callStageSeq, costMs,
-                                resultOutput, null);
+                        if (state != null) {
+                            if (callStageSeq != null && callStageSeq > 0) {
+                                traceRegistry.endStage(state.traceRun, callStageSeq, costMs,
+                                        resultOutput, null);
+                            } else if (deferred != null && toolFailed) {
+                                int failedSeq = traceRegistry.beginStage(
+                                        state.traceRun, deferred.phase(), deferred.title(),
+                                        deferred.startMs(), deferred.input());
+                                traceRegistry.endStage(state.traceRun, failedSeq, costMs,
+                                        resultOutput, null);
+                            } else if (deferred != null) {
+                                state.recordFoldedTool(
+                                        agent.getName(), toolName, System.currentTimeMillis());
+                            }
+                        }
 
                         // 结果已收口，及时释放，避免长对话里 map 无限增长
                         textById.remove(callId);
@@ -1357,6 +1462,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // output：页面据此仍能判断"这一步到底有没有走到"，不必再回头翻日志。
         output.put("eventCounts", new LinkedHashMap<>(state.eventCounts));
 
+        state.flushFoldedTools(traceRegistry);
         // 根节点的 input 刻意留空：消息列表已经挂在 AgentTraceRun.input 上，避免同一份数据存两遍。
         // 取消、超时、限流不能混进成功或普通失败，否则成功率与告警口径都会被污染。
         traceRegistry.finish(state.traceRun,
@@ -1445,6 +1551,22 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     }
 
     private record TerminalOutcome(String status, String errorCode) {
+    }
+
+    /** SUMMARY 轨迹模式下，普通工具暂不单独建 stage；成功折叠计数，失败时再补一对事件。 */
+    private record DeferredToolStage(
+            long startMs,
+            String phase,
+            String title,
+            Map<String, Object> input) {
+    }
+
+    private boolean isSummaryToolTrace() {
+        if (runtimeProperties == null || runtimeProperties.getTrace() == null) {
+            return false;
+        }
+        String mode = runtimeProperties.getTrace().getToolDetailMode();
+        return mode != null && "SUMMARY".equalsIgnoreCase(mode.trim());
     }
 
     /**

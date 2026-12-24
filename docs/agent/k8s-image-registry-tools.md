@@ -10,7 +10,7 @@
 | `get-image-projects` | 查询指定环境的 CMR ImageRegistry 项目 | 只读 |
 | `get-image-repositories` | 按 CMR 项目查询镜像仓库 | 只读 |
 | `get-image-artifacts` | 按项目、仓库查询制品及 tag | 只读 |
-| `update-component-image` | 校验制品后更新一个容器镜像的 tag | 写入 Kubernetes |
+| `update-component-image` | 校验制品后更新一个容器镜像的 tag | 写入 Portal Kubernetes（UAT/生产） |
 
 ### 工具组激活
 
@@ -41,7 +41,7 @@ GET /integrations/v1alpha1/namespaces/{cmrNamespace}/integrations/{integration}/
 
 ## 二、环境配置
 
-四个工具都传 `environment`，不从参数接收 token。沿用环境目录的 `k8s` 分组，并在已有
+四个工具都传 `environment`，不从参数接收 token。UAT/生产的 Portal 环境沿用 `k8s` 分组，并在已有
 `url` / `namespace` / `token` 之外增加：
 
 | key | 必填 | 示例 | 说明 |
@@ -64,6 +64,11 @@ k8s:
 ```
 
 启动播种会为内置 `k8s` 分组补齐新的键声明，但**不会替已有环境生成或回填值**。升级后请在环境管理页为实际用到的环境补上三项。`imageRegistryUrl` 不直接从 `k8s.url` 推导：集群查询网关与 CMR 控制台可能不是同一主机或前缀。
+
+测试 Rancher 环境不复用 `k8s` 分组：三个通用 CMR 查询工具会改用 `rancher` 分组下同名的
+`imageRegistryUrl` / `imageRegistryNamespace` / `imageRegistryIntegration`，Bearer Token 来自独立的
+`rancher.imageRegistryToken`。Rancher 集群的写入工具名为 `rancher-update-component-image`；
+`update-component-image` 只用于 Portal。完整边界和配置见 [rancher-tools.md](rancher-tools.md)。
 
 HTTP 请求只使用 `Authorization: Bearer <k8s.token>`。不再需要浏览器 Cookie，也不把 token 写入日志、工具输出或错误文本。401/403 时由管理员在环境配置中更新 token 或授权。
 

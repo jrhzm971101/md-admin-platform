@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.tool.container.image;
 
 import com.md.agentplatform.server.config.EnvironmentProperties.K8s;
+import com.md.agentplatform.server.config.EnvironmentProperties.Rancher;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.sun.net.httpserver.HttpExchange;
@@ -27,6 +28,7 @@ class ImageRegistryClientTest {
 
     private static final String ENV = "cameroon-uat";
     private static final String TOKEN = "unit-test-only-env-token";
+    private static final String RANCHER_REGISTRY_TOKEN = "unit-test-only-cmr-token";
 
     private HttpServer server;
     private final List<Captured> requests = new ArrayList<>();
@@ -166,6 +168,37 @@ class ImageRegistryClientTest {
                         "https://cmr.example.com/custom/integrations/v1alpha1/"));
     }
 
+    @Test
+    void rancherEnvironmentUsesItsOwnRegistryCredentials() {
+        responder = (path, query) -> Response.ok("""
+                {"metadata":{"totalItems":1},"items":[]}
+                """);
+        Rancher rancher = new Rancher();
+        rancher.setUrl("https://rancher.example.com");
+        rancher.setToken("token-api-key:api-secret");
+        rancher.setClusterId("local");
+        rancher.setNamespace("mtn-cdi-test");
+        rancher.setImageRegistryUrl("http://127.0.0.1:" + server.getAddress().getPort());
+        rancher.setImageRegistryNamespace("cmr");
+        rancher.setImageRegistryIntegration("harbor");
+        rancher.setImageRegistryToken(RANCHER_REGISTRY_TOKEN);
+        ImageRegistryClient rancherClient = new ImageRegistryClient(new RancherStubRegistry(rancher), runtime);
+
+        ImageRegistryClient.Page<ImageRegistryClient.ImageProject> page =
+                rancherClient.listProjects(ENV, 1);
+
+        assertTrue(page.items().isEmpty());
+        assertEquals("/integrations/v1alpha1/namespaces/cmr/projects", requests.get(0).path());
+        assertEquals("Bearer " + RANCHER_REGISTRY_TOKEN, requests.get(0).authorization());
+        assertFalse(requests.get(0).authorization().contains(rancher.getToken()));
+
+        responder = (path, query) -> new Response(401, "{\"message\":\"expired\"}");
+        ImageToolException error = assertThrows(ImageToolException.class,
+                () -> rancherClient.listProjects(ENV, 1));
+        assertTrue(error.getMessage().contains("rancher.imageRegistryToken"), error.getMessage());
+        assertFalse(error.getMessage().contains(RANCHER_REGISTRY_TOKEN));
+    }
+
     private K8s config() {
         K8s k8s = new K8s();
         k8s.setUrl("https://k8s.example.com/kubernetes/global");
@@ -207,6 +240,35 @@ class ImageRegistryClientTest {
                 throw new IllegalArgumentException("环境不存在: " + environment);
             }
             return k8s;
+        }
+
+        @Override
+        public K8s k8sOrNull(String environment) {
+            return values.get(environment);
+        }
+
+        @Override
+        public com.md.agentplatform.server.config.EnvironmentProperties.Rancher rancherOrNull(String environment) {
+            return null;
+        }
+    }
+
+    private static class RancherStubRegistry extends EnvironmentRegistry {
+        private final Rancher rancher;
+
+        RancherStubRegistry(Rancher rancher) {
+            super(null);
+            this.rancher = rancher;
+        }
+
+        @Override
+        public K8s k8sOrNull(String environment) {
+            return null;
+        }
+
+        @Override
+        public Rancher rancherOrNull(String environment) {
+            return ENV.equals(environment) ? rancher : null;
         }
     }
 }

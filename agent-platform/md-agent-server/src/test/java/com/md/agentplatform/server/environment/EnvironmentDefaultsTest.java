@@ -24,6 +24,15 @@ class EnvironmentDefaultsTest {
         assertTrue(keyCodes("skywalking").containsAll(Set.of("url", "username", "password")));
     }
 
+    @Test
+    void rancherGroupIsIndependentFromPortalK8sConfig() {
+        assertTrue(keyCodes("k8s").containsAll(Set.of("url", "namespace", "token")));
+        assertTrue(keyCodes("rancher").containsAll(
+                Set.of("url", "token", "clusterId", "namespace")));
+        assertTrue(keyCodes("rancher").containsAll(Set.of(
+                "imageRegistryUrl", "imageRegistryNamespace", "imageRegistryToken")));
+    }
+
     private static Set<String> keyCodes(String groupCode) {
         return EnvironmentDefaults.seeds().stream()
                 .filter(seed -> groupCode.equals(seed.group().getGroupCode()))

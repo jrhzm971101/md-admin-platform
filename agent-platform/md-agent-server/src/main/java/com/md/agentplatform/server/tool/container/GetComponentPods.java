@@ -46,7 +46,8 @@ public class GetComponentPods {
     @Tool(
             name = "get-component-pods",
             description = """
-                    根据组件名（labelSelector app={component}）查询 Kubernetes 指定命名空间下该组件对应的 Pod 列表。
+                    根据组件名（labelSelector app={component}）查询 Portal Kubernetes（UAT/生产环境）
+                    指定命名空间下该组件对应的 Pod 列表。Rancher 测试环境应使用 rancher-get-component-pods。
 
                     适用场景:
                     - 用户问"某个服务的 Pod 有哪些 / 某个组件的 Pod IP 是什么"

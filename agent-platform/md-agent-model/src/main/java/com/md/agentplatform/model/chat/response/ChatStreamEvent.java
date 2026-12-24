@@ -196,10 +196,34 @@ public record ChatStreamEvent(String type, Map<String, Object> data) {
 
     public static ChatStreamEvent toolAction(
             String callId, String name, String summary, long atMs) {
+        return toolAction(callId, name, summary, null, null, null, atMs);
+    }
+
+    /**
+     * 关键工具动作的生命周期。phase=start/end 时表示同一次关键动作；
+     * state 为 RUNNING / SUCCESS / ERROR 等结果状态，kind 用于区分普通工具与子 Agent 节点。
+     */
+    public static ChatStreamEvent toolAction(
+            String callId,
+            String name,
+            String summary,
+            String phase,
+            String state,
+            String kind,
+            long atMs) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("callId", callId);
         data.put("name", name);
         data.put("summary", summary);
+        if (phase != null && !phase.isBlank()) {
+            data.put("phase", phase);
+        }
+        if (state != null && !state.isBlank()) {
+            data.put("state", state);
+        }
+        if (kind != null && !kind.isBlank()) {
+            data.put("kind", kind);
+        }
         data.put("atMs", atMs);
         return new ChatStreamEvent(TYPE_TOOL_ACTION, data);
     }

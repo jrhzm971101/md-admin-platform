@@ -19,6 +19,7 @@ public class EnvironmentProperties {
     public static class EnvironmentInfo {
         private Nacos nacos;
         private K8s k8s;
+        private Rancher rancher;
         private Rabbit rabbitmq;
         private XxlJob xxljob;
         private Magic magic;
@@ -51,6 +52,35 @@ public class EnvironmentProperties {
         private String imageRegistryNamespace;
         /** ImageRegistry 类型的 integration 名；未配置时使用 harbor。 */
         private String imageRegistryIntegration;
+    }
+
+    /**
+     * Rancher 测试环境的连接信息。
+     *
+     * <p>与 Portal 使用的 {@link K8s} 完全分开：url/token 指向所有测试环境共用的 Rancher，
+     * clusterId 指定 Rancher 管理的目标集群，namespace 是当前环境独占的业务命名空间。
+     * 同一个 Rancher 下应按 namespace 建实例并由环境绑定；rancher-* 客户端拒绝任何非 namespace
+     * 级 Kubernetes 路径。镜像仓库字段只服务于 get-image-* 与
+     * rancher-update-component-image；不更新镜像的环境可以不配置。
+     */
+    @Data
+    public static class Rancher {
+        /** Rancher 根地址，如 https://rancher-test.example.com，不带 /v3 或 /k8s/clusters。 */
+        private String url;
+        /** Rancher API Key，完整形式为 accessKey:secretKey；工具只在 Basic Auth 中使用。 */
+        private String token;
+        /** Rancher 集群 ID，如 local 或 c-m-xxxxx。 */
+        private String clusterId;
+        /** 当前环境独占的目标业务命名空间；所有 Rancher API 路径必须包含该 namespace。 */
+        private String namespace;
+        /** CMR 控制台根地址，或完整的 /integrations/v1alpha1/namespaces 前缀。 */
+        private String imageRegistryUrl;
+        /** CMR Integration API 的 namespace（如 cmr），不是 Kubernetes namespace。 */
+        private String imageRegistryNamespace;
+        /** ImageRegistry 类型的 integration 名；未配置时使用 harbor。 */
+        private String imageRegistryIntegration;
+        /** CMR Integration API 的独立 Bearer Token；不回退使用 Rancher API Key。 */
+        private String imageRegistryToken;
     }
 
     @Data

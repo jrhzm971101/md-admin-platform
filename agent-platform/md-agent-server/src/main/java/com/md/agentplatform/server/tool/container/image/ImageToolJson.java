@@ -7,14 +7,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 
 /** 镜像工具统一的 JSON 返回格式，成功和失败都可由模型稳定解析。 */
-final class ImageToolJson {
+public final class ImageToolJson {
 
     static final ObjectMapper JSON = new ObjectMapper();
 
     private ImageToolJson() {
     }
 
-    static ObjectNode success(String tool, String environment) {
+    public static ObjectNode success(String tool, String environment) {
         ObjectNode result = JSON.createObjectNode();
         result.put("success", true);
         result.put("tool", tool);
@@ -22,7 +22,7 @@ final class ImageToolJson {
         return result;
     }
 
-    static String failure(String tool, Throwable error) {
+    public static String failure(String tool, Throwable error) {
         ObjectNode result = JSON.createObjectNode();
         result.put("success", false);
         result.put("tool", tool);
@@ -46,7 +46,7 @@ final class ImageToolJson {
         }
     }
 
-    static String required(String value, String name) {
+    public static String required(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new ImageToolException(name + " 必填");
         }

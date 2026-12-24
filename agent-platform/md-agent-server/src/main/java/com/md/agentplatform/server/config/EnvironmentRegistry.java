@@ -9,6 +9,7 @@ import com.md.agentplatform.server.config.EnvironmentProperties.Nacos;
 import com.md.agentplatform.server.config.EnvironmentProperties.NineData;
 import com.md.agentplatform.server.config.EnvironmentProperties.OpenObserve;
 import com.md.agentplatform.server.config.EnvironmentProperties.Rabbit;
+import com.md.agentplatform.server.config.EnvironmentProperties.Rancher;
 import com.md.agentplatform.server.config.EnvironmentProperties.SkyWalking;
 import com.md.agentplatform.server.config.EnvironmentProperties.XxlJob;
 import com.md.agentplatform.server.environment.EnvironmentCatalog;
@@ -46,6 +47,24 @@ public class EnvironmentRegistry {
 
     public K8s k8s(String environment, String instance) {
         return catalog.project(environment, "k8s", instance, K8s.class);
+    }
+
+    /** 指定环境未配置或未绑定时返回 null，供注册中心等允许双供应商的场景显式判断。 */
+    public K8s k8sOrNull(String environment) {
+        return catalog.projectOrNull(environment, "k8s", K8s.class);
+    }
+
+    /** 指定 Rancher 环境的连接信息；未配置则抛异常。 */
+    public Rancher rancher(String environment) {
+        return catalog.project(environment, "rancher", Rancher.class);
+    }
+
+    public Rancher rancher(String environment, String instance) {
+        return catalog.project(environment, "rancher", instance, Rancher.class);
+    }
+
+    public Rancher rancherOrNull(String environment) {
+        return catalog.projectOrNull(environment, "rancher", Rancher.class);
     }
 
     /** 指定环境的 RabbitMQ 管理 API 信息；未配置则抛异常。 */

@@ -34,6 +34,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.permission.PermissionBehavior;
 import io.agentscope.core.permission.PermissionRule;
+import io.agentscope.harness.agent.HarnessAgent;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -716,6 +717,7 @@ public class ChatStreamService {
 
             Set<String> emittedArtifacts = new HashSet<>();
             AtomicReference<String> status = new AtomicReference<>(ChatStreamEvent.STATUS_DONE);
+            boolean harnessMode = agentManager.get(agentId) instanceof HarnessAgent;
             log.info("[Chat] 开始 run={} turn={} agent={} session={} user={} messages={}",
                     runId, turnId, agentId, sessionId, userId, msgs.size());
 
@@ -732,7 +734,8 @@ public class ChatStreamService {
             Flux<ChatStreamEvent> toolActionFrames = progressBroker == null
                     ? Flux.empty()
                     : progressBroker.toolActions(runId).map(action -> ChatStreamEvent.toolAction(
-                            action.callId(), action.name(), action.summary(), action.atMs()));
+                            action.callId(), action.name(), action.summary(),
+                            action.phase(), action.state(), action.kind(), action.atMs()));
             Flux<ChatStreamEvent> agentFrames = agentManager.stream(agentId, msgs, ctx)
                     // 一个上游事件可能产出多帧（例如工具结束帧 + 本轮上传的产物帧），
                     // 不能用 handle：Reactor 的 fuseable handle 对同一个上游事件只允许 next 一次。
@@ -748,16 +751,22 @@ public class ChatStreamService {
                                 out.add(ChatStreamEvent.thinking(td.getDelta()));
                             }
                         } else if (event instanceof ToolCallStartEvent tc) {
-                            out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
-                                    ChatStreamEvent.TOOL_PHASE_START, null,
-                                    toolKind(tc.getToolCallName())));
+                            // Harness 对话只展示少量里程碑动作，由进度桥按关键级别上报；
+                            // 原始工具 start/end 仍进入执行链路，不再逐条污染聊天气泡。
+                            if (!harnessMode) {
+                                out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
+                                        ChatStreamEvent.TOOL_PHASE_START, null,
+                                        toolKind(tc.getToolCallName())));
+                            }
                         } else if (event instanceof ToolResultEndEvent te) {
-                            out.add(ChatStreamEvent.tool(
-                                    te.getToolCallId(),
-                                    te.getToolCallName(),
-                                    ChatStreamEvent.TOOL_PHASE_END,
-                                    te.getState() == null ? null : te.getState().name(),
-                                    toolKind(te.getToolCallName())));
+                            if (!harnessMode) {
+                                out.add(ChatStreamEvent.tool(
+                                        te.getToolCallId(),
+                                        te.getToolCallName(),
+                                        ChatStreamEvent.TOOL_PHASE_END,
+                                        te.getState() == null ? null : te.getState().name(),
+                                        toolKind(te.getToolCallName())));
+                            }
                             emitArtifacts(artifacts, runId, emittedArtifacts, out::add);
                         } else if (event instanceof RequireUserConfirmEvent confirm) {
                             ApprovalMode approvalMode = approvalPolicyResolver == null

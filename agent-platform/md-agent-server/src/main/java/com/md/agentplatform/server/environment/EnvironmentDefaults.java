@@ -53,6 +53,7 @@ public final class EnvironmentDefaults {
         List<GroupSeed> seeds = new ArrayList<>();
         seeds.add(nacos());
         seeds.add(k8s());
+        seeds.add(rancher());
         seeds.add(rabbitmq());
         seeds.add(xxljob());
         seeds.add(magic());
@@ -104,6 +105,34 @@ public final class EnvironmentDefaults {
         keys.add(key("k8s", "imageRegistryIntegration", "镜像仓库 Integration", "STRING", false, false, 35,
                 "harbor",
                 "ImageRegistry 类型的 integration 名；留空时使用 harbor"));
+        return new GroupSeed(group, keys);
+    }
+
+    private static GroupSeed rancher() {
+        EnvGroupEntity group = group("rancher", "Rancher", 22,
+                "所有测试环境共用的 Rancher 地址、API Key、集群 ID，以及各环境独占的 namespace。"
+                        + "同 Rancher 下可按 namespace 建多个实例并绑定到不同环境；rancher-* 的所有请求"
+                        + "强制限定在绑定实例的 namespace 内，不会复用 Portal 的 k8s 配置。");
+        List<EnvGroupKeyEntity> keys = new ArrayList<>();
+        keys.add(key("rancher", "url", "Rancher 地址", "STRING", true, false, 10,
+                "https://rancher-test.mindigitaltech.com",
+                "所有测试环境共用的 Rancher 根地址，不带 /v3 或 /k8s/clusters 路径"));
+        keys.add(key("rancher", "token", "API Key", "STRING", true, true, 20, "token-xxxxx:xxxxxxxx",
+                "Rancher API Key 的 accessKey:secretKey 完整形式；工具使用 Basic Auth"));
+        keys.add(key("rancher", "clusterId", "集群 ID", "STRING", true, false, 30, "local",
+                "公共 Rancher 下承载各测试 namespace 的集群 ID，如 local 或 c-m-xxxxx"));
+        keys.add(key("rancher", "namespace", "命名空间", "STRING", true, false, 40, "mtn-cdi-test",
+                "当前环境独占的业务命名空间；每个环境实例必须不同，所有 Rancher API 都限定于此"));
+        keys.add(key("rancher", "imageRegistryUrl", "CMR 镜像仓库入口", "STRING", false, false, 50,
+                "https://cmr-k8s.mindigitaltech.com",
+                "仅镜像查询与更新需要；CMR 控制台根地址或完整 Integration API 前缀"));
+        keys.add(key("rancher", "imageRegistryNamespace", "CMR 命名空间", "STRING", false, false, 60,
+                "cmr", "CMR Integration API 的 namespace，不是 Kubernetes namespace"));
+        keys.add(key("rancher", "imageRegistryIntegration", "镜像仓库 Integration", "STRING", false, false, 70,
+                "harbor", "ImageRegistry 类型的 integration 名；留空时使用 harbor"));
+        keys.add(key("rancher", "imageRegistryToken", "CMR 访问令牌", "STRING", false, true, 80,
+                "eyJhbGciOiJSUzI1NiIs...",
+                "CMR Integration API 的独立 Bearer Token；不会把 Rancher API Key 发送给 CMR"));
         return new GroupSeed(group, keys);
     }
 

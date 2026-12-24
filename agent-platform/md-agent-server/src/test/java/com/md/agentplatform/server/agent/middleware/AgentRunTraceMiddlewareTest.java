@@ -68,9 +68,16 @@ class AgentRunTraceMiddlewareTest {
      * 这样测试断言的就是"各阶段确实落进了观测表"，与前端消费的是同一份数据。
      */
     private final AgentTraceRegistry traceRegistry = new AgentTraceRegistry();
+    private final PlatformRuntimeProperties legacyFullTraceProperties = fullTraceProperties();
     private final AgentRunTraceMiddleware middleware =
-            new AgentRunTraceMiddleware(traceRegistry, new PlatformRuntimeProperties());
+            new AgentRunTraceMiddleware(traceRegistry, legacyFullTraceProperties);
     private final Agent agent = mock(Agent.class);
+
+    private static PlatformRuntimeProperties fullTraceProperties() {
+        PlatformRuntimeProperties props = new PlatformRuntimeProperties();
+        props.getTrace().setToolDetailMode("FULL");
+        return props;
+    }
 
     @BeforeEach
     void stubAgentName() {

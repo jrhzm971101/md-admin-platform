@@ -42,7 +42,8 @@ public class GetPodLogs {
     @Tool(
             name = "get-pod-logs",
             description = """
-                    查询 Kubernetes 指定命名空间下某个 Pod（或其中某个容器）的日志。
+                    查询 Portal Kubernetes（UAT/生产环境）指定命名空间下某个 Pod（或其中某个容器）的日志。
+                    Rancher 测试环境应使用 rancher-get-pod-logs。
 
                     适用场景:
                     - 用户问"某个 Pod 的日志是什么 / 最近报了什么错"

@@ -14,7 +14,7 @@ enum ComputeComponent {
     STATEFULSET("statefulset", "/apis/apps/v1/namespaces/%s/statefulsets", "StatefulSet"),
     DAEMONSET("daemonset", "/apis/apps/v1/namespaces/%s/daemonsets", "DaemonSet"),
     REPLICASET("replicaset", "/apis/apps/v1/namespaces/%s/replicasets", "ReplicaSet"),
-    POD("pod", "/apis/v1/namespaces/%s/pods", "Pod"),
+    POD("pod", "/api/v1/namespaces/%s/pods", "Pod"),
     JOB("job", "/apis/batch/v1/namespaces/%s/jobs", "Job"),
     CRONJOB("cronjob", "/apis/batch/v1/namespaces/%s/cronjobs", "CronJob"),
     REPLICATION_CONTROLLER("replicationcontroller", "/api/v1/namespaces/%s/replicationcontrollers", "ReplicationController");

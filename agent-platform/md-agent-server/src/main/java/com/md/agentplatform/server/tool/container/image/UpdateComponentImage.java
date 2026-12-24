@@ -26,7 +26,9 @@ public class UpdateComponentImage {
     @Tool(
             name = "update-component-image",
             description = """
-                    修改 Kubernetes 工作负载中指定容器使用的镜像 tag，是写操作并触发工作负载滚动更新。
+                    修改 Portal Kubernetes（UAT/生产环境）工作负载中指定容器使用的镜像 tag，是写操作
+                    并触发工作负载滚动更新。Rancher 测试环境不要调用本工具，应使用
+                    rancher-update-component-image。
                     必须已经沿 get-image-projects → get-image-repositories → get-image-artifacts
                     查询过目标环境，并向用户确认环境、工作负载、容器、旧镜像和新 tag。
                     本工具保留容器当前镜像地址，只替换 tag；registryProject/repository/tag 用于向 CMR

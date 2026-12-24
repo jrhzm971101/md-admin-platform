@@ -134,6 +134,8 @@ agent-platform:
       text-chars: 300
       args-chars: 500
       label-chars: 60
+      # SUMMARY：普通读/搜/轮询工具折叠成收口统计节点；FULL：每个工具都单独落一对事件。
+      tool-detail-mode: ${TRACE_TOOL_DETAIL_MODE:SUMMARY}
       async-poll-timeout: 200ms
       shutdown-flush-timeout: 10s
       stream-wakeup-buffer: 256
@@ -187,6 +189,9 @@ agent-platform:
         image-registry:
           page-size: 100
           max-pages: 20
+          timeout-ms: 15000
+          max-error-body-chars: 500
+        rancher:
           timeout-ms: 15000
           max-error-body-chars: 500
       skywalking:

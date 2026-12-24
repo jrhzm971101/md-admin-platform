@@ -24,7 +24,8 @@ public class GetImageArtifacts {
                     查询指定环境的 CMR 项目和镜像仓库下的制品。project 和 repository 必须逐级来自
                     get-image-projects、get-image-repositories。每个制品返回 id、tags、digest、
                     pullReference、createdAt；部署新版本时从 tags 中明确选定一个 tag 传给
-                    update-component-image，不能凭印象构造 tag。hasMore=true 时用 page+1 继续查询。
+                    update-component-image（Portal 环境）或 rancher-update-component-image
+                    （Rancher 环境），不能凭印象构造 tag。hasMore=true 时用 page+1 继续查询。
                     """,
             readOnly = true)
     public String list(

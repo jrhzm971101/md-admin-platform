@@ -41,7 +41,8 @@ public class GetComputeComponentList {
     @Tool(
             name = "get-compute-component-list",
             description = """
-                    查询 Kubernetes 指定命名空间下的计算组件列表，并汇总关键指标与状态。
+                    查询 Portal Kubernetes（UAT/生产环境）指定命名空间下的计算组件列表，并汇总关键指标与状态。
+                    测试 Rancher 环境不要调用本工具，应使用 rancher-get-compute-component-list。
 
                     支持的计算组件类型（resource 参数）:
                     - deployment: Deployment 部署

@@ -3,6 +3,7 @@ package com.md.agentplatform.server.tool.container.image;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.md.agentplatform.server.config.EnvironmentProperties.K8s;
+import com.md.agentplatform.server.config.EnvironmentProperties.Rancher;
 import com.md.agentplatform.server.config.EnvironmentRegistry;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties.ImageRegistry;
@@ -31,8 +32,9 @@ import java.util.Map;
 /**
  * CMR Integration API 的只读镜像仓库客户端。
  *
- * <p>地址、CMR namespace、integration 与 Bearer token 全部按 environment 从环境目录解析；
- * token 只在 Authorization 请求头中使用，不进入返回值、异常或日志。
+ * <p>这是 CMR 自身的 Integration API，与集群访问供应商无关。地址、CMR namespace、integration
+ * 与 Bearer token 按 environment 解析：优先使用配置完整的 k8s 分组以兼容 Portal，其次使用
+ * rancher 分组以支持测试环境。token 只进入 Authorization 请求头，不进入返回值、异常或日志。
  */
 @Component
 public class ImageRegistryClient {
@@ -156,7 +158,7 @@ public class ImageRegistryClient {
             }
             return JSON.readTree(response.getBody());
         } catch (HttpStatusCodeException e) {
-            throw new ImageToolException(httpError(e), e);
+            throw new ImageToolException(httpError(e, config), e);
         } catch (ResourceAccessException e) {
             throw new ImageToolException("无法连接 CMR Integration API："
                     + safeMessage(e), e);
@@ -167,11 +169,11 @@ public class ImageRegistryClient {
         }
     }
 
-    private String httpError(HttpStatusCodeException error) {
+    private String httpError(HttpStatusCodeException error, RegistryConfig config) {
         int status = error.getStatusCode().value();
         String reason;
         if (status == 401) {
-            reason = "鉴权失败（HTTP 401），请检查环境 k8s.token 是否有效或已过期";
+            reason = "鉴权失败（HTTP 401），请检查环境 " + config.tokenKey() + " 是否有效或已过期";
         } else if (status == 403) {
             reason = "无权访问（HTTP 403），请检查该环境账号的镜像仓库权限";
         } else if (status == 404) {
@@ -201,19 +203,79 @@ public class ImageRegistryClient {
         if (environment == null || environment.isBlank()) {
             throw new ImageToolException("environment 必填");
         }
-        K8s k8s;
+        String env = environment.trim();
+        K8s k8s = null;
+        Rancher rancher = null;
         try {
-            k8s = environmentRegistry.k8s(environment.trim());
+            k8s = environmentRegistry.k8sOrNull(env);
+            rancher = environmentRegistry.rancherOrNull(env);
         } catch (RuntimeException e) {
             throw new ImageToolException(safeMessage(e), e);
         }
-        String token = required(k8s.getToken(), "k8s.token");
-        String namespace = required(k8s.getImageRegistryNamespace(),
-                "k8s.imageRegistryNamespace（CMR Integration API 的 namespace，如 cmr）");
-        String integration = firstNonBlank(k8s.getImageRegistryIntegration(), "harbor");
-        String apiBase = normalizeBase(required(k8s.getImageRegistryUrl(),
-                "k8s.imageRegistryUrl（CMR 控制台根地址或完整 Integration API 前缀）"));
-        return new RegistryConfig(apiBase, namespace, integration, token);
+        if (k8s != null && hasRegistryConfig(k8s)) {
+            return k8sRegistryConfig(k8s);
+        }
+        if (rancher != null && hasRegistryConfig(rancher)) {
+            return rancherRegistryConfig(rancher);
+        }
+        // 保留旧环境的明确报错，指出缺失的具体 k8s.* 键。
+        if (k8s != null) {
+            return k8sRegistryConfig(k8s);
+        }
+        if (rancher != null) {
+            return rancherRegistryConfig(rancher);
+        }
+        throw new ImageToolException("环境 " + env + " 未配置 k8s 或 rancher 的镜像仓库信息");
+    }
+
+    private static RegistryConfig k8sRegistryConfig(K8s k8s) {
+        return registryConfig(
+                required(k8s.getImageRegistryUrl(),
+                        "k8s.imageRegistryUrl（CMR 控制台根地址或完整 Integration API 前缀）"),
+                required(k8s.getImageRegistryNamespace(),
+                        "k8s.imageRegistryNamespace（CMR Integration API 的 namespace，如 cmr）"),
+                k8s.getImageRegistryIntegration(),
+                required(k8s.getToken(), "k8s.token"),
+                "k8s.token");
+    }
+
+    private static RegistryConfig rancherRegistryConfig(Rancher rancher) {
+        return registryConfig(
+                required(rancher.getImageRegistryUrl(),
+                        "rancher.imageRegistryUrl（CMR 控制台根地址或完整 Integration API 前缀）"),
+                required(rancher.getImageRegistryNamespace(),
+                        "rancher.imageRegistryNamespace（CMR Integration API 的 namespace，如 cmr）"),
+                rancher.getImageRegistryIntegration(),
+                required(rancher.getImageRegistryToken(),
+                        "rancher.imageRegistryToken（CMR Integration API 的独立 Bearer Token）"),
+                "rancher.imageRegistryToken");
+    }
+
+    private static RegistryConfig registryConfig(String url, String namespace,
+                                                 String integrationValue, String token,
+                                                 String tokenKey) {
+        String integration = firstNonBlank(integrationValue, "harbor");
+        String apiBase = normalizeBase(url);
+        return new RegistryConfig(apiBase, namespace, integration, token, tokenKey);
+    }
+
+    private static boolean hasRegistryConfig(K8s k8s) {
+        return anyText(k8s.getImageRegistryUrl(), k8s.getImageRegistryNamespace(),
+                k8s.getImageRegistryIntegration());
+    }
+
+    private static boolean hasRegistryConfig(Rancher rancher) {
+        return anyText(rancher.getImageRegistryUrl(), rancher.getImageRegistryNamespace(),
+                rancher.getImageRegistryIntegration(), rancher.getImageRegistryToken());
+    }
+
+    private static boolean anyText(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static String normalizeBase(String raw) {
@@ -324,7 +386,8 @@ public class ImageRegistryClient {
         return new RestTemplate(factory);
     }
 
-    private record RegistryConfig(String apiBase, String namespace, String integration, String token) {
+    private record RegistryConfig(String apiBase, String namespace, String integration,
+                                  String token, String tokenKey) {
     }
 
     public record Page<T>(List<T> items, int page, int pageSize,

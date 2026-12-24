@@ -23,6 +23,7 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
+import io.agentscope.harness.agent.HarnessAgent;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.Disposable;
@@ -327,6 +328,40 @@ class ChatStreamServiceTest {
         assertEquals("subagent", frames.get(1).data().get("kind"));
         assertEquals("subagent", frames.get(2).data().get("kind"));
         assertEquals("主 Agent 最终结论", frames.get(3).data().get("text"));
+    }
+
+    @Test
+    void harnessSuppressesRawToolFramesAndLeavesProgressToMilestones() {
+        HarnessAgent harness = mock(HarnessAgent.class);
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+
+            @Override
+            public io.agentscope.core.agent.Agent get(String name) {
+                return AGENT.equals(name) ? harness : null;
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                return Flux.just(
+                        new ToolCallStartEvent("r1", "call-read", "read_file"),
+                        new ToolResultEndEvent("r1", "call-read", "read_file",
+                                ToolResultState.SUCCESS),
+                        new AgentResultEvent(msg("完成")));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager);
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-harness", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "final", "done"), types(frames),
+                "Harness 的普通工具事件不应再逐条变成聊天 tool 帧");
+        assertEquals("完成", frames.get(1).data().get("text"));
     }
 
     @Test

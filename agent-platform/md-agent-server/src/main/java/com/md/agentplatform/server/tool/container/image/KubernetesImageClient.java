@@ -255,7 +255,7 @@ public class KubernetesImageClient {
         return patch;
     }
 
-    static ParsedImage parseImage(String image) {
+    public static ParsedImage parseImage(String image) {
         String withoutDigest = image;
         int at = withoutDigest.indexOf('@');
         if (at >= 0) {
@@ -338,7 +338,7 @@ public class KubernetesImageClient {
         return new RestTemplate(factory);
     }
 
-    record ParsedImage(String repositoryBase, String tag) {
+    public record ParsedImage(String repositoryBase, String tag) {
     }
 
     public record UpdateResult(String environment, String resource, String namespace,
