@@ -575,7 +575,8 @@ public class SandboxGitService {
     }
 
     private static ExecResult run(GitSession session, String gitCommand, int timeout) {
-        String cmd = "LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_ASKPASS_REQUIRE=force GIT_ASKPASS="
+        // C locale may make Git reject UTF-8 paths during checkout (common in Chinese repositories).
+        String cmd = "LC_ALL=C.UTF-8 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS_REQUIRE=force GIT_ASKPASS="
                 + q(session.askpassPath) + " " + gitCommand;
         return exec(session, cmd, timeout);
     }

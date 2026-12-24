@@ -66,6 +66,10 @@ class SandboxGitServiceTest {
         assertEquals(OLD_SHA, result.commitSha());
         assertTrue(commands.stream().anyMatch(command ->
                 command.contains("git clone --branch 'master' --single-branch --depth 1")));
+        assertTrue(commands.stream().allMatch(command ->
+                !command.contains("LC_ALL=C ") && (!command.contains("git clone")
+                        || command.contains("LC_ALL=C.UTF-8 "))),
+                "沙箱 Git 必须使用 UTF-8 locale，避免中文路径检出失败");
         assertTrue(commands.stream().noneMatch(command -> command.contains(TOKEN)));
         String script = uploads.entrySet().stream()
                 .filter(entry -> entry.getKey().endsWith(".sh"))
