@@ -1060,6 +1060,22 @@ public class ConfigurableAgentBuilder {
             }
             return;
         }
+        if (def.getType() == AgentDefinition.Type.HARNESS) {
+            /*
+             * Harness 的工具选择发生在其自身运行时，AgentScope 的 SkillToolGroup 只在
+             * REACT 的 load_skill 链路中激活。若这里仍创建 inactive group，成员虽然已注册进
+             * Toolkit，却会从 Harness 模型 schema 中隐藏，表现为“日志显示有 19 个工具，
+             * 模型实际只能看到 execute”。Harness 绑定工具组表示显式授予能力，因此保持成员
+             * 为普通 active tool；工具组激活 skill 仍保留给 REACT 使用。
+             */
+            if (runTraceMiddleware != null) {
+                runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
+            }
+            log.info("[Agent] {} 为 HARNESS，工具组 {} 的成员直接生效，不创建 inactive SkillToolGroup",
+                    def.getName(),
+                    def.getToolGroups().stream().map(ToolGroupSpec::groupKey).toList());
+            return;
+        }
         Map<String, List<ToolMeta>> catalog = toolCatalog.groupedByBeanName();
         Set<String> directBeans = new HashSet<>(def.getDirectTools());
         for (ToolGroupSpec group : def.getToolGroups()) {

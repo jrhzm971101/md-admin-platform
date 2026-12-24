@@ -17,6 +17,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -64,6 +66,35 @@ class ConfigurableAgentBuilderToolGroupTest {
                 "group-test",
                 List.of(new AgentRunTraceMiddleware.SkillToolGroupBinding(
                         "ops_group", "ops-skill", List.of("demo_tool"))));
+    }
+
+    @Test
+    void harnessToolGroupsStayActiveBecauseHarnessDoesNotLoadReactSkillGroups() {
+        ToolCatalog catalog = mock(ToolCatalog.class);
+        when(catalog.groupedByBeanName()).thenReturn(Map.of(
+                "demoTool", List.of(new ToolMeta("demo_tool", "demoTool", "demo", List.of()))));
+
+        ConfigurableAgentBuilder builder = new ConfigurableAgentBuilder();
+        ReflectionTestUtils.setField(builder, "toolCatalog", catalog);
+        AgentRunTraceMiddleware trace = mock(AgentRunTraceMiddleware.class);
+        ReflectionTestUtils.setField(builder, "runTraceMiddleware", trace);
+
+        Toolkit toolkit = new Toolkit();
+        toolkit.registerTool(new DemoTool());
+        AgentDefinition definition = new AgentDefinition();
+        definition.setName("harness-group-test");
+        definition.setType(AgentDefinition.Type.HARNESS);
+        definition.setToolGroups(List.of(new ToolGroupSpec(
+                "ops_group", "Ops", "Operations tools", "ops-skill",
+                List.of("demoTool"))));
+
+        builder.registerSkillToolGroups(toolkit, definition);
+
+        assertNull(toolkit.getToolGroup("ops_group"),
+                "HARNESS 不应创建 inactive SkillToolGroup，否则普通已注册工具会被隐藏");
+        assertTrue(toolkit.getToolNames().contains("demo_tool"));
+        org.mockito.Mockito.verify(trace)
+                .registerSkillToolGroups("harness-group-test", List.of());
     }
 
     @Test

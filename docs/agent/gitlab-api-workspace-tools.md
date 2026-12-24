@@ -40,6 +40,8 @@ GitLab 凭据只保存在平台服务端。执行 Git 命令前，服务端把�
 沙箱模式的关键约束：
 
 - 所有文件操作必须使用同一个会话沙箱；不要让 `execute` 去改平台 Pod 的 `/tmp` 或其它目录。
+- HARNESS 绑定 `git_tool_group` 时成员工具直接进入模型工具列表；`activate-git-tools` 的
+  动态激活流程只用于 REACT。否则框架会把 19 个成员标成 inactive，日志显示已绑定但模型实际无法调用。
 - `git-push` 只提交到目录当前分支；tag、commit 和流水线快照为 detached HEAD，不能直接推送。
 - `force=true` 会覆盖或丢弃沙箱目录中的未提交修改，只在用户明确确认后使用。
 - 单个沙箱当前资源限制为 2 CPU / 2 GiB 内存 / 5 GiB 临时存储；大仓库和 Maven 构建需关注空间。
