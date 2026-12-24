@@ -54,7 +54,7 @@ rules:
   # SESSION 沙箱销毁前，由应用 Pod 通过 exec 流式读取 /workspace 做一次冷快照。
   - apiGroups: [""]
     resources: ["pods/exec"]
-    verbs: ["create"]
+    verbs: ["create", "get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
