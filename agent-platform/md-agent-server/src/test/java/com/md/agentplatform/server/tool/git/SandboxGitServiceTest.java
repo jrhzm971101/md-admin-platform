@@ -66,6 +66,11 @@ class SandboxGitServiceTest {
         assertEquals(OLD_SHA, result.commitSha());
         assertTrue(commands.stream().anyMatch(command ->
                 command.contains("git clone --branch 'master' --single-branch --depth 1")));
+        assertTrue(commands.stream().anyMatch(command ->
+                command.contains("'https://git.example.com/mtn/lms.git'")));
+        assertTrue(commands.stream().noneMatch(command ->
+                command.contains("'http://git.example.com/mtn/lms.git'")),
+                "带 GIT_ASKPASS 的克隆不得降级为明文 HTTP");
         assertTrue(commands.stream().allMatch(command ->
                 !command.contains("LC_ALL=C ") && (!command.contains("git clone")
                         || command.contains("LC_ALL=C.UTF-8 "))),
@@ -258,8 +263,8 @@ class SandboxGitServiceTest {
     private static GitlabWorkspaceManager.Project project() {
         return new GitlabWorkspaceManager.Project(
                 1367, "mtn/lms", "master",
-                "https://git.example.com/mtn/lms.git",
-                "https://git.example.com/mtn/lms");
+                "http://git.example.com/mtn/lms.git",
+                "http://git.example.com/mtn/lms");
     }
 
     private static ExecResult ok(String stdout) {

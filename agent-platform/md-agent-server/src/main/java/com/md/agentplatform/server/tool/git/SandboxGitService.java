@@ -441,9 +441,7 @@ public class SandboxGitService {
             String target,
             GitlabWorkspaceManager.RefCommit ref,
             int depth) {
-        String url = notBlank(project.httpUrlToRepo())
-                ? project.httpUrlToRepo()
-                : project.webUrl() + ".git";
+        String url = authenticatedRepositoryUrl(project);
         String depthArg = depth > 0 ? " --depth " + depth : "";
         if ("commit".equals(ref.type())) {
             runChecked(session, "mkdir -p -- " + q(target), 10, "创建代码目录失败");
@@ -702,6 +700,18 @@ public class SandboxGitService {
             throw new IllegalArgumentException("工作区目录名不合法");
         }
         return leaf;
+    }
+
+    private static String authenticatedRepositoryUrl(GitlabWorkspaceManager.Project project) {
+        String raw = notBlank(project.httpUrlToRepo())
+                ? project.httpUrlToRepo()
+                : project.webUrl() + ".git";
+        if (raw.regionMatches(true, 0, "http://", 0, "http://".length())) {
+            // Never send GIT_ASKPASS credentials over plaintext. GitLab deployments that
+            // advertise an HTTP clone URL normally redirect the same host to HTTPS.
+            return "https://" + raw.substring("http://".length());
+        }
+        return raw;
     }
 
     private static String lastSegment(String value) {
