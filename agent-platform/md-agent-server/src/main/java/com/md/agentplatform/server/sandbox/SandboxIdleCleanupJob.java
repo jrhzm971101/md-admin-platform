@@ -1,7 +1,9 @@
 package com.md.agentplatform.server.sandbox;
 
 import com.md.agentplatform.server.config.SandboxProperties;
+import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import io.agentscope.extensions.sandbox.kubernetes.client.crd.SandboxClaim;
+import io.fabric8.kubernetes.client.dsl.ExecWatch;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.slf4j.Logger;
@@ -12,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 清理超过空闲时间的 SESSION 沙箱。
@@ -30,10 +33,15 @@ public class SandboxIdleCleanupJob {
 
     private final KubernetesClient kubernetesClient;
     private final SandboxProperties properties;
+    private final SandboxSnapshotSpec snapshotSpec;
 
-    public SandboxIdleCleanupJob(KubernetesClient kubernetesClient, SandboxProperties properties) {
+    public SandboxIdleCleanupJob(
+            KubernetesClient kubernetesClient,
+            SandboxProperties properties,
+            SandboxSnapshotSpec snapshotSpec) {
         this.kubernetesClient = kubernetesClient;
         this.properties = properties;
+        this.snapshotSpec = snapshotSpec;
     }
 
     @Scheduled(
@@ -72,6 +80,10 @@ public class SandboxIdleCleanupJob {
                 }
                 String name = claim.getMetadata().getName();
                 try {
+                    // claim 存续期间不每轮传 TOS；真正过期删除前在这里做唯一一次
+                    // 冷快照。上传失败则不删除 claim，下一轮清理任务继续重试，
+                    // 避免把尚未持久化的代码工作区直接丢掉。
+                    persistBeforeDelete(claim, namespace);
                     kubernetesClient.resources(SandboxClaim.class)
                             .inNamespace(namespace)
                             .withName(name)
@@ -86,6 +98,35 @@ public class SandboxIdleCleanupJob {
         } catch (Exception e) {
             log.warn("[sandbox-cleanup] 列出 SESSION 沙箱失败 namespace={}: {}",
                     namespace, e.getMessage());
+        }
+    }
+
+    private void persistBeforeDelete(SandboxClaim claim, String namespace) throws Exception {
+        Map<String, String> annotations = claim.getMetadata().getAnnotations();
+        String snapshotId = annotations == null ? null
+                : annotations.get(SessionReusableKubernetesSandboxClient.SNAPSHOT_ID_ANNOTATION);
+        String podName = annotations == null ? null
+                : annotations.get("agents.x-k8s.io/sandbox-name");
+        if (snapshotId == null || snapshotId.isBlank()
+                || podName == null || podName.isBlank()) {
+            throw new IllegalStateException(
+                    "claim 缺少 snapshot-id 或 sandbox-name 注解，拒绝无快照删除");
+        }
+        try (ExecWatch watch = kubernetesClient.pods()
+                .inNamespace(namespace)
+                .withName(podName)
+                .exec("tar", "--exclude=./.agentscope-tmp", "-cf", "-",
+                        "-C", properties.getWorkspaceRoot(), ".")) {
+            snapshotSpec.build(snapshotId).persist(watch.getOutput());
+            Integer exit = watch.exitCode().get(10, TimeUnit.MINUTES);
+            if (exit == null || exit != 0) {
+                String error = new String(
+                        watch.getError().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                throw new IllegalStateException(
+                        "tar exit=" + exit + ", stderr=" + error);
+            }
+            log.info("[sandbox-cleanup] 销毁前快照已保存 snapshot={} claim={}/{}",
+                    snapshotId, namespace, claim.getMetadata().getName());
         }
     }
 

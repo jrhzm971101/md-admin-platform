@@ -123,8 +123,9 @@ public class SandboxInfrastructureConfig {
     @Bean
     public SandboxIdleCleanupJob sandboxIdleCleanupJob(
             @Qualifier("agentSandboxKubernetesClient") KubernetesClient kubernetesClient,
-            SandboxProperties properties) {
-        return new SandboxIdleCleanupJob(kubernetesClient, properties);
+            SandboxProperties properties,
+            @Qualifier("agentSandboxSnapshotSpec") SandboxSnapshotSpec snapshotSpec) {
+        return new SandboxIdleCleanupJob(kubernetesClient, properties, snapshotSpec);
     }
 
     private static void require(String value, String key) {

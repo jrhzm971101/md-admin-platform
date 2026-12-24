@@ -42,6 +42,8 @@ public class SessionReusableKubernetesSandboxClient extends KubernetesSandboxCli
 
     /** SandboxClaim 上记录最近一次使用时间的 annotation（epoch millis）。 */
     public static final String LAST_USED_ANNOTATION = "md-agent-platform/last-used-at";
+    public static final String SNAPSHOT_ID_ANNOTATION = "md-agent-platform/snapshot-id";
+    public static final String SESSION_ID_ANNOTATION = "md-agent-platform/session-id";
 
     /** 活跃调用期间刷新最近使用时间的节流间隔，避免每个文件操作都打一次 K8s API。 */
     private static final long TOUCH_THROTTLE_MS = 60_000L;
@@ -135,11 +137,14 @@ public class SessionReusableKubernetesSandboxClient extends KubernetesSandboxCli
             return;
         }
         try {
-            String patch = "{\"metadata\":{\"annotations\":{\""
-                    + LAST_USED_ANNOTATION
-                    + "\":\""
-                    + now
-                    + "\"}}}";
+        String snapshotId = state.getSnapshot() == null ? null : state.getSnapshot().getId();
+        String patch = "{\"metadata\":{\"annotations\":{\""
+                + LAST_USED_ANNOTATION + "\":\"" + now + "\""
+                + (isBlank(state.getSessionId()) ? "" :
+                ",\"" + SESSION_ID_ANNOTATION + "\":\"" + jsonEscape(state.getSessionId()) + "\"")
+                + (isBlank(snapshotId) ? "" :
+                ",\"" + SNAPSHOT_ID_ANNOTATION + "\":\"" + jsonEscape(snapshotId) + "\"")
+                + "}}}";
             kubernetesClient.resources(SandboxClaim.class)
                     .inNamespace(namespace)
                     .withName(claimName)
@@ -162,9 +167,15 @@ public class SessionReusableKubernetesSandboxClient extends KubernetesSandboxCli
         return value == null || value.isBlank();
     }
 
+    private static String jsonEscape(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
     /**
-     * 保留框架 KubernetesSandbox 的命令/快照/恢复能力，只改写 shutdown 语义：
-     * 释放时不上报删除 claim，让同一 session 的下一轮可以快速 resume。
+     * 保留框架 KubernetesSandbox 的命令/恢复能力，但改写 release 语义：
+     * - stop() 不再每轮上传 TOS；活跃 claim 才是权威工作区
+     * - shutdown() 不删除 claim，同一 session 下一轮直接 resume
+     * - claim 真正销毁前由 SandboxIdleCleanupJob 上传一次 TOS 快照
      */
     private static final class SessionScopedKubernetesSandbox extends KubernetesSandbox {
 
@@ -182,6 +193,13 @@ public class SessionReusableKubernetesSandboxClient extends KubernetesSandboxCli
         @Override
         public void shutdown() {
             getSdkSandbox().closeConnection();
+        }
+
+        @Override
+        public void stop() {
+            // 每轮 release 只结束调用，不把完整工作区重新上传 TOS。
+            // 快照由 claim 销毁前统一执行一次，避免 60MB+ 仓库每轮同步阻塞 SSE。
+            getState().setWorkspaceRootReady(true);
         }
 
         @Override

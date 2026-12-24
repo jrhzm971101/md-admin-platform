@@ -159,6 +159,13 @@ public final class TosRemoteSnapshotClient implements RemoteSnapshotClient {
                 if (name.equals(directory) || name.startsWith(directory + "/")) {
                     return true;
                 }
+                // 构建缓存通常位于 code/<repo>/<module>/target，而不是工作区根。
+                // 目录规则按路径段匹配任意层级，避免 root-only 规则导致快照膨胀。
+                for (String segment : name.split("/")) {
+                    if (segment.equals(directory)) {
+                        return true;
+                    }
+                }
                 continue;
             }
             PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + configured);

@@ -118,6 +118,8 @@ class TosRemoteSnapshotClientTest {
                 "./code/app/target/classes/A.class", List.of("code/**/target/**"))).isTrue();
         assertThat(TosRemoteSnapshotClient.matchesExcludePath(
                 "./memory/2026-12-09.md", List.of("code/**/target/**"))).isFalse();
+        assertThat(TosRemoteSnapshotClient.matchesExcludePath(
+                "./code/lms/lms-core/target/classes/A.class", List.of("target/"))).isTrue();
     }
 
     private static byte[] archive(String... namesAndBodies) throws Exception {
