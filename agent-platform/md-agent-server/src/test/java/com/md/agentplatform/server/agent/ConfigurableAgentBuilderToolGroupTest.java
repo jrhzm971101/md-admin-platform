@@ -29,6 +29,14 @@ import static org.mockito.Mockito.when;
 class ConfigurableAgentBuilderToolGroupTest {
 
     @Test
+    void legacyTraceMiddlewareNameInStoredAgentConfigIsIgnored() {
+        ConfigurableAgentBuilder builder = new ConfigurableAgentBuilder();
+        Object resolved = ReflectionTestUtils.invokeMethod(
+                builder, "configuredMiddleware", "agentRunTraceMiddleware");
+        assertNull(resolved);
+    }
+
+    @Test
     void registersInactiveSkillToolGroupAndKeepsDirectToolsOutsideIt() {
         ToolCatalog catalog = mock(ToolCatalog.class);
         when(catalog.groupedByBeanName()).thenReturn(Map.of(

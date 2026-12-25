@@ -1399,6 +1399,14 @@ public class ConfigurableAgentBuilder {
      * ModelCallEndEvent 经过两条 Trace 链。
      */
     private MiddlewareBase configuredMiddleware(String beanName) {
+        /*
+         * 旧组合 Middleware 已拆成四个固定组件，但存量 agent 配置仍可能保存旧 Bean 名。
+         * 它不是用户可配置中间件，直接跳过，不能让一个历史引用阻断整个 AgentManager 启动。
+         */
+        if ("agentRunTraceMiddleware".equalsIgnoreCase(beanName)) {
+            log.warn("[Agent] 忽略历史 Trace 中间件配置: {}", beanName);
+            return null;
+        }
         MiddlewareBase middleware = getBean(beanName, MiddlewareBase.class);
         if (middleware instanceof AgentLifecycleTraceMiddleware
                 || middleware instanceof AgentReasoningTraceMiddleware
