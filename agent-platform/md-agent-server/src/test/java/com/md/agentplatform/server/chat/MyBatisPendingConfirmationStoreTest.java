@@ -171,6 +171,20 @@ class MyBatisPendingConfirmationStoreTest {
         verify(mapper).expireAll(anyLong());
     }
 
+    @Test
+    void runTerminalExpiresPendingTicketsForThatRunOnly() {
+        PendingConfirmationMapper mapper = mock(PendingConfirmationMapper.class);
+        PendingConfirmationToolCodec codec =
+                new PendingConfirmationToolCodec(new ObjectMapper());
+        when(mapper.expirePendingByRun("run-1")).thenReturn(2);
+        MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
+
+        assertEquals(2, store.expirePendingForRun("run-1"));
+        assertEquals(0, store.expirePendingForRun("  "));
+
+        verify(mapper).expirePendingByRun("run-1");
+    }
+
     private static AgentConfirmationEntity row(PendingConfirmationToolCodec codec) {
         AgentConfirmationEntity row = new AgentConfirmationEntity();
         row.setConfirmationId("cfm-1");

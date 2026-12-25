@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -517,13 +518,15 @@ public class AgentStateAdminService {
         StringBuilder text = new StringBuilder();
         StringBuilder thinking = new StringBuilder();
         List<String> tools = new ArrayList<>();
+        List<AgentStateViews.Message.Attachment> attachments = new ArrayList<>();
         JsonNode content = node.path("content");
         if (content.isArray()) {
+            int index = 0;
             for (JsonNode block : content) {
-                collectBlock(block, text, thinking, tools);
+                collectBlock(block, text, thinking, tools, attachments, messageId, index++);
             }
         } else if (content.isObject()) {
-            collectBlock(content, text, thinking, tools);
+            collectBlock(content, text, thinking, tools, attachments, messageId, 0);
         }
         return new AgentStateViews.Message(
                 node.path("role").asText(""),
@@ -532,7 +535,8 @@ public class AgentStateAdminService {
                 List.copyOf(tools),
                 node.path("timestamp").asText(""),
                 messageId,
-                turnId);
+                turnId,
+                List.copyOf(attachments));
     }
 
     /**
@@ -558,17 +562,75 @@ public class AgentStateAdminService {
      * 这边把正文与思考分开、把工具结果丢掉。工具结果不渲染是刻意的 ——
      * 它是"过程"而不是"对话"，几千字的表格查询结果铺满整页会让人找不到对话本身。
      */
-    private static void collectBlock(JsonNode block, StringBuilder text, StringBuilder thinking,
-                                     List<String> tools) {
+    private static void collectBlock(
+            JsonNode block,
+            StringBuilder text,
+            StringBuilder thinking,
+            List<String> tools,
+            List<AgentStateViews.Message.Attachment> attachments,
+            String messageId,
+            int index) {
         switch (block.path("type").asText("")) {
             case "text" -> text.append(block.path("text").asText(""));
             case "thinking" -> thinking.append(block.path("thinking").asText(""));
             case "tool_use" -> tools.add(block.path("name").asText(""));
+            case "image" -> attachments.add(legacyAttachment(
+                    block, "IMAGE", messageId, index));
+            case "document" -> attachments.add(legacyAttachment(
+                    block, "DOCUMENT", messageId, index));
             default -> {
                 // tool_result / 未知块：不进气泡。留一个显式分支而不是省略 default，
                 // 是为了把"这是有意丢掉的"写下来 —— 下一版要渲染它时这里有落点。
             }
         }
+    }
+
+    /**
+     * 兼容旧会话直接从未压缩 AgentState 回放：图片/文档若还以 Base64 留在 context 中，
+     * 转成前端可以直接打开的 data URL。新会话由归档附件表和 TOS 预签名 URL 负责。
+     */
+    private static AgentStateViews.Message.Attachment legacyAttachment(
+            JsonNode block, String type, String messageId, int index) {
+        JsonNode source = block.path("source");
+        String mimeType = firstNonBlank(
+                block.path("mime_type").asText(""),
+                source.path("media_type").asText(""),
+                "application/octet-stream");
+        String data = source.path("data").asText("");
+        String externalUrl = source.path("url").asText("");
+        String url = !data.isBlank()
+                ? "data:" + mimeType + ";base64," + data
+                : (externalUrl.isBlank() ? null : externalUrl);
+        String name = firstNonBlank(
+                block.path("name").asText(""),
+                "IMAGE".equals(type) ? "image" : "document");
+        String id = firstNonBlank(
+                block.path("id").asText(""),
+                "legacy-" + (messageId.isBlank() ? "message" : messageId) + "-" + index);
+        long sizeBytes = block.path("size_bytes").asLong(0L);
+        if (sizeBytes <= 0 && !data.isBlank()) {
+            try {
+                sizeBytes = Base64.getDecoder().decode(data).length;
+            } catch (IllegalArgumentException ignored) {
+                sizeBytes = 0L;
+            }
+        }
+        return new AgentStateViews.Message.Attachment(
+                id, type, name, mimeType, sizeBytes, url, null, url != null);
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return firstNonBlank(first, second, "");
+    }
+
+    private static String firstNonBlank(String first, String second, String third) {
+        if (first != null && !first.isBlank()) {
+            return first;
+        }
+        if (second != null && !second.isBlank()) {
+            return second;
+        }
+        return third;
     }
 
     // ==================================================================================

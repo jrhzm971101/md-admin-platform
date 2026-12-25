@@ -1334,7 +1334,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             String resultState) {
         List<SkillToolGroupBinding> bound = agentSkillGroups.getOrDefault(agentName, List.of())
                 .stream()
-                .filter(group -> group.skillName() != null && group.skillName().equals(skillId))
+                .filter(group -> skillNamesMatch(group.skillName(), skillId))
                 .toList();
         Set<String> activatedGroups = new LinkedHashSet<>();
         Set<String> newlyActivatedGroups = new LinkedHashSet<>();
@@ -1368,6 +1368,25 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                 : !newlyActivatedGroups.isEmpty() ? "ACTIVATED"
                 : !activatedGroups.isEmpty() ? "ALREADY_ACTIVE"
                 : "NOT_ACTIVATED");
+    }
+
+    /**
+     * Skill 仓库里的真实 ID 会带作用域后缀（如 {@code activate-git-tools_control-plane}），
+     * 而工具组配置保存的是逻辑名（{@code activate-git-tools}）。两边按逻辑名匹配，
+     * 否则加载成功也会被误判成 NO_TOOL_GROUP。
+     */
+    static boolean skillNamesMatch(String configuredName, String loadedSkillId) {
+        String configured = configuredName == null ? "" : configuredName.trim();
+        String loaded = loadedSkillId == null ? "" : loadedSkillId.trim();
+        if (configured.isEmpty() || loaded.isEmpty()) {
+            return false;
+        }
+        if (configured.equals(loaded)) {
+            return true;
+        }
+        return loaded.startsWith(configured + "_")
+                && loaded.substring(configured.length() + 1)
+                        .matches("[a-z0-9][a-z0-9._-]*");
     }
 
     private static String reasonOf(ModelCallEndEvent event) {

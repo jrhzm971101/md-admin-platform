@@ -31,6 +31,15 @@ public interface PendingConfirmationMapper extends BaseMapper<AgentConfirmationE
             """)
     int expireOne(@Param("confirmationId") String confirmationId, @Param("nowMs") long nowMs);
 
+    @Update("""
+            UPDATE md_agent_confirmation
+               SET status = 'EXPIRED',
+                   version = version + 1
+             WHERE run_id = #{runId}
+               AND status = 'PENDING'
+            """)
+    int expirePendingByRun(@Param("runId") String runId);
+
     @Select("""
             SELECT *
               FROM md_agent_confirmation

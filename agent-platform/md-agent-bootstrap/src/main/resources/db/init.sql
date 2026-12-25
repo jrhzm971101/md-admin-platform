@@ -1655,4 +1655,24 @@ CREATE TABLE IF NOT EXISTS `md_chat_archive_message`
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='用户可见对话的追加式消息归档';
 
+CREATE TABLE IF NOT EXISTS `md_chat_archive_attachment`
+(
+    `archive_attachment_id` VARCHAR(64)  NOT NULL,
+    `message_id`            VARCHAR(96)  NOT NULL,
+    `attachment_id`         VARCHAR(128) NOT NULL,
+    `attachment_type`       VARCHAR(16)  NOT NULL,
+    `file_name`             VARCHAR(255) NOT NULL,
+    `mime_type`             VARCHAR(128) NOT NULL,
+    `size_bytes`            BIGINT       NOT NULL,
+    `sha256`                CHAR(64)     NOT NULL,
+    `storage_bucket`        VARCHAR(128) NOT NULL DEFAULT '',
+    `storage_key`           VARCHAR(512) NOT NULL DEFAULT '',
+    `status`                VARCHAR(16)  NOT NULL,
+    `created_at_ms`         BIGINT       NOT NULL,
+    PRIMARY KEY (`archive_attachment_id`),
+    UNIQUE KEY `uk_archive_attachment` (`message_id`, `attachment_id`),
+    KEY `idx_archive_attachment_message` (`message_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='用户对话图片/文档附件元数据；正文在 TOS';
+
 -- 初始化完成。

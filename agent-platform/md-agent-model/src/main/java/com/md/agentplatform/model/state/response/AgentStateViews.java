@@ -140,5 +140,29 @@ public final class AgentStateViews {
             List<String> tools,
             String timestamp,
             String messageId,
-            String turnId) {}
+            String turnId,
+            List<Attachment> attachments) {
+
+        /** 兼容旧调用：没有附件时统一归一成空列表。 */
+        public Message(String role, String text, String thinking, List<String> tools,
+                       String timestamp, String messageId, String turnId) {
+            this(role, text, thinking, tools, timestamp, messageId, turnId, List.of());
+        }
+
+        /**
+         * 用户消息中的图片或文档附件。
+         *
+         * <p>新消息通常返回对象存储的短时预签名 URL；旧状态直接回放时，url 也可能是
+         * {@code data:} URL。{@code available=false} 表示元数据还在，但正文已无法读取。
+         */
+        public record Attachment(
+                String id,
+                String type,
+                String name,
+                String mimeType,
+                long sizeBytes,
+                String url,
+                Long expiresAtMs,
+                boolean available) {}
+    }
 }

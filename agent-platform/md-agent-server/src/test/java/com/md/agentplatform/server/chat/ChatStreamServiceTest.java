@@ -6,6 +6,7 @@ import com.md.agentplatform.model.chat.response.ChatStreamEvent;
 import com.md.agentplatform.model.chat.response.ChatArtifactView;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import com.md.agentplatform.model.chat.model.ApprovalMode;
+import com.md.agentplatform.model.chat.request.ChatContentPart;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 
@@ -21,6 +22,7 @@ import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -45,7 +47,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -457,6 +462,71 @@ class ChatStreamServiceTest {
         assertEquals(ChatStreamEvent.STATUS_WAITING, frames.get(2).data().get("status"));
     }
 
+    /**
+     * 框架可能在“发出确认事件后仍继续执行”并最终产出 AgentResultEvent。
+     * 最终结果一旦到达，整轮就必须以 DONE 收口、落最终回答，并把遗留确认工单过期。
+     */
+    @Test
+    void finalResultAfterConfirmationStillDeliversAnswerAndClosesPendingConfirmation() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "call-1", "delete_pod", Map.of("environment", "prod"));
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ChatStreamService service = new ChatStreamService(
+                stubManager(Flux.just(
+                        new RequireUserConfirmEvent("reply-1", List.of(toolCall)),
+                        new AgentResultEvent(msg("最终结论")))),
+                store);
+        ChatMessageArchiveService archive = mock(ChatMessageArchiveService.class);
+        ReflectionTestUtils.setField(service, "messageArchive", archive);
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-1", "admin")
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "confirm", "final", "done"), types(frames));
+        assertEquals(ChatStreamEvent.STATUS_DONE, frames.get(3).data().get("status"));
+        assertEquals("最终结论", frames.get(2).data().get("text"));
+        verify(archive).completeTurn(
+                anyString(), eq(AGENT), eq("admin"), eq("s-1"), anyString(),
+                eq("最终结论"), any());
+        assertTrue(store.list().isEmpty(), "最终回答到达后不应继续留下待确认工单");
+        assertEquals(PendingConfirmation.STATUS_EXPIRED,
+                store.listHistory(10).get(0).status());
+    }
+
+    /**
+     * 子 Agent 的确认事件会被 Harness 转发进父事件流；/confirm 无法恢复子 Agent 会话，
+     * 因此不能把它当成主 Agent 的等待确认弹窗，更不能把整轮锁死在 WAITING。
+     */
+    @Test
+    void forwardedSubagentConfirmationDoesNotPauseParentOrCreateWorkOrder() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "child-call", "ninedata-list-datasource", Map.of("env", "uat"));
+        AgentEvent childConfirm = new RequireUserConfirmEvent(
+                "child-reply", List.of(toolCall))
+                .withSource("console-5bcefc90/e2_teroubleshooting_agent/sub-1");
+        AgentEvent childResult = new AgentResultEvent(msg("子 Agent 最终回答"))
+                .withSource("console-5bcefc90/e2_teroubleshooting_agent/sub-1");
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ChatStreamService service = new ChatStreamService(
+                stubManager(Flux.just(
+                        childConfirm,
+                        childResult,
+                        new AgentResultEvent(msg("主 Agent 最终回答")))),
+                store);
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-1", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "final", "done"), types(frames),
+                "子 Agent 的确认事件不应弹出父会话确认框或泄露子结果");
+        assertEquals("主 Agent 最终回答", frames.get(1).data().get("text"));
+        assertEquals(ChatStreamEvent.STATUS_DONE, frames.get(2).data().get("status"));
+        assertTrue(store.listHistory(10).isEmpty(),
+                "无法被 /confirm 恢复的子 Agent 确认不应生成主 Agent 工单");
+    }
+
     @Test
     void confirmResumesWithServerStoredToolCallAndOriginalIdentity() {
         ToolUseBlock toolCall = new ToolUseBlock(
@@ -765,6 +835,29 @@ class ChatStreamServiceTest {
 
         assertFalse(service.hasAgent("nope"));
         assertThrows(IllegalStateException.class, () -> service.chat("nope", "hi", null, null));
+    }
+
+    @Test
+    void multimodalPartsReachUserMessageArchive() {
+        ChatStreamService service = serviceWith(new AgentResultEvent(msg("已读取方案")));
+        ChatMessageArchiveService archive = mock(ChatMessageArchiveService.class);
+        ReflectionTestUtils.setField(service, "messageArchive", archive);
+        ChatContentPart document = new ChatContentPart(
+                "doc-1", "DOCUMENT", null, "设计方案.md", "text/markdown", "IyByZXF1aXJlbWVudA==", 13L);
+
+        service.chatContentDetached(
+                        AGENT,
+                        List.of(
+                                TextBlock.builder().text("看一下方案").build()),
+                        List.of(document),
+                        "s-doc",
+                        "admin")
+                .collectList()
+                .block(Duration.ofSeconds(10));
+
+        verify(archive).beginTurn(
+                anyString(), eq(AGENT), eq("admin"), eq("s-doc"), anyString(),
+                eq("看一下方案"), any(), eq(List.of(document)));
     }
 
     // ==================================================================================

@@ -152,7 +152,8 @@ public class ChatContentAssembler {
         return raw.startsWith("data:") && comma >= 0 ? raw.substring(comma + 1) : raw;
     }
 
-    private static String resolveMimeType(ChatContentPart part) {
+    /** 归档与内容装配共用同一套 MIME 推断，避免历史附件的 Content-Type 退化成 octet-stream。 */
+    static String resolveMimeType(ChatContentPart part) {
         String mimeType = normalized(part.mimeType());
         if (!mimeType.isBlank()) {
             return mimeType;

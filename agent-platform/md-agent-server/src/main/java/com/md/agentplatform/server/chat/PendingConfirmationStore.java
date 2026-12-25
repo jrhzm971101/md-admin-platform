@@ -73,6 +73,14 @@ public interface PendingConfirmationStore {
 
     void markResumeFailed(String confirmationId, String error);
 
+    /**
+     * 一轮执行已经产出最终结果（或失败、取消）时，关闭该 run 下仍 PENDING 的确认工单。
+     * 正常等待人工确认的流不会调用这里，因此不会误伤真正等待审批的工单。
+     *
+     * @return 本次关闭的工单数量
+     */
+    int expirePendingForRun(String runId);
+
     static PendingConfirmationStore inMemory() {
         return new InMemoryPendingConfirmationStore();
     }
@@ -228,6 +236,25 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             return withResume(item, PendingConfirmation.RESUME_FAILED, clip(error, 2048),
                     item.resumeStartedAtMs(), System.currentTimeMillis());
         });
+    }
+
+    @Override
+    public int expirePendingForRun(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return 0;
+        }
+        int count = 0;
+        for (var entry : records.entrySet()) {
+            PendingConfirmation item = entry.getValue();
+            if (PendingConfirmation.STATUS_PENDING.equals(item.status())
+                    && runId.equals(item.runId())) {
+                if (records.replace(entry.getKey(), item,
+                        withStatus(item, PendingConfirmation.STATUS_EXPIRED))) {
+                    count += 1;
+                }
+            }
+        }
+        return count;
     }
 
     private PendingConfirmation requirePending(String confirmationId, String missingMessage) {

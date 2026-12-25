@@ -11,6 +11,7 @@
 - [Interview learning plan](2026-12-11_agent-interview-learning-plan.md)
 - [Quick code review route](2026-12-11_agent-code-review-route.md)
 - [Post-12.3 capability review and interview handbook](2026-12-12_agent-capability-review-and-interview-guide.md)
+- [Engineering interview crash guide](2026-12-25_agent-platform-engineering-interview-crash-guide.md)
 - [Timeline](TIMELINE.md)
 
 ## Control Plane
@@ -21,6 +22,10 @@
 - [Environment catalog](../changelog/agent/2026-09-23_environment-catalog.md)
 - [Environment instance selection](../changelog/agent/2026-12-25_environment-instance-selection.md)
 - [Workflow design](../changelog/agent/2026-09-23_workflow-design.md)
+
+## Security and Data Isolation
+
+- [Agent user data isolation design](design/agent-user-data-isolation.md)
 
 ## Runtime and Reliability
 

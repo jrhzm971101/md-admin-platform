@@ -393,7 +393,7 @@ class AgentRunTraceMiddlewareTest {
         ActingInput acting = new ActingInput(List.of(new ToolUseBlock(
                 "call-skill",
                 "load_skill_through_path",
-                Map.of("skillId", "ops-skill", "path", "SKILL.md"))));
+                Map.of("skillId", "ops-skill_control-plane", "path", "SKILL.md"))));
         middleware.onActing(agent, ctx, acting, in -> {
                     toolContext.addActivatedGroups(List.of("ops_group"));
                     return Flux.just(
@@ -408,8 +408,8 @@ class AgentRunTraceMiddlewareTest {
         AgentTraceRun run = newestRun();
         AgentTraceEvent started = startedEvent(run, AgentTraceEvent.PHASE_ACTING);
         AgentTraceEvent completed = completedEvent(run, started.seq());
-        assertTrue(started.title().startsWith("Skill 资源读取 · ops-skill"));
-        assertEquals("ops-skill", started.input().get("skillId"));
+        assertTrue(started.title().startsWith("Skill 资源读取 · ops-skill_control-plane"));
+        assertEquals("ops-skill_control-plane", started.input().get("skillId"));
         assertEquals("SKILL.md", started.input().get("skillPath"));
         assertEquals("LOADED", completed.output().get("skillResourceStatus"));
         assertEquals("ACTIVATED", completed.output().get("toolGroupActivationStatus"));

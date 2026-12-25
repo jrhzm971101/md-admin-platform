@@ -6,6 +6,7 @@ import com.md.agentplatform.model.chat.response.ToolApprovalDecisionResult;
 import com.md.agentplatform.model.chat.response.ToolApprovalDecisionView;
 import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import com.md.agentplatform.model.chat.model.ApprovalMode;
+import com.md.agentplatform.model.chat.request.ChatContentPart;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
@@ -201,8 +202,10 @@ public class ChatStreamService {
         return chatContent(
                 agentId,
                 List.of(TextBlock.builder().text(message).build()),
+                List.of(),
                 requestedSessionId,
-                requestedUserId);
+                requestedUserId,
+                false);
     }
 
     /** 多模态入口：文本、图片和文档已经转换为内容块。 */
@@ -211,7 +214,8 @@ public class ChatStreamService {
             List<ContentBlock> content,
             String requestedSessionId,
             String requestedUserId) {
-        return chatContent(agentId, content, requestedSessionId, requestedUserId, false);
+        return chatContent(
+                agentId, content, List.of(), requestedSessionId, requestedUserId, false);
     }
 
     /**
@@ -223,7 +227,21 @@ public class ChatStreamService {
             List<ContentBlock> content,
             String requestedSessionId,
             String requestedUserId) {
-        return chatContent(agentId, content, requestedSessionId, requestedUserId, true);
+        return chatContentDetached(
+                agentId, content, List.of(), requestedSessionId, requestedUserId);
+    }
+
+    /**
+     * 多模态后台执行入口；同时携带原始 parts 供用户消息归档保存附件元数据与 TOS 正文。
+     */
+    public Flux<ChatStreamEvent> chatContentDetached(
+            String agentId,
+            List<ContentBlock> content,
+            List<ChatContentPart> archiveParts,
+            String requestedSessionId,
+            String requestedUserId) {
+        return chatContent(
+                agentId, content, archiveParts, requestedSessionId, requestedUserId, true);
     }
 
     /** 页面聊天的纯文本后台执行入口。 */
@@ -235,6 +253,7 @@ public class ChatStreamService {
         return chatContentDetached(
                 agentId,
                 List.of(TextBlock.builder().text(message).build()),
+                List.of(),
                 requestedSessionId,
                 requestedUserId);
     }
@@ -242,6 +261,7 @@ public class ChatStreamService {
     private Flux<ChatStreamEvent> chatContent(
             String agentId,
             List<ContentBlock> content,
+            List<ChatContentPart> archiveParts,
             String requestedSessionId,
             String requestedUserId,
             boolean detached) {
@@ -259,8 +279,9 @@ public class ChatStreamService {
         List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).content(content).build());
         Flux<ChatStreamEvent> stream = detached
                 ? executeDetached(agentId, msgs, sessionId, userId,
-                        AgentTraceRun.SOURCE_CONSOLE, null, null)
-                : execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE);
+                        AgentTraceRun.SOURCE_CONSOLE, null, null, archiveParts)
+                : execute(agentId, msgs, sessionId, userId, AgentTraceRun.SOURCE_CONSOLE,
+                        null, false, null, archiveParts);
         ChatSessionTitleService titles = sessionTitles;
         if (titles == null) {
             return stream;
@@ -293,7 +314,7 @@ public class ChatStreamService {
         String resolvedUser = resolveUserId(userId);
         List<Msg> msgs = List.of(Msg.builder().role(MsgRole.USER).textContent(message).build());
         return execute(agentId, msgs, resolvedSession, resolvedUser,
-                AgentTraceRun.SOURCE_EVALUATION);
+                AgentTraceRun.SOURCE_EVALUATION, null, false, null, List.of());
     }
 
     /**
@@ -456,7 +477,8 @@ public class ChatStreamService {
                 pending.userId(),
                 AgentTraceRun.SOURCE_CONSOLE,
                 pending.turnId(),
-                observer);
+                observer,
+                List.of());
     }
 
     /**
@@ -558,6 +580,24 @@ public class ChatStreamService {
         }
     }
 
+    /**
+     * 一轮真正结束后，把该 run 仍处于 PENDING 的确认工单标记为 EXPIRED。
+     * 否则确认中心会长期留下已经不可能再恢复的死工单。
+     */
+    private void expirePendingConfirmations(String runId) {
+        if (confirmationStore == null || runId == null || runId.isBlank()) {
+            return;
+        }
+        try {
+            int expired = confirmationStore.expirePendingForRun(runId);
+            if (expired > 0) {
+                log.info("[Chat] 已关闭本轮遗留确认工单 run={} count={}", runId, expired);
+            }
+        } catch (RuntimeException error) {
+            log.warn("[Chat] 关闭遗留确认工单失败 run={} err={}", runId, error.toString());
+        }
+    }
+
     private ToolApprovalView toApprovalView(PendingConfirmation pending) {
         return new ToolApprovalView(
                 pending.confirmationId(),
@@ -626,7 +666,7 @@ public class ChatStreamService {
             String sessionId,
             String userId,
             String source) {
-        return execute(agentId, msgs, sessionId, userId, source, null, false, null);
+        return execute(agentId, msgs, sessionId, userId, source, null, false, null, List.of());
     }
 
     /**
@@ -639,7 +679,8 @@ public class ChatStreamService {
             String userId,
             String source,
             String inheritedTurnId) {
-        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId, false, null);
+        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId,
+                false, null, List.of());
     }
 
     /**
@@ -653,8 +694,10 @@ public class ChatStreamService {
             String userId,
             String source,
             String inheritedTurnId,
-            Consumer<ChatStreamEvent> observer) {
-        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId, true, observer);
+            Consumer<ChatStreamEvent> observer,
+            List<ChatContentPart> archiveParts) {
+        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId,
+                true, observer, archiveParts);
     }
 
     private Flux<ChatStreamEvent> execute(
@@ -665,7 +708,8 @@ public class ChatStreamService {
             String source,
             String inheritedTurnId,
             boolean detached,
-            Consumer<ChatStreamEvent> observer) {
+            Consumer<ChatStreamEvent> observer,
+            List<ChatContentPart> archiveParts) {
         return Flux.defer(() -> {
             long startedAt = System.currentTimeMillis();
             String runId = TraceRunIdGenerator.next();
@@ -702,7 +746,8 @@ public class ChatStreamService {
                         sessionId,
                         runId,
                         firstUser == null ? "" : firstUser.getTextContent(),
-                        firstUser == null ? null : firstUser.getId());
+                        firstUser == null ? null : firstUser.getId(),
+                        archiveParts == null ? List.of() : archiveParts);
             }
             if (runTraceMiddleware != null) {
                 var agent = agentManager.get(agentId);
@@ -775,6 +820,19 @@ public class ChatStreamService {
                             }
                             emitArtifacts(artifacts, runId, emittedArtifacts, out::add);
                         } else if (event instanceof RequireUserConfirmEvent confirm) {
+                            /*
+                             * 子 Agent 的确认事件会被 Harness 原样转发进父事件流。
+                             * 但 /confirm 只能恢复主 Agent 的 (agentId, sessionId)，
+                             * 无法把 ConfirmResult 送进子 Agent 自己的会话；如果把它
+                             * 当成主 Agent 的等待确认，就会出现：
+                             * 1) 弹出一个点了也无法恢复的确认框；
+                             * 2) 主 Agent 其实还在继续跑，整轮状态却被永久锁在 WAITING；
+                             * 3) 后续 AgentResultEvent 被 WAITING 分支过滤，最终回答丢失。
+                             * 子 Agent 的确认限制仍由父 Agent 作为工具失败感知并写入最终结论。
+                             */
+                            if (forwardedSubagent) {
+                                return Flux.empty();
+                            }
                             ApprovalMode approvalMode = approvalPolicyResolver == null
                                     ? ApprovalMode.SELF
                                     : approvalPolicyResolver.resolve(
@@ -806,9 +864,17 @@ public class ChatStreamService {
                                         result.getResult().getId(),
                                         "ASSISTANT");
                             }
-                            if (!forwardedSubagent
-                                    && !ChatStreamEvent.STATUS_WAITING.equals(status.get())
-                                    && result.getResult() != null) {
+                            if (!forwardedSubagent) {
+                                /*
+                                 * AgentResultEvent 代表主 Agent 这一轮已经真正产出终态。
+                                 * 即使此前收到过确认事件、状态一度是 WAITING，也不能据此
+                                 * 丢弃最终回答：框架在“等待确认后又继续跑完”的场景下依然
+                                 * 会发 AgentResultEvent，以结果为准收口才是唯一事实来源。
+                                 */
+                                status.set(ChatStreamEvent.STATUS_DONE);
+                                expirePendingConfirmations(runId);
+                            }
+                            if (!forwardedSubagent && result.getResult() != null) {
                                 String text = result.getResult().getTextContent();
                                 if (text != null && !text.isEmpty()) {
                                     if (archive != null
@@ -836,6 +902,7 @@ public class ChatStreamService {
                     .onErrorResume(err -> {
                         if (executionCancelled(runId)) {
                             status.set(ChatStreamEvent.STATUS_CANCELLED);
+                            expirePendingConfirmations(runId);
                             if (archive != null
                                     && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
                                 archive.finishTurn(turnId, runId, "CANCELLED");
@@ -845,6 +912,7 @@ public class ChatStreamService {
                             return Flux.empty();
                         }
                         status.set(ChatStreamEvent.STATUS_ERROR);
+                        expirePendingConfirmations(runId);
                         if (archive != null
                                 && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
                             archive.finishTurn(turnId, runId, "FAILED");

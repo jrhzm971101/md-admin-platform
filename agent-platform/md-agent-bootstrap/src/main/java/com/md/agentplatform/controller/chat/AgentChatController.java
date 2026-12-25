@@ -125,7 +125,7 @@ public class AgentChatController {
                     ? request.userId()
                     : authorization.actor(operator, request.userId());
             return Mono.just(ResponseEntity.ok(
-                    frames(agentId, content, request.sessionId(), effectiveUser)));
+                    frames(agentId, content, request.parts(), request.sessionId(), effectiveUser)));
         } catch (IllegalArgumentException e) {
             return Mono.just(error(HttpStatus.BAD_REQUEST, e.getMessage()));
         }
@@ -225,7 +225,17 @@ public class AgentChatController {
             List<ContentBlock> content,
             String sessionId,
             String userId) {
-        return withHeartbeat(chatStreamService.chatContentDetached(agentId, content, sessionId, userId));
+        return frames(agentId, content, List.of(), sessionId, userId);
+    }
+
+    Flux<ServerSentEvent<String>> frames(
+            String agentId,
+            List<ContentBlock> content,
+            List<com.md.agentplatform.model.chat.request.ChatContentPart> parts,
+            String sessionId,
+            String userId) {
+        return withHeartbeat(chatStreamService.chatContentDetached(
+                agentId, content, parts == null ? List.of() : parts, sessionId, userId));
     }
 
     Flux<ServerSentEvent<String>> confirmFrames(

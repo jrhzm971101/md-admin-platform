@@ -162,6 +162,14 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         mapper.markResumeFailed(confirmationId, clip(error, 2048), System.currentTimeMillis());
     }
 
+    @Override
+    public int expirePendingForRun(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return 0;
+        }
+        return mapper.expirePendingByRun(runId.trim());
+    }
+
     private AgentConfirmationEntity require(String confirmationId, String missingMessage) {
         if (confirmationId == null || confirmationId.isBlank()) {
             throw new IllegalArgumentException("confirmationId 不能为空");

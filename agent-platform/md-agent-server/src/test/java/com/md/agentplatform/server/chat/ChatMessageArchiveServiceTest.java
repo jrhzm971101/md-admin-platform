@@ -1,17 +1,25 @@
 package com.md.agentplatform.server.chat;
 
+import com.md.agentplatform.model.chat.request.ChatContentPart;
 import com.md.agentplatform.model.state.response.AgentStateViews;
 import com.md.agentplatform.server.state.AgentStateAdminService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatMessageArchiveServiceTest {
@@ -82,6 +90,56 @@ class ChatMessageArchiveServiceTest {
         List<AgentStateViews.Message> older =
                 archive.messages("a", "u", "s", 2, latest.get(0).messageId());
         assertEquals(List.of("一", "答一"), older.stream().map(AgentStateViews.Message::text).toList());
+    }
+
+    @Test
+    void 用户消息归档保存原始附件并在历史消息中恢复() {
+        ChatAttachmentArchiveService attachments = mock(ChatAttachmentArchiveService.class);
+        ReflectionTestUtils.setField(archive, "attachmentArchive", attachments);
+        ChatContentPart part = new ChatContentPart(
+                "doc-1", "DOCUMENT", null, "方案.md", "text/markdown", "IyByZXF1aXJlbWVudA==", 13L);
+
+        archive.beginTurn(
+                "turn-doc", "demo", "u1", "s1", "run-1", "看一下方案", "ctx-u", List.of(part));
+
+        String userMessageId = jdbc.queryForObject(
+                "SELECT message_id FROM md_chat_archive_message WHERE role='USER'", String.class);
+        verify(attachments).archiveUserParts(
+                eq(userMessageId), eq("u1"), eq("s1"), eq(List.of(part)));
+        when(attachments.byMessageIds(anyList())).thenReturn(Map.of(
+                userMessageId,
+                List.of(new AgentStateViews.Message.Attachment(
+                        "doc-1", "DOCUMENT", "方案.md", "text/markdown", 13,
+                        "https://tos.example/doc", 1_900_000_000_000L, true))));
+
+        AgentStateViews.Message message =
+                archive.messages("demo", "u1", "s1", 40, null).get(0);
+
+        assertEquals(1, message.attachments().size());
+        assertEquals("方案.md", message.attachments().get(0).name());
+        assertEquals("https://tos.example/doc", message.attachments().get(0).url());
+    }
+
+    @Test
+    void 旧会话迁移时把仍在状态中的附件一并转存() {
+        ChatAttachmentArchiveService attachments = mock(ChatAttachmentArchiveService.class);
+        ReflectionTestUtils.setField(archive, "attachmentArchive", attachments);
+        when(stateService.resolveTable("demo")).thenReturn(new AgentStateViews.ResolvedTable("demo_state"));
+        when(stateService.messages("demo_state", "u1:s-old", 500)).thenReturn(List.of(
+                new AgentStateViews.Message(
+                        "USER", "看一下方案", "", List.of(), "2026-12-25T01:00:00Z",
+                        "old-doc-message", "",
+                        List.of(new AgentStateViews.Message.Attachment(
+                                "doc-1", "DOCUMENT", "方案.md", "text/markdown", 13,
+                                "data:text/markdown;base64,IyByZXF1aXJlbWVudA==", null, true)))));
+
+        archive.beginTurn("turn-new", "demo", "u1", "s-old", "run-new", "继续", "new-u");
+
+        verify(attachments).archiveUserParts(
+                anyString(), eq("u1"), eq("s-old"),
+                argThat(parts -> parts.size() == 1
+                        && "方案.md".equals(parts.get(0).name())
+                        && "IyByZXF1aXJlbWVudA==".equals(parts.get(0).data())));
     }
 
     private static AgentStateViews.Message legacy(String role, String text, String id, String time) {

@@ -475,6 +475,32 @@ class AgentStateAdminServiceTest {
                 messages.stream().map(AgentStateViews.Message::text).toList());
     }
 
+    @Test
+    void 未压缩旧状态中的图片和文档块仍能回放为附件() throws Exception {
+        when(mapper.countTable("md_agent_state", "t")).thenReturn(1);
+        when(mapper.selectStateData("md_agent_state", "t", "u:s", "agent_state", 0))
+                .thenReturn("""
+                        {"context":[
+                          {"id":"m1","role":"USER","content":[
+                            {"type":"text","text":"看一下方案"},
+                            {"type":"image","source":{"media_type":"image/png","data":"aW1hZ2U="}},
+                            {"type":"document","id":"doc-1","name":"方案.md",
+                             "mime_type":"text/markdown","size_bytes":13,
+                             "source":{"media_type":"text/markdown","data":"IyByZXF1aXJlbWVudA=="}}
+                          ]}
+                        ]}
+                        """);
+
+        AgentStateViews.Message message = service.messages("t", "u:s", 200).get(0);
+
+        assertEquals(2, message.attachments().size());
+        assertEquals("IMAGE", message.attachments().get(0).type());
+        assertTrue(message.attachments().get(0).url().startsWith("data:image/png;base64,"));
+        assertEquals("方案.md", message.attachments().get(1).name());
+        assertEquals(13L, message.attachments().get(1).sizeBytes());
+        assertTrue(message.attachments().get(1).available());
+    }
+
     /** 只给最近 limit 条：一条跑了一年的定时任务会话有几千条消息，全给没有意义。 */
     @Test
     void 会话回放只取最近若干条() {

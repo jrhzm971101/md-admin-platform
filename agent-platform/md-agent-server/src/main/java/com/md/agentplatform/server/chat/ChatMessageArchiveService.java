@@ -1,7 +1,9 @@
 package com.md.agentplatform.server.chat;
 
+import com.md.agentplatform.model.chat.request.ChatContentPart;
 import com.md.agentplatform.model.state.response.AgentStateViews;
 import com.md.agentplatform.server.state.AgentStateAdminService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 用户可见对话的追加式归档。
@@ -30,6 +33,9 @@ public class ChatMessageArchiveService {
     private final JdbcTemplate jdbc;
     private final AgentStateAdminService stateService;
 
+    @Autowired(required = false)
+    private ChatAttachmentArchiveService attachmentArchive;
+
     public ChatMessageArchiveService(JdbcTemplate jdbc, AgentStateAdminService stateService) {
         this.jdbc = jdbc;
         this.stateService = stateService;
@@ -44,6 +50,19 @@ public class ChatMessageArchiveService {
             String runId,
             String userText,
             String contextMessageId) {
+        beginTurn(turnId, agentName, ownerId, sessionId, runId, userText, contextMessageId, List.of());
+    }
+
+    @Transactional
+    public void beginTurn(
+            String turnId,
+            String agentName,
+            String ownerId,
+            String sessionId,
+            String runId,
+            String userText,
+            String contextMessageId,
+            List<ChatContentPart> attachmentParts) {
         Integer exists = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM md_chat_archive_turn WHERE turn_id = ?",
                 Integer.class,
@@ -59,11 +78,15 @@ public class ChatMessageArchiveService {
                         + " first_run_id, latest_run_id, created_at_ms, updated_at_ms)"
                         + " VALUES (?, ?, ?, ?, 'RUNNING', ?, ?, ?, ?)",
                 turnId, agentName, owner(ownerId), sessionId, runId, runId, now, now);
+        String userMessageId = messageId("u:" + turnId);
         insertMessage(
-                messageId("u:" + turnId),
+                userMessageId,
                 turnId, agentName, ownerId, sessionId,
                 "USER", "USER_INPUT", userText == null ? "" : userText,
                 "TEXT", runId, contextMessageId, now);
+        if (attachmentArchive != null && attachmentParts != null && !attachmentParts.isEmpty()) {
+            attachmentArchive.archiveUserParts(userMessageId, ownerId, sessionId, attachmentParts);
+        }
     }
 
     /**
@@ -145,35 +168,47 @@ public class ChatMessageArchiveService {
             before = ids.get(0);
         }
 
-        List<AgentStateViews.Message> rows = before == null
+        List<RawMessage> rawRows = before == null
                 ? jdbc.query(
                         "SELECT message_id, turn_id, role, content, created_at_ms"
                                 + " FROM md_chat_archive_message"
                                 + " WHERE agent_name = ? AND owner_id = ? AND session_id = ?"
                                 + " ORDER BY archive_id DESC LIMIT " + cap,
-                        (rs, rowNum) -> messageView(rs),
+                        (rs, rowNum) -> rawMessage(rs),
                         agentName, owner, sessionId)
                 : jdbc.query(
                         "SELECT message_id, turn_id, role, content, created_at_ms"
                                 + " FROM md_chat_archive_message"
                                 + " WHERE agent_name = ? AND owner_id = ? AND session_id = ?"
                                 + " AND archive_id < ? ORDER BY archive_id DESC LIMIT " + cap,
-                        (rs, rowNum) -> messageView(rs),
+                        (rs, rowNum) -> rawMessage(rs),
                         agentName, owner, sessionId, before);
-        Collections.reverse(rows);
-        return rows;
+        Collections.reverse(rawRows);
+        Map<String, List<AgentStateViews.Message.Attachment>> attachments =
+                attachmentArchive == null
+                        ? Map.of()
+                        : attachmentArchive.byMessageIds(
+                                rawRows.stream().map(RawMessage::messageId).toList());
+        return rawRows.stream()
+                .map(row -> new AgentStateViews.Message(
+                        row.role(),
+                        row.content(),
+                        "",
+                        List.of(),
+                        Instant.ofEpochMilli(row.createdAtMs()).toString(),
+                        row.messageId(),
+                        row.turnId(),
+                        attachments.getOrDefault(row.messageId(), List.of())))
+                .toList();
     }
 
-    private AgentStateViews.Message messageView(java.sql.ResultSet rs) throws java.sql.SQLException {
-        long createdAt = rs.getLong("created_at_ms");
-        return new AgentStateViews.Message(
+    private RawMessage rawMessage(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new RawMessage(
+                rs.getString("message_id"),
+                rs.getString("turn_id"),
                 rs.getString("role"),
                 rs.getString("content"),
-                "",
-                List.of(),
-                Instant.ofEpochMilli(createdAt).toString(),
-                rs.getString("message_id"),
-                rs.getString("turn_id"));
+                rs.getLong("created_at_ms"));
     }
 
     /**
@@ -208,7 +243,10 @@ public class ChatMessageArchiveService {
                 if (!"USER".equals(role) && !"ASSISTANT".equals(role)) {
                     continue;
                 }
-                if (message.text() == null || message.text().isBlank()) {
+                boolean hasText = message.text() != null && !message.text().isBlank();
+                boolean hasAttachments = message.attachments() != null
+                        && !message.attachments().isEmpty();
+                if (!hasText && !hasAttachments) {
                     continue;
                 }
                 long created = parseTimestamp(message.timestamp());
@@ -225,6 +263,24 @@ public class ChatMessageArchiveService {
                         agentName, owner(ownerId), sessionId, role, kind,
                         message.text(), "USER".equals(role) ? "TEXT" : "MARKDOWN",
                         message.messageId(), created);
+                if (attachmentArchive != null && hasAttachments) {
+                    List<ChatContentPart> attachments = message.attachments().stream()
+                            .filter(java.util.Objects::nonNull)
+                            .filter(item -> item.url() != null && item.url().startsWith("data:"))
+                            .map(item -> new ChatContentPart(
+                                    item.id(),
+                                    item.type(),
+                                    null,
+                                    item.name(),
+                                    item.mimeType(),
+                                    dataUrlPayload(item.url()),
+                                    item.sizeBytes()))
+                            .toList();
+                    if (!attachments.isEmpty()) {
+                        attachmentArchive.archiveUserParts(
+                                id, ownerId, sessionId, attachments);
+                    }
+                }
             }
         } catch (RuntimeException error) {
             log.warn("[ChatArchive] 旧会话可见消息迁移失败 agent={} session={} err={}",
@@ -285,5 +341,18 @@ public class ChatMessageArchiveService {
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String dataUrlPayload(String value) {
+        int comma = value == null ? -1 : value.indexOf(',');
+        return comma >= 0 ? value.substring(comma + 1) : "";
+    }
+
+    private record RawMessage(
+            String messageId,
+            String turnId,
+            String role,
+            String content,
+            long createdAtMs) {
     }
 }
