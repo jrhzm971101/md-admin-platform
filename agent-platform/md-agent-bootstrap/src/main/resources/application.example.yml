@@ -263,14 +263,32 @@ agent-platform:
     idle-cleanup-interval-ms: ${SANDBOX_IDLE_CLEANUP_INTERVAL_MS:60000}
     max-lifetime: ${SANDBOX_MAX_LIFETIME:24h}
     snapshot:
-      exclude-paths:
+      allowed-paths:
         - code/
+        - skills/
+        - memory/
+        - MEMORY.md
+        - .md-platform/
+        - plans/
+        - tasks/
+      exclude-paths:
         - node_modules/
+        - .git/
         - target/
         - dist/
         - build/
+        - out/
         - .gradle/
         - .cache/
+        - .venv/
+        - venv/
+        - __pycache__/
+        - logs/
+        - log/
+        - tmp/
+        - temp/
+        - .skills-cache/
+      max-hydrate-bytes: ${SANDBOX_SNAPSHOT_MAX_HYDRATE_BYTES:134217728}
       tos:
         region: ${TOS_REGION:cn-beijing}
         endpoint: ${TOS_ENDPOINT:tos-cn-beijing.volces.com}

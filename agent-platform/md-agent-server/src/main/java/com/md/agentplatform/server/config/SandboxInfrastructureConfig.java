@@ -3,6 +3,7 @@ package com.md.agentplatform.server.config;
 import com.md.agentplatform.server.sandbox.MysqlSandboxExecutionGuard;
 import com.md.agentplatform.server.sandbox.SandboxIdleCleanupJob;
 import com.md.agentplatform.server.sandbox.SessionReusableKubernetesSandboxClient;
+import com.md.agentplatform.server.sandbox.SnapshotFilterPolicy;
 import com.md.agentplatform.server.sandbox.TosRemoteSnapshotClient;
 import com.volcengine.tos.TOSV2;
 import com.volcengine.tos.TOSV2ClientBuilder;
@@ -67,13 +68,14 @@ public class SandboxInfrastructureConfig {
     @Bean("agentSandboxSnapshotSpec")
     public SandboxSnapshotSpec agentSandboxSnapshotSpec(
             SandboxProperties properties,
+            SnapshotFilterPolicy snapshotFilterPolicy,
             @Qualifier("agentSandboxTosClient") TOSV2 tosClient) {
         SandboxProperties.Tos tos = properties.getSnapshot().getTos();
         return new RemoteSnapshotSpec(new TosRemoteSnapshotClient(
                 tosClient,
                 tos.getBucket(),
                 tos.getPrefix(),
-                properties.getSnapshot().getExcludePaths()));
+                snapshotFilterPolicy));
     }
 
     @Bean("agentSandboxExecutionGuard")

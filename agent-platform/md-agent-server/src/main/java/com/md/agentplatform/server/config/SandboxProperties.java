@@ -61,19 +61,55 @@ public class SandboxProperties {
         private Tos tos = new Tos();
 
         /**
+         * 允许进入沙箱的快照路径白名单；按工作区相对路径匹配，空列表表示不限制。
+         *
+         * <p>每次快照上传/恢复都会从当前 Environment 读取该配置，Nacos 修改后下一次
+         * 快照操作生效，无需重启。目录规则以 {@code /} 结尾；也支持 Java glob。
+         * 这是恢复时的第一道范围限制，不在白名单内的历史快照内容不会进入沙箱。
+         */
+        private List<String> allowedPaths = List.of(
+                "code/",
+                "skills/",
+                "memory/",
+                "MEMORY.md",
+                ".md-platform/",
+                "plans/",
+                "tasks/");
+
+        /**
          * 会话快照排除路径；按工作区相对路径匹配。
          *
          * <p>受管配置（AGENTS.md、tools.json、subagents、knowledge、
          * .workspace-config-revision）始终排除，不依赖本列表。
          * 目录规则以 {@code /} 结尾；也支持 Java glob，例如 {@code code/**}。
+         * 应用顺序：先 allowedPaths 再 excludePaths；目录规则按路径段匹配任意层级。
+         * 默认排除 Git 对象库和构建/依赖目录，避免一个会话快照把整个代码仓库和缓存塞进内存。
          */
         private List<String> excludePaths = List.of(
                 "node_modules/",
+                ".git/",
                 "target/",
                 "dist/",
                 "build/",
+                "out/",
                 ".gradle/",
-                ".cache/");
+                ".cache/",
+                ".venv/",
+                "venv/",
+                "__pycache__/",
+                "logs/",
+                "log/",
+                "tmp/",
+                "temp/",
+                ".skills-cache/");
+
+        /**
+         * 恢复时允许读入 JVM 堆的快照上限（过滤后的 tar 字节数）；{@code <= 0} 表示不限制。
+         *
+         * <p>框架 {@code KubernetesSandbox.doHydrateWorkspace()} 会一次性 readAllBytes，
+         * 因此必须在下载过滤阶段主动截断，超限时给出明确错误而不是让整个服务 OOM。
+         */
+        private long maxHydrateBytes = 128L * 1024 * 1024;
     }
 
     @Setter

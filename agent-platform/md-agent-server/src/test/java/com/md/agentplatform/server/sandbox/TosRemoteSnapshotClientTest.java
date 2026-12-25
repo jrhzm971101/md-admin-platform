@@ -8,11 +8,13 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 class TosRemoteSnapshotClientTest {
@@ -120,6 +122,80 @@ class TosRemoteSnapshotClientTest {
                 "./memory/2026-12-09.md", List.of("code/**/target/**"))).isFalse();
         assertThat(TosRemoteSnapshotClient.matchesExcludePath(
                 "./code/lms/lms-core/target/classes/A.class", List.of("target/"))).isTrue();
+    }
+
+    @Test
+    void allowedPathsStrictlyLimitWhatEntersSandbox() throws Exception {
+        byte[] source = archive(
+                "./code/app/Main.java", "class Main {}",
+                "./code/app/.git/config", "[core]",
+                "./code/app/target/classes/Main.class", "binary",
+                "./skills/demo/SKILL.md", "skill",
+                "./memory/2026-12-25.md", "memory",
+                "./MEMORY.md", "summary",
+                "./.md-platform/code-review/baseline.json", "{}",
+                "./secrets.txt", "not allowed",
+                "./random/huge.bin", "not allowed");
+        SnapshotFilterPolicy.Policy policy = new SnapshotFilterPolicy.Policy(
+                List.of("code/", "skills/", "memory/", "MEMORY.md", ".md-platform/"),
+                List.of("target/", ".git/"),
+                0L);
+
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        TosRemoteSnapshotClient.normalizeSnapshotArchive(
+                new ByteArrayInputStream(source), output, policy, false);
+
+        List<String> names = new ArrayList<>();
+        try (TarArchiveInputStream tar = new TarArchiveInputStream(
+                new ByteArrayInputStream(output.toByteArray()))) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextTarEntry()) != null) {
+                names.add(entry.getName());
+            }
+        }
+        assertThat(names).containsExactlyInAnyOrder(
+                "./code/app/Main.java",
+                "./skills/demo/SKILL.md",
+                "./memory/2026-12-25.md",
+                "./MEMORY.md",
+                "./.md-platform/code-review/baseline.json");
+    }
+
+    @Test
+    void maxHydrateBytesRejectsOversizedSnapshotBeforeItEntersHeap() throws Exception {
+        byte[] source = archive(
+                "./code/app/big.txt", "x".repeat(4096));
+        SnapshotFilterPolicy.Policy policy = new SnapshotFilterPolicy.Policy(
+                List.of("code/"), List.of(), 256L);
+
+        assertThatThrownBy(() -> TosRemoteSnapshotClient.normalizeSnapshotArchive(
+                new ByteArrayInputStream(source), new ByteArrayOutputStream(), policy, true))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("max-hydrate-bytes");
+    }
+
+    @Test
+    void unsafeTraversalEntriesAreDropped() throws Exception {
+        byte[] source = archive(
+                "./code/app/A.java", "class A {}",
+                "../etc/passwd", "bad",
+                "/tmp/escape", "bad");
+        SnapshotFilterPolicy.Policy policy = new SnapshotFilterPolicy.Policy(
+                List.of("code/"), List.of(), 0L);
+
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        TosRemoteSnapshotClient.normalizeSnapshotArchive(
+                new ByteArrayInputStream(source), output, policy, false);
+
+        List<String> names = new ArrayList<>();
+        try (TarArchiveInputStream tar = new TarArchiveInputStream(
+                new ByteArrayInputStream(output.toByteArray()))) {
+            TarArchiveEntry entry;
+            while ((entry = tar.getNextTarEntry()) != null) {
+                names.add(entry.getName());
+            }
+        }
+        assertThat(names).containsExactly("./code/app/A.java");
     }
 
     private static byte[] archive(String... namesAndBodies) throws Exception {
