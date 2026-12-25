@@ -72,7 +72,7 @@ public class AgentReasoningTraceMiddleware implements MiddlewareBase {
             stageInput.put("syntheticReminders", reminders);
         }
         Map<String, Object> metadata = TraceEventMetadata.stage(
-                agent.getName(), sessionId, null, null, true);
+                agent.getName(), sessionId, null, null, false);
         long start = System.currentTimeMillis();
         int stageSeq = runtime.traceRegistry().beginStage(
                 state == null ? null : state.traceRun,

@@ -13,6 +13,7 @@ import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.ActingInput;
 import io.agentscope.core.middleware.AgentInput;
+import io.agentscope.core.middleware.ReasoningInput;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
@@ -27,6 +28,28 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class AgentRunTraceSummaryModeTest {
+
+    @Test
+    void modelStepsAreNotKeyNodesByDefault() {
+        AgentTraceRegistry registry = new AgentTraceRegistry();
+        TraceMiddlewareHarness middleware =
+                new TraceMiddlewareHarness(registry, new PlatformRuntimeProperties());
+        Agent agent = mock(Agent.class);
+        when(agent.getName()).thenReturn("t_agent");
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("s-key").userId("u1").build();
+
+        middleware.onAgent(agent, ctx, new AgentInput(List.of()), input ->
+                        middleware.onReasoning(
+                                agent, ctx, new ReasoningInput(List.of(), List.of(), null),
+                                ignored -> Flux.empty()))
+                .blockLast();
+
+        AgentTraceEvent reasoning = registry.recent(1).get(0).getEvents().stream()
+                .filter(event -> AgentTraceEvent.PHASE_REASONING.equals(event.phase()))
+                .filter(event -> !event.isTerminal())
+                .findFirst().orElseThrow();
+        assertFalse((Boolean) reasoning.metadata().get("key"));
+    }
 
     @Test
     void summaryModeStillPersistsEveryToolAsASemanticEvent() {
