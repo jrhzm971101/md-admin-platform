@@ -48,6 +48,20 @@ public interface ToolUsageMapper extends BaseMapper<ToolCallFactEntity> {
             @Param("toMs") long toMs,
             @Param("agentName") String agentName);
 
+    /**
+     * 一次 run 的真实工具调用计数。子 Agent 的普通工具在 SUMMARY 轨迹模式下会被折叠，
+     * 运行中还没有根收口汇总节点；事实表按调用即落，用来给链路页实时补全子 Agent 工具数。
+     * SUBAGENT 派发本身是树上的子 Agent 节点，不计入“工具调用”。
+     */
+    @Select("SELECT agent_name AS agentName, tool_name AS toolName, COUNT(*) AS calls"
+            + " FROM md_tool_call_fact"
+            + " WHERE run_id = #{runId}"
+            + " AND tool_name IS NOT NULL"
+            + " AND tool_category &lt;&gt; 'SUBAGENT'"
+            + " GROUP BY agent_name, tool_name"
+            + " ORDER BY agent_name ASC, calls DESC, tool_name ASC")
+    List<AnalyticsRows.RunToolRow> runToolCounts(@Param("runId") String runId);
+
     @Delete("DELETE FROM md_tool_call_fact WHERE occurred_at_ms < #{beforeMs}")
     int deleteBefore(@Param("beforeMs") long beforeMs);
 }

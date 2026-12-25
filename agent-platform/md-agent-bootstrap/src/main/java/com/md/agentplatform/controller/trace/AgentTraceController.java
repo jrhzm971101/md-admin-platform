@@ -14,6 +14,8 @@ import com.md.agentplatform.model.trace.response.TraceRunInfo;
 import com.md.agentplatform.model.trace.response.TraceRunSummary;
 import com.md.agentplatform.model.common.response.PageResult;
 import com.md.agentplatform.server.common.PageQuery;
+import com.md.agentplatform.server.analytics.AnalyticsRows;
+import com.md.agentplatform.server.analytics.mapper.ToolUsageMapper;
 import com.md.agentplatform.server.trace.stream.TraceEventStream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,6 +36,7 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -91,6 +94,10 @@ public class AgentTraceController {
     private final ObjectMapper objectMapper;
     /** 心跳间隔（毫秒）。 */
     private final long heartbeatMs;
+
+    /** 可选依赖：旧控制器单测直接 new 时不强制构造事实表 Mapper。 */
+    @Autowired(required = false)
+    private ToolUsageMapper toolUsageMapper;
 
     @Autowired
     public AgentTraceController(AgentTraceRegistry traceRegistry, TraceEventStream eventStream,
@@ -171,6 +178,29 @@ public class AgentTraceController {
             from = Math.max(0, to - size);
         }
         return ResponseEntity.ok(new TraceEventPage(List.copyOf(all.subList(from, to)), from > 0));
+    }
+
+    /**
+     * 单次 run 的真实工具调用分布（按 Agent / 工具聚合）。
+     *
+     * <p>SUMMARY 轨迹模式只把关键工具和失败工具写成单独节点，普通工具在 run 收口时才
+     * 落一条折叠汇总；运行中的 run 以及旧历史 run 的子 Agent 摘要单靠轨迹事件会看到 0 次工具。
+     * 这里从调用事实表直接读真实计数，前端同时用于运行中实时刷新和历史补齐。
+     */
+    @GetMapping("/{runId}/tool-stats")
+    public Map<String, Map<String, Integer>> toolStats(@PathVariable("runId") String runId) {
+        Map<String, Map<String, Integer>> grouped = new LinkedHashMap<>();
+        if (toolUsageMapper == null || runId == null || runId.isBlank()) {
+            return grouped;
+        }
+        for (AnalyticsRows.RunToolRow row : toolUsageMapper.runToolCounts(runId.trim())) {
+            if (row == null || row.getAgentName() == null || row.getToolName() == null) {
+                continue;
+            }
+            grouped.computeIfAbsent(row.getAgentName().trim(), ignored -> new LinkedHashMap<>())
+                    .merge(row.getToolName().trim(), (int) Math.max(0, row.getCalls()), Integer::sum);
+        }
+        return grouped;
     }
 
     /**
