@@ -6,6 +6,7 @@ import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
 import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentControlEventTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.BusinessErrorGuardMiddleware;
 import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
@@ -139,6 +140,10 @@ public class ConfigurableAgentBuilder {
      */
     @Autowired
     private AgentRunTraceMiddleware runTraceMiddleware;
+
+    /** 框架确认/控制事件的独立采集中间件；与主 trace 中间件共享 RunState。 */
+    @Autowired(required = false)
+    private AgentControlEventTraceMiddleware controlEventTraceMiddleware;
 
     /** AgentScope 官方标准 OTel Span 中间件；SDK/Exporter 由 Spring 统一持有。 */
     @Autowired(required = false)
@@ -590,6 +595,9 @@ public class ConfigurableAgentBuilder {
      */
     private void applyTrace(ReActAgent.Builder builder) {
         builder.middleware(runTraceMiddleware);
+        if (controlEventTraceMiddleware != null) {
+            builder.middleware(controlEventTraceMiddleware);
+        }
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);
         }
@@ -597,6 +605,9 @@ public class ConfigurableAgentBuilder {
 
     private void applyTrace(HarnessAgent.Builder builder) {
         builder.middleware(runTraceMiddleware);
+        if (controlEventTraceMiddleware != null) {
+            builder.middleware(controlEventTraceMiddleware);
+        }
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);
         }
@@ -604,6 +615,9 @@ public class ConfigurableAgentBuilder {
 
     private void applyTrace(HarnessAgent.Builder builder, AgentDefinition def) {
         builder.middleware(runTraceMiddleware);
+        if (controlEventTraceMiddleware != null) {
+            builder.middleware(controlEventTraceMiddleware);
+        }
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);
         }

@@ -125,7 +125,7 @@ import java.util.UUID;
 public class AgentRunTraceMiddleware implements MiddlewareBase {
 
     /** per-run 状态在 RuntimeContext 里的 key。 */
-    private static final String RUN_STATE_KEY = "md.trace.runState";
+    static final String RUN_STATE_KEY = "md.trace.runState";
 
     // 阶段名的词表定义在 AgentTraceEvent 上 —— 写入方 / 成树方 / 测试共用同一份，
     // 这里直接用短名引用，避免同一个字符串在项目里出现两遍。
@@ -333,304 +333,6 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         agentSkillGroups.put(agentName, groups == null ? List.of() : List.copyOf(groups));
     }
 
-    /**
-     * 单次 run 的可变累加器。
-     *
-     * <p>为什么不能放实例字段：middleware 实例会被复制给子 agent 复用，多个 run 会同时跑，
-     * 写实例字段必然串数据。只有挂在 RuntimeContext 上才天然隔离。
-     */
-    private static final class RunState {
-        /**
-         * Registry 侧的 run 对象。
-         *
-         * <p>runId 不再由本类自己生成 —— 旧实现两边各生成一个 UUID，
-         * 两个号对不上。现在统一由 Registry 分配，调用方想预先知道 id 只能找它拿。
-         */
-        private final AgentTraceRun traceRun;
-        /**
-         * 异步子 Agent 被提升为独立 run 后，框架上下文里仍带着派发它的父 runId。
-         * 页面进度桥按这个父 runId 转发；普通同树子 Agent 为 null。
-         */
-        private final String progressParentRunId;
-        private final long startedAt = System.currentTimeMillis();
-        /**
-         * agent 名 → 这个 agent 已经跑过的 ReAct 迭代轮次（取号即自增，从 1 开始）。
-         *
-         * <p>为什么按 agent 名分桶，而不是整轮 run 共用一个计数器：子 agent 与父 agent 共用同一个
-         * RunState，而一批子 agent 是<b>并发</b>进入 onReasoning 的，共用计数器必然互相抢号。
-         * 现场表现是标题变成"第 20 / 24 / 22 / 25 / 23 轮推理 · workwx_doc_agent"这种乱序轮次
-         * （2026-09-23 真库 run mub3rqvg-esxkhw 的 9 个并发子 agent 上实测到）。分桶之后每个 agent
-         * 的轮次各自从 1 开始、互不打扰，标题里的轮次才可信。
-         *
-         * <p>与 {@link #modelCallFolds} 一样只依赖"agent 名"这一确定性输入；同一个 agent 的多轮推理
-         * 是串行的（ReAct 循环），所以同一个桶的 +1 不会并发。
-         */
-        private final Map<String, AtomicInteger> iterationsByAgent = new ConcurrentHashMap<>();
-        /** 整个 run 累计的 token，由 onModelCall 逐次累加。 */
-        private final AtomicLong inputTokens = new AtomicLong();
-        private final AtomicLong outputTokens = new AtomicLong();
-        private final AtomicLong cachedTokens = new AtomicLong();
-        /**
-         * agent 名 → 模型调用折叠区。MODEL_CALL 不产生事件，它的模型名与用量攒在这里，
-         * 等所属的 REASONING 收口时一并带走。
-         *
-         * <p>为什么按 agent 名分桶：子 agent 与父 agent 共用同一个 RunState，不隔离就会把
-         * 子 agent 的模型用量算到父的推理节点上。同一 agent 的多轮推理是串行的（ReAct 循环），
-         * 每轮收口时取走并清零，所以不会跨轮串数据。
-         */
-        private final Map<String, ModelCallFold> modelCallFolds = new ConcurrentHashMap<>();
-
-        /** 一次 run 内每个 agent 的 Skill/MCP“已加载”事实只记一次。 */
-        private final java.util.Set<String> resourceOwners = ConcurrentHashMap.newKeySet();
-
-        /** 各类事件出现次数，收尾时随 run 的 output 一起落进 Registry。 */
-        private final Map<String, Integer> eventCounts = new ConcurrentHashMap<>();
-
-        /** SUMMARY 模式：普通工具只累计次数，run 收口时写一条折叠统计节点。 */
-        private final Map<String, AtomicInteger> foldedToolCounts = new ConcurrentHashMap<>();
-        private final AtomicLong foldedToolFirstAtMs = new AtomicLong(Long.MAX_VALUE);
-        private final AtomicLong foldedToolLastAtMs = new AtomicLong();
-
-        /**
-         * 子会话 id → 后台任务号。
-         *
-         * <p>为什么需要它：异步子 agent（{@code agent_spawn timeout_seconds=0}）会在父 run 收口
-         * 之后才开跑，那时中间件只能给它新开一条 run；「这条 run 是哪个 task 跑起来的」这个信息
-         * 只有父侧的派发结果里有，而父侧解析到它的时刻与子侧开 run 的时刻没有先后保证 ——
-         * 所以先落在<b>父子共享的 RunState</b> 上（子 agent 的 RuntimeContext 是从父复制来的，
-         * 里面引用的就是这个对象），开 run 时能读到就用，读不到就留 null。
-         *
-         * <p>它不需要持久化：只是"开 run 那一刻能不能顺手把 task_id 填上"的尽力而为。
-         * 填不上不影响任何业务，父侧派发节点上的 task_id 照常能看。
-         */
-        private final Map<String, String> asyncTasksByChildSession = new ConcurrentHashMap<>();
-
-        /** 记下"这次派发出去的子会话属于哪个后台任务"。 */
-        void rememberAsyncTask(String childSessionId, String taskId) {
-            if (childSessionId != null && !childSessionId.isBlank() && taskId != null && !taskId.isBlank()) {
-                asyncTasksByChildSession.put(childSessionId, taskId);
-            }
-        }
-
-        /** 取某个子会话对应的后台任务号；没有记录时返回 null。 */
-        String asyncTaskOf(String childSessionId) {
-            return childSessionId == null ? null : asyncTasksByChildSession.get(childSessionId);
-        }
-        /**
-         * 是否已经收口 —— 收口只允许一次。
-         *
-         * <p>doFinally 在 onComplete / onError / cancel 下都会触发；除此之外，
-         * 子 agent 的 doFinally 也会走到同一个 RunState。没有这道闸，
-         * run 的结束时间会被后到的信号覆盖掉。
-         *
-         * <p>它同时被 onAgent 用来判断"ctx 上这个 RunState 是不是已经跑完了"，
-         * 从而决定本次调用该复用还是新开一个 run。
-         */
-        private final AtomicBoolean finished = new AtomicBoolean();
-
-        RunState(AgentTraceRun traceRun, String progressParentRunId) {
-            this.traceRun = traceRun;
-            this.progressParentRunId = progressParentRunId;
-        }
-
-        boolean isSubagentForProgress(Agent agent) {
-            return progressParentRunId != null || !isRootAgent(agent);
-        }
-
-        String progressRunId() {
-            return progressParentRunId != null
-                    ? progressParentRunId
-                    : traceRun == null ? null : traceRun.getRunId();
-        }
-
-        /**
-         * 这个 agent 是不是本 run 的<b>根 agent</b>（名字与建 run 时记下的那个一致）。
-         *
-         * <p>用来决定谁能写 <b>run 级属性</b>（目前只有系统提示词那一步）。
-         *
-         * <p>为什么不用"是不是它建的 run"来判：子 agent 与父 agent 共用<b>同一个</b> RunState，
-         * 那个标志对子 agent 同样成立 —— 第一版就是拿它当判据，结果子 agent 照样覆盖了父的提示词
-         * （被 {@code childAgentSystemPromptDoesNotOverwriteTheRunPrompt} 当场抓出来）。
-         * 名字是这条链上<b>唯一</b>能把根与子区分开的确定性输入。
-         */
-        boolean isRootAgent(Agent agent) {
-            if (traceRun == null || agent == null) {
-                return false;
-            }
-            String rootName = traceRun.getAgentName();
-            return rootName != null && rootName.equals(agent.getName());
-        }
-
-        /**
-         * 取某个 agent 的下一轮 ReAct 迭代号（从 1 开始，取用即自增）。
-         *
-         * <p>拿不到 agent 名时返回 -1：调用方据此把标题写成"第 -1 轮推理"，让人一眼看出是异常数据，
-         * 而不是伪装成一个看起来合法的轮次。
-         */
-        int nextIteration(String agentName) {
-            if (agentName == null || agentName.isBlank()) {
-                return -1;
-            }
-            return iterationsByAgent.computeIfAbsent(agentName, key -> new AtomicInteger())
-                    .incrementAndGet();
-        }
-
-        int currentIteration(String agentName) {
-            if (agentName == null || agentName.isBlank()) {
-                return 0;
-            }
-            AtomicInteger counter = iterationsByAgent.get(agentName);
-            return counter == null ? 0 : counter.get();
-        }
-
-        /**
-         * 整轮 run 的推理轮次总数（各 agent 分桶之和）。
-         *
-         * <p>语义是"这轮 run 一共做了多少次推理"：父 agent 的 ReAct 轮次 + 每个子 agent 各自跑掉的
-         * 轮次。旧实现整轮共用一个计数器，这个数同样被并发抢号污染过（而且求和天然容忍并发），
-         * 所以改成各桶相加。
-         */
-        int totalIterations() {
-            int total = 0;
-            for (AtomicInteger counter : iterationsByAgent.values()) {
-                total += counter.get();
-            }
-            return total;
-        }
-
-        /** 取（必要时创建）某个 agent 的模型调用折叠区。 */
-        ModelCallFold foldFor(String agentName) {
-            return modelCallFolds.computeIfAbsent(agentName, key -> new ModelCallFold());
-        }
-
-        void recordFoldedTool(String agentName, String toolName, long atMs) {
-            String agent = agentName == null || agentName.isBlank() ? "unknown" : agentName;
-            String tool = toolName == null || toolName.isBlank() ? "unknown" : toolName;
-            foldedToolCounts.computeIfAbsent(agent + " · " + tool, key -> new AtomicInteger())
-                    .incrementAndGet();
-            foldedToolFirstAtMs.accumulateAndGet(atMs, Math::min);
-            foldedToolLastAtMs.accumulateAndGet(atMs, Math::max);
-        }
-
-        /**
-         * 在根 run 完成前写入折叠统计节点。时间取最后一个普通工具完成的时刻、耗时为 0，
-         * 避免这个覆盖整轮时间的汇总节点在成树时把其它阶段错误收编成自己的子节点。
-         */
-        void flushFoldedTools(AgentTraceRegistry registry) {
-            if (registry == null || traceRun == null || foldedToolCounts.isEmpty()) {
-                return;
-            }
-            Map<String, Integer> tools = new LinkedHashMap<>();
-            int total = 0;
-            for (Map.Entry<String, AtomicInteger> entry : foldedToolCounts.entrySet()) {
-                int count = entry.getValue().get();
-                if (count <= 0) {
-                    continue;
-                }
-                tools.put(entry.getKey(), count);
-                total += count;
-            }
-            if (total <= 0) {
-                return;
-            }
-            long firstAt = foldedToolFirstAtMs.get();
-            long lastAt = foldedToolLastAtMs.get();
-            if (lastAt <= 0) {
-                lastAt = System.currentTimeMillis();
-            }
-            Map<String, Object> input = new LinkedHashMap<>();
-            input.put("toolCount", total);
-            input.put("tools", tools);
-            input.put("folded", true);
-            int seq = registry.beginStage(
-                    traceRun, PHASE_ACTING, "常规工具调用汇总 · " + total + " 项",
-                    lastAt, input);
-            if (seq <= 0) {
-                return;
-            }
-            Map<String, Object> output = new LinkedHashMap<>();
-            output.put("toolCount", total);
-            output.put("tools", tools);
-            output.put("folded", true);
-            if (firstAt != Long.MAX_VALUE && lastAt >= firstAt) {
-                output.put("spanMs", lastAt - firstAt);
-            }
-            registry.endStage(traceRun, seq, 0, output, null);
-        }
-
-        /**
-         * 取走某个 agent 的折叠内容并清零；没有可折叠的东西时返回 null。
-         *
-         * <p>"取走 + 清零"而不是"读快照"：下一轮推理不该看到上一轮的用量。
-         */
-        ModelCallFold claimFold(String agentName) {
-            return modelCallFolds.computeIfAbsent(agentName, key -> new ModelCallFold()).drain();
-        }
-    }
-
-    /**
-     * 单个 agent 的模型调用折叠区 —— 把 MODEL_CALL 的信息攒起来，交给所属的 REASONING。
-     *
-     * <p>为什么需要它：MODEL_CALL 在页面上不是一个独立节点（语义是"这一轮推理里的一次模型请求"），
-     * 所以它不产生事件；但模型名与 token 用量是推理节点要展示的（标题旁的小字、用量徽标），
-     * 只能由推理阶段在收口时带上。
-     *
-     * <p>为什么不用 ThreadLocal 或调用栈传递：本 middleware 的 stage 方法何时被调用、在哪个线程被调用，
-     * 取决于框架对中间件链的组装方式（onReasoning 返回的 Flux 可能晚于方法体、在另一个线程上才真正
-     * 触发下游）。依赖调用栈的时序假设很脆弱；而按 agent 名分桶只依赖"名字"这一确定性输入，
-     * 失效方式是退化（拿不到用量）而不是串数据。
-     */
-    private static final class ModelCallFold {
-        private final AtomicReference<String> model = new AtomicReference<>();
-        private final AtomicLong inputTokens = new AtomicLong();
-        private final AtomicLong outputTokens = new AtomicLong();
-        private final AtomicLong cachedTokens = new AtomicLong();
-
-        void record(String modelName, ChatUsage usage) {
-            if (modelName != null && !modelName.isBlank()) {
-                model.set(modelName);
-            }
-            if (usage != null) {
-                inputTokens.addAndGet(usage.getInputTokens());
-                outputTokens.addAndGet(usage.getOutputTokens());
-                cachedTokens.addAndGet(usage.getCachedTokens());
-            }
-        }
-
-        /** 取走当前累加值并清零；一无所获时返回 null（表示这轮没有模型调用可折叠）。 */
-        ModelCallFold drain() {
-            String takenModel = model.getAndSet(null);
-            long in = inputTokens.getAndSet(0L);
-            long out = outputTokens.getAndSet(0L);
-            long cached = cachedTokens.getAndSet(0L);
-            if (takenModel == null && in == 0 && out == 0 && cached == 0) {
-                return null;
-            }
-            ModelCallFold snapshot = new ModelCallFold();
-            snapshot.model.set(takenModel);
-            snapshot.inputTokens.set(in);
-            snapshot.outputTokens.set(out);
-            snapshot.cachedTokens.set(cached);
-            return snapshot;
-        }
-
-        String model() {
-            return model.get();
-        }
-
-        long inputTokens() {
-            return inputTokens.get();
-        }
-
-        long outputTokens() {
-            return outputTokens.get();
-        }
-
-        long cachedTokens() {
-            return cachedTokens.get();
-        }
-    }
-
     // ==================================================================================
     // ① onAgent —— 整轮 run 的入口与出口，链上最外层（看到的是压缩 / 上下文注入之前的原始输入）
     // ==================================================================================
@@ -645,13 +347,13 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         List<Msg> inMsgs = input == null || input.msgs() == null ? List.of() : input.msgs();
 
         // ---------- run 归属 ----------
-        // 旧实现是无条件 ctx.put(RUN_STATE_KEY, new RunState())，而本 middleware 实例会被
+        // 旧实现是无条件 ctx.put(RUN_STATE_KEY, new AgentTraceRunState())，而本 middleware 实例会被
         // 框架复制给子 agent、且子 agent 与父 agent 共享同一个 RuntimeContext，
-        // 于是子 agent 一进入就把父的 RunState 顶掉 —— 父 agent 此后所有的
+        // 于是子 agent 一进入就把父的 AgentTraceRunState 顶掉 —— 父 agent 此后所有的
         // onReasoning / onModelCall / onActing 都会记到子 run 名下，链路彻底串台。
         //
         // 现在的语义：一次用户调用 = 一个 run、一棵树。最外层 agent 建 run 并负责收口，
-        // 子 agent 复用父 run、只补步骤。判定条件是"ctx 上有没有一个还没收口的 RunState"：
+        // 子 agent 复用父 run、只补步骤。判定条件是"ctx 上有没有一个还没收口的 AgentTraceRunState"：
         //   - 有且未收口   → 子 agent 进入，复用（这正是修掉 runId 被顶掉的地方）
         //   - 没有 / 已收口 → 本次调用自己开一个 run
         // 后半个条件不是多余的：调用方若复用同一个 ctx 连发两次，第二次必须开新 run，
@@ -662,7 +364,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 最后一维输入是「调用方建议的 runId」：页面对话要把 id 回执给前端、企微飞书要把 id
         // 写进日志，这些调用方都需要事先知道 id，所以由它们先定、这里照用。没建议值时
         // Registry 自己生成。采纳与否（形状合法、未被占用）由 Registry 判断，本类不重复实现。
-        RunState existing = ctx.get(RUN_STATE_KEY);
+        AgentTraceRunState existing = ctx.get(RUN_STATE_KEY);
         boolean owner = existing == null || existing.finished.get();
         // 走到 owner 分支有两层含义，区别必须记清楚，否则"这条 run 从哪来"就丢了：
         //   existing == null          → 一次真正的全新调用（用户/通道/工作流），头上没有父
@@ -691,8 +393,8 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         AgentTraceRegistry.peekWorkflowNodeKey(ctx),
                         parentRunId, asyncTaskId))
                 : null;
-        RunState state = owner
-                ? new RunState(
+        AgentTraceRunState state = owner
+                ? new AgentTraceRunState(
                         traceRun,
                         existing == null
                                 && suggestedRunId != null
@@ -729,7 +431,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         MDC.remove(RequestIdentity.RUN_MDC_KEY);
                         MDC.remove(RequestIdentity.AGENT_MDC_KEY);
                     }
-                    // 不是 owner 时故意什么都不做：子 agent 与父 agent 共用同一个 RunState，
+                    // 不是 owner 时故意什么都不做：子 agent 与父 agent 共用同一个 AgentTraceRunState，
                     // 它的 doFinally 触发时整轮 run 往往还没结束，
                     // 在这里收口会把 run 提前标成完成。
                 });
@@ -747,7 +449,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     public Flux<AgentEvent> onReasoning(Agent agent, RuntimeContext ctx, ReasoningInput input,
                                         Function<ReasoningInput, Flux<AgentEvent>> next) {
         ContextTelemetry.clear(ctx, agent.getName());
-        RunState state = ctx.get(RUN_STATE_KEY);
+        AgentTraceRunState state = ctx.get(RUN_STATE_KEY);
         // 轮次按 agent 名分桶取号：一批子 agent 是并发进入本方法的，整轮共用一个计数器必然抢号。
         int iteration = state == null ? -1 : state.nextIteration(agent.getName());
 
@@ -768,6 +470,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         // 这样页面在"推理进行中"就能看到这个节点，而不是等它结束才冒出来（这正是本次改造解决的事）。
         Map<String, Object> stepInput = new LinkedHashMap<>();
         stepInput.put("iteration", iteration);
+        stepInput.put("agent", agent.getName());
         // 子会话标识：父 agent 与子 agent 会被同一个 middleware 实例观察，而事件里没有任何
         // "这是子 agent"的标记位（框架的 AgentEvent 流没有 span id）。唯一从数据上就确定属于
         // 子 agent 的东西是它自己的 sessionId —— 框架给每个子实例发的 ctx 是
@@ -810,7 +513,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                     // 把本轮模型调用折叠进来：MODEL_CALL 不单独成节点（页面语义是"这一轮推理里的
                     // 一次模型请求"），但模型名与 token 用量是推理节点要展示的，必须在这里补上。
                     if (state != null) {
-                        ModelCallFold fold = state.claimFold(agent.getName());
+                        AgentTraceRunState.ModelCallFold fold = state.claimFold(agent.getName());
                         if (fold != null) {
                             stepOutput.put("model", fold.model());
                             stepOutput.put("inputTokens", fold.inputTokens());
@@ -857,7 +560,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     @Override
     public Flux<AgentEvent> onModelCall(Agent agent, RuntimeContext ctx, ModelCallInput input,
                                         Function<ModelCallInput, Flux<AgentEvent>> next) {
-        RunState state = ctx.get(RUN_STATE_KEY);
+        AgentTraceRunState state = ctx.get(RUN_STATE_KEY);
         // 这次请求用的模型名。MODEL_CALL 刻意不产生事件：模型名与 token 用量折叠进所属的
         // REASONING 节点展示，上下文消息列表由推理节点负责记录，这里不必重复一份。
         String model = input == null || input.model() == null ? "-" : input.model().getModelName();
@@ -920,7 +623,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     @Override
     public Flux<AgentEvent> onActing(Agent agent, RuntimeContext ctx, ActingInput input,
                                      Function<ActingInput, Flux<AgentEvent>> next) {
-        RunState state = ctx.get(RUN_STATE_KEY);
+        AgentTraceRunState state = ctx.get(RUN_STATE_KEY);
         // ---------- 输入：工具调用请求（工具名 + 完整入参） ----------
         List<ToolUseBlock> calls = input == null || input.toolCalls() == null
                 ? List.of() : input.toolCalls();
@@ -964,7 +667,11 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             // 派发子 agent 在框架里就是一次普通工具调用（工具名 agent_spawn），和普通工具走同一个
             // stage；这里只按工具名分流三件事：叫什么阶段、起什么标题、额外记什么入参。
             Map<String, Object> stageInput = toolCallInput(calls, call.getId());
+            stageInput.put("agent", agent.getName());
             stageInput.put("agentSession", agentSession);
+            if (!actionSummary.isBlank()) {
+                stageInput.put("actionSummary", actionSummary);
+            }
             String phase;
             String title;
             if (TOOL_AGENT_SPAWN.equals(call.getName())) {
@@ -993,15 +700,10 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
             }
             toolIdentityByCallId.put(call.getId(),
                     toolIdentity(agent.getName(), call.getName(), stageInput));
-            boolean traceIndividual = !summaryTrace || keyAction;
-            int callStageSeq = 0;
-            if (traceIndividual) {
-                callStageSeq = traceRegistry.beginStage(state == null ? null : state.traceRun, phase,
-                        title, start, stageInput);
-            } else {
-                deferredToolByCallId.put(call.getId(),
-                        new DeferredToolStage(start, phase, title, stageInput));
-            }
+            // 事件采集与展示策略分离：所有工具动作都落事件；SUMMARY 只压缩普通工具结果载荷，
+            // 关键/全部视图的过滤在前端按事件元数据完成，不再丢事实。
+            int callStageSeq = traceRegistry.beginStage(state == null ? null : state.traceRun, phase,
+                    title, start, stageInput);
             boolean isChildAgent = state != null && state.isSubagentForProgress(agent);
             boolean publishProgress = !actionSummary.isBlank()
                     && (!compactProgress || keyAction);
@@ -1101,7 +803,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                         // 收口这个工具的阶段：关键工具在开始时已有句柄；折叠模式下普通工具
                         // 不单独写库，成功时只累计计数，失败时补记一对事件，保证错误可追踪。
                         Integer callStageSeq = stageSeqByCallId.get(callId);
-                        DeferredToolStage deferred = deferredToolByCallId.remove(callId);
+                        deferredToolByCallId.remove(callId);
                         Map<String, Object> resultOutput = toolResultOutput(end, text, dataBlocks);
                         if (TOOL_LOAD_SKILL.equals(toolNameByCallId.get(callId))) {
                             Set<String> groupsAfter = activatedToolGroups(ctx);
@@ -1139,24 +841,31 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
                                 resultOutput.put("childSession", childSession);
                             }
                             if (state != null) {
-                                // 记进父子共享的 RunState：异步子 agent 随后在父 run 收口之后开 run 时，
+                                // 记进父子共享的 AgentTraceRunState：异步子 agent 随后在父 run 收口之后开 run 时，
                                 // 就能把 task_id 一并写进 run 行（尽力而为，取不到就留 null）。
                                 state.rememberAsyncTask(childSession, taskId);
                             }
+                        }
+                        if (summaryTrace && !keyAction && !toolFailed
+                                && !TOOL_LOAD_SKILL.equals(toolName)) {
+                            Map<String, Object> compact = new LinkedHashMap<>();
+                            compact.put("state", resultOutput.get("state"));
+                            compact.put("resultLength", resultOutput.get("resultLength"));
+                            if (resultOutput.get("dispatchStatus") != null) {
+                                compact.put("dispatchStatus", resultOutput.get("dispatchStatus"));
+                            }
+                            if (resultOutput.get("taskId") != null) {
+                                compact.put("taskId", resultOutput.get("taskId"));
+                            }
+                            if (resultOutput.get("childSession") != null) {
+                                compact.put("childSession", resultOutput.get("childSession"));
+                            }
+                            resultOutput = compact;
                         }
                         if (state != null) {
                             if (callStageSeq != null && callStageSeq > 0) {
                                 traceRegistry.endStage(state.traceRun, callStageSeq, costMs,
                                         resultOutput, null);
-                            } else if (deferred != null && toolFailed) {
-                                int failedSeq = traceRegistry.beginStage(
-                                        state.traceRun, deferred.phase(), deferred.title(),
-                                        deferred.startMs(), deferred.input());
-                                traceRegistry.endStage(state.traceRun, failedSeq, costMs,
-                                        resultOutput, null);
-                            } else if (deferred != null) {
-                                state.recordFoldedTool(
-                                        agent.getName(), toolName, System.currentTimeMillis());
                             }
                         }
 
@@ -1171,7 +880,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * 根 Harness Agent 首次行动前捕获仓库 HEAD 基线，作为后面代码审查页面的 diff 基准。
      * 失败只记 debug，绝不阻断业务工具执行。
      */
-    private void captureCodeReviewBaseline(Agent agent, RuntimeContext ctx, RunState state) {
+    private void captureCodeReviewBaseline(Agent agent, RuntimeContext ctx, AgentTraceRunState state) {
         if (state == null || ctx == null || agent == null || codeReviewServiceProvider == null
                 || state.traceRun == null) {
             return;
@@ -1202,14 +911,14 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      */
     @Override
     public Mono<String> onSystemPrompt(Agent agent, RuntimeContext ctx, String sysPrompt) {
-        RunState state = ctx.get(RUN_STATE_KEY);
+        AgentTraceRunState state = ctx.get(RUN_STATE_KEY);
 
         // 管道型 stage 没有"前后"之分：进来什么就返回什么，也没有"进行中"这个状态。
         // 所以它不产生事件（不占 seq），而是作为 run 级属性挂上去 —— 系统提示词整轮只生效一个，
         // 放进调用树只会多出一个没有任何兄弟的节点。落库后它是 run 表上的一列。
         //
         // 只有根 agent 能写这一列：本 stage 对树里的每个 agent 都会被调用，而子 agent 与父 agent
-        // 共用同一个 RunState，两个都写就是后写的覆盖先写的 —— 现场表现是 deployment_agent 的
+        // 共用同一个 AgentTraceRunState，两个都写就是后写的覆盖先写的 —— 现场表现是 deployment_agent 的
         // run 表里躺着 K8s 检查 / Nacos 管理子 agent 的提示词，而 agent_name 还是父 agent。
         // 子 agent 的提示词刻意不留存：这一列的语义是"这个 run 用的系统提示词"，整轮只有一个值。
         if (state != null && state.isRootAgent(agent)) {
@@ -1233,7 +942,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
      * <p>finished 闸保证只执行一次 —— doFinally 在 onComplete / onError / cancel 下都会触发，
      * 而 run 的结束时间只应被第一个到达的信号决定。
      */
-    private void recordResourceLoads(String agentName, RunState state) {
+    private void recordResourceLoads(String agentName, AgentTraceRunState state) {
         if (analyticsTelemetry == null || state == null || agentName == null
                 || !state.resourceOwners.add(agentName)) {
             return;
@@ -1255,7 +964,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     }
 
     private void recordModelCall(
-            RunState state,
+            AgentTraceRunState state,
             Agent agent,
             String modelKey,
             String provider,
@@ -1395,7 +1104,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         return reason == null ? null : String.valueOf(reason).toUpperCase(java.util.Locale.ROOT);
     }
 
-    private static String operationType(RunState state, Agent agent, String reason) {
+    private static String operationType(AgentTraceRunState state, Agent agent, String reason) {
         if (agent != null && !state.traceRun.getAgentName().equals(agent.getName())) {
             return "SUBAGENT";
         }
@@ -1408,7 +1117,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     }
 
     private void recordToolCall(
-            RunState state,
+            AgentTraceRunState state,
             String agentName,
             String callId,
             String toolName,
@@ -1443,7 +1152,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
     }
 
     private void publishChildProgress(
-            RunState state,
+            AgentTraceRunState state,
             Agent agent,
             int iteration,
             String phase,
@@ -1498,7 +1207,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         }
     }
 
-    private void finishRun(RunState state, String result, Throwable failure, SignalType signal) {
+    private void finishRun(AgentTraceRunState state, String result, Throwable failure, SignalType signal) {
         if (!state.finished.compareAndSet(false, true)) {
             return;
         }
@@ -1514,7 +1223,7 @@ public class AgentRunTraceMiddleware implements MiddlewareBase {
         if (terminal.errorCode() != null) {
             output.put("errorCode", terminal.errorCode());
         }
-        // 整轮推理轮次 = 父 agent + 各子 agent 分桶之和（分桶见 RunState.iterationsByAgent）
+        // 整轮推理轮次 = 父 agent + 各子 agent 分桶之和（分桶见 AgentTraceRunState.iterationsByAgent）
         output.put("iterations", state.totalIterations());
         output.put("inputTokens", state.inputTokens.get());
         output.put("outputTokens", state.outputTokens.get());

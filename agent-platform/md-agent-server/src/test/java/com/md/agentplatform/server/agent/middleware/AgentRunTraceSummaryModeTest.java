@@ -29,7 +29,7 @@ import static org.mockito.Mockito.when;
 class AgentRunTraceSummaryModeTest {
 
     @Test
-    void ordinarySuccessfulToolsAreFoldedIntoOneSummaryStage() {
+    void summaryModeStillPersistsEveryToolAsASemanticEvent() {
         PlatformRuntimeProperties props = new PlatformRuntimeProperties();
         props.getTrace().setToolDetailMode("SUMMARY");
         AgentTraceRegistry registry = new AgentTraceRegistry();
@@ -60,18 +60,16 @@ class AgentRunTraceSummaryModeTest {
                 .filter(event -> !event.isTerminal())
                 .toList();
         assertEquals(2, started.size(),
-                "关键命令单独成节点，普通 read_file 折叠为一条汇总");
+                "事件采集与展示分离：普通 read_file 和关键 execute 都必须落事件");
         assertTrue(started.stream().anyMatch(event ->
                 String.valueOf(event.input().get("tool")).equals("execute")));
-        assertFalse(started.stream().anyMatch(event ->
-                String.valueOf(event.title()).contains("read_file")));
-
-        AgentTraceEvent folded = started.stream()
-                .filter(event -> Boolean.TRUE.equals(event.input().get("folded")))
+        AgentTraceEvent readFile = started.stream()
+                .filter(event -> "read_file".equals(event.input().get("tool")))
                 .findFirst().orElseThrow();
-        assertEquals("常规工具调用汇总 · 1 项", folded.title());
-        Map<?, ?> counts = (Map<?, ?>) folded.input().get("tools");
-        assertEquals(1, ((Number) counts.get("t_agent · read_file")).intValue());
+        assertEquals("读取文件：a.java", readFile.input().get("actionSummary"));
+        assertTrue(started.stream().noneMatch(event ->
+                Boolean.TRUE.equals(event.input().get("folded"))),
+                "不再写折叠汇总节点来替代真实工具事件");
     }
 
     @Test
