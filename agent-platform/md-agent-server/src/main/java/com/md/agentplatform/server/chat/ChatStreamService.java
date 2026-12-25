@@ -58,8 +58,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.Set;
 import java.util.HashSet;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -115,7 +113,9 @@ public class ChatStreamService {
     private final AgentRunExecutionStore executionStore;
     private final ApprovalPolicyResolver approvalPolicyResolver;
     private final TaskExecutor resumeExecutor;
-    private final Map<String, DetachedChatRun> detachedRuns = new ConcurrentHashMap<>();
+    private final DetachedChatRunRegistry detachedRuns =
+            new DetachedChatRunRegistry(DETACHED_RUN_RETENTION_MS);
+    private final ChatExecutionReconciler executionReconciler;
 
     /**
      * 文件能力需要 TOS；本地关闭 Sandbox/TOS 时该 Bean 不存在，普通对话照常工作。
@@ -179,6 +179,7 @@ public class ChatStreamService {
         this.executionStore = executionStore;
         this.approvalPolicyResolver = approvalPolicyResolver;
         this.resumeExecutor = resumeExecutor;
+        this.executionReconciler = new ChatExecutionReconciler(executionStore);
     }
 
     /** agent 是否已装配。控制器要在开始写响应体之前用它决定 404。 */
@@ -339,11 +340,11 @@ public class ChatStreamService {
         String sessionId = resolveSessionId(requestedSessionId);
         String userId = resolveUserId(requestedUserId);
         PendingConfirmation current = confirmationStore.get(confirmationId);
-        validatePending(current, agentId, sessionId, userId);
+        ChatApprovalSupport.validatePending(current, agentId, sessionId, userId);
         if (!current.approvalMode().allowsSelf()) {
             throw ApprovalAuthorizationException.adminRequired();
         }
-        ResumePlan plan = prepareResume(
+        ChatApprovalSupport.ResumePlan plan = ChatApprovalSupport.prepareResume(
                 current, decisions, true, userId);
         PendingConfirmation pending = confirmationStore.take(
                 confirmationId,
@@ -360,7 +361,7 @@ public class ChatStreamService {
     public List<ToolApprovalView> pendingApprovals() {
         return confirmationStore.list().stream()
                 .filter(pending -> pending.approvalMode().allowsAdmin())
-                .map(this::toApprovalView)
+                .map(ChatApprovalSupport::toView)
                 .toList();
     }
 
@@ -375,7 +376,7 @@ public class ChatStreamService {
         }
         return confirmationStore.list().stream()
                 .filter(pending -> owner.equals(pending.userId()))
-                .map(this::toApprovalView)
+                .map(ChatApprovalSupport::toView)
                 .toList();
     }
 
@@ -395,7 +396,8 @@ public class ChatStreamService {
         if (!current.approvalMode().allowsSelf()) {
             throw ApprovalAuthorizationException.adminRequired();
         }
-        ResumePlan plan = prepareResume(current, decisions, true, owner);
+        ChatApprovalSupport.ResumePlan plan =
+                ChatApprovalSupport.prepareResume(current, decisions, true, owner);
         PendingConfirmation pending = confirmationStore.take(
                 confirmationId,
                 current.agentId(),
@@ -422,7 +424,7 @@ public class ChatStreamService {
     public List<ToolApprovalView> approvalHistory(int limit) {
         return confirmationStore.listHistory(
                         ApprovalMode.ADMIN, limit).stream()
-                .map(this::toApprovalView)
+                .map(ChatApprovalSupport::toView)
                 .toList();
     }
 
@@ -447,7 +449,7 @@ public class ChatStreamService {
         String actor = approver == null || approver.isBlank() ? "approver" : approver.trim();
         // 管理员同时就是原申请人时，允许使用“始终允许”；代他人审批时不修改申请人的规则。
         boolean allowApplyToolRule = current.userId().equals(actor);
-        ResumePlan plan = prepareResume(
+        ChatApprovalSupport.ResumePlan plan = ChatApprovalSupport.prepareResume(
                 current, decisions, allowApplyToolRule, actor);
         PendingConfirmation pending = confirmationStore.takeForApproval(
                 confirmationId, decisions, actor, decisionNote);
@@ -460,57 +462,9 @@ public class ChatStreamService {
                 "审批已提交，Agent 将在后台继续执行");
     }
 
-    private ResumePlan prepareResume(
-            PendingConfirmation pending,
-            List<ToolConfirmationDecision> decisions,
-            boolean allowApplyToolRule,
-            String actor) {
-        Map<String, ToolConfirmationDecision> decisionMap = new LinkedHashMap<>();
-        for (ToolConfirmationDecision decision : decisions == null ? List.<ToolConfirmationDecision>of() : decisions) {
-            if (decision == null || decision.toolCallId() == null || decision.toolCallId().isBlank()) {
-                throw new IllegalArgumentException("toolCallId 不能为空");
-            }
-            if (decisionMap.put(decision.toolCallId(), decision) != null) {
-                throw new IllegalArgumentException("toolCallId 重复: " + decision.toolCallId());
-            }
-        }
-        Set<String> expectedIds = new HashSet<>();
-        for (ToolUseBlock toolCall : pending.toolCalls()) {
-            expectedIds.add(toolCall.getId());
-            if (!decisionMap.containsKey(toolCall.getId())) {
-                throw new IllegalArgumentException("缺少工具调用决定: " + toolCall.getId());
-            }
-        }
-        if (!expectedIds.containsAll(decisionMap.keySet())) {
-            throw new IllegalArgumentException("提交了不属于当前确认请求的 toolCallId");
-        }
-
-        List<ConfirmResult> results = pending.toolCalls().stream()
-                .map(toolCall -> {
-                    ToolConfirmationDecision decision = decisionMap.get(toolCall.getId());
-                    List<PermissionRule> rules = allowApplyToolRule && decision.approved()
-                            && Boolean.TRUE.equals(decision.applyToolRule())
-                            ? List.of(new PermissionRule(
-                                    toolCall.getName(),
-                                    null,
-                                    PermissionBehavior.ALLOW,
-                                    "user-confirmed"))
-                            : List.of();
-                    return new ConfirmResult(
-                            decision.approved(),
-                            toolCall,
-                            rules,
-                            decision.approved()
-                                    ? "approved by " + actor
-                                    : "denied by " + actor);
-                })
-                .toList();
-        return new ResumePlan(results, pending.replyId());
-    }
-
     private Flux<ChatStreamEvent> resumeFrames(
             PendingConfirmation pending,
-            ResumePlan plan,
+            ChatApprovalSupport.ResumePlan plan,
             Consumer<ChatStreamEvent> observer) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put(Msg.METADATA_CONFIRM_RESULTS, plan.confirmResults());
@@ -539,7 +493,7 @@ public class ChatStreamService {
      */
     private Flux<ChatStreamEvent> trackedResume(
             PendingConfirmation pending,
-            ResumePlan plan) {
+            ChatApprovalSupport.ResumePlan plan) {
         return Flux.defer(() -> {
             markResumeRunning(pending.confirmationId());
             AtomicBoolean finalized = new AtomicBoolean(false);
@@ -560,7 +514,9 @@ public class ChatStreamService {
         });
     }
 
-    private void dispatchResume(PendingConfirmation pending, ResumePlan plan) {
+    private void dispatchResume(
+            PendingConfirmation pending,
+            ChatApprovalSupport.ResumePlan plan) {
         Runnable task = () -> trackedResume(pending, plan)
                 .subscribe(
                         event -> {
@@ -651,68 +607,8 @@ public class ChatStreamService {
         }
     }
 
-    private ToolApprovalView toApprovalView(PendingConfirmation pending) {
-        return new ToolApprovalView(
-                pending.confirmationId(),
-                pending.agentId(),
-                pending.sessionId(),
-                pending.userId(),
-                pending.targetAgentName(),
-                pending.targetSessionId(),
-                pending.approvalMode(),
-                pending.runId(),
-                pending.replyId(),
-                confirmationTools(pending.toolCalls()),
-                pending.createdAtMs(),
-                pending.expiresAtMs(),
-                pending.status(),
-                pending.decision(),
-                approvalDecisionViews(pending),
-                pending.consumedBy(),
-                pending.consumedAtMs(),
-                pending.decisionNote(),
-                pending.consumeMode(),
-                pending.resumeStatus(),
-                pending.resumeError(),
-                pending.resumeStartedAtMs(),
-                pending.resumeCompletedAtMs());
-    }
-
-    private static List<ToolApprovalDecisionView> approvalDecisionViews(
-            PendingConfirmation pending) {
-        Map<String, ToolConfirmationDecision> byCall = new LinkedHashMap<>();
-        for (ToolConfirmationDecision decision : pending.decisions()) {
-            byCall.put(decision.toolCallId(), decision);
-        }
-        return pending.toolCalls().stream().map(tool -> {
-            ToolConfirmationDecision decision = byCall.get(tool.getId());
-            return new ToolApprovalDecisionView(
-                    tool.getId(),
-                    tool.getName(),
-                    decision != null && decision.approved(),
-                    decision != null && Boolean.TRUE.equals(decision.applyToolRule()));
-        }).toList();
-    }
-
     private static String errorSummary(Throwable error) {
         return UserFacingErrors.forAgentExecution(error);
-    }
-
-    private record ResumePlan(
-            List<ConfirmResult> confirmResults,
-            String replyId) {
-    }
-
-    private static void validatePending(
-            PendingConfirmation pending,
-            String agentId,
-            String sessionId,
-            String userId) {
-        if (!pending.agentId().equals(agentId)
-                || !pending.sessionId().equals(sessionId)
-                || !pending.userId().equals(userId)) {
-            throw new IllegalArgumentException("确认请求与当前 Agent、会话或用户不匹配");
-        }
     }
 
     private Flux<ChatStreamEvent> execute(
@@ -846,7 +742,8 @@ public class ChatStreamService {
                         // 这些子 Agent 的正文/thinking/最终结果只属于执行链路，不能冒充父 Agent
                         // 的临时正文或 final 推给对话页面，否则页面会先打印一大段子 Agent 回答，
                         // 等父 Agent 真正 final 到达时又被替换掉（看起来就是“打印后收起”）。
-                        boolean forwardedSubagent = isForwardedSubagentEvent(event);
+                        boolean forwardedSubagent =
+                                ChatEventProjectionSupport.isForwardedSubagentEvent(event);
                         if (event instanceof TextBlockDeltaEvent td) {
                             String delta = td.getDelta();
                             if (!forwardedSubagent && delta != null && !delta.isEmpty()) {
@@ -862,7 +759,7 @@ public class ChatStreamService {
                             if (!harnessMode && !forwardedSubagent) {
                                 out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
                                         ChatStreamEvent.TOOL_PHASE_START, null,
-                                        toolKind(tc.getToolCallName())));
+                                        ChatEventProjectionSupport.toolKind(tc.getToolCallName())));
                             }
                         } else if (event instanceof ToolResultEndEvent te) {
                             if (!harnessMode && !forwardedSubagent) {
@@ -871,9 +768,10 @@ public class ChatStreamService {
                                         te.getToolCallName(),
                                         ChatStreamEvent.TOOL_PHASE_END,
                                         te.getState() == null ? null : te.getState().name(),
-                                        toolKind(te.getToolCallName())));
+                                        ChatEventProjectionSupport.toolKind(te.getToolCallName())));
                             }
-                            emitArtifacts(artifacts, runId, emittedArtifacts, out::add);
+                            ChatEventProjectionSupport.emitArtifacts(
+                                    artifacts, runId, emittedArtifacts, out::add);
                         } else if (event instanceof RequireUserConfirmEvent confirm) {
                             /*
                              * 子 Agent 的确认事件会被 Harness 原样转发进父事件流。
@@ -886,7 +784,9 @@ public class ChatStreamService {
                              * 子 Agent 的确认限制仍由父 Agent 作为工具失败感知并写入最终结论。
                              */
                             if (forwardedSubagent) {
-                                SubagentTarget target = resolveSubagentTarget(confirm);
+                                ChatEventProjectionSupport.SubagentTarget target =
+                                        ChatEventProjectionSupport.resolveSubagentTarget(
+                                                confirm, this::hasAgent);
                                 if (target == null) {
                                     log.warn("[Chat] 无法识别子 Agent 确认目标，忽略 run={} source={}",
                                             runId, confirm.getSource());
@@ -938,7 +838,7 @@ public class ChatStreamService {
                             out.add(ChatStreamEvent.confirm(
                                     pending.confirmationId(),
                                     pending.replyId(),
-                                    confirmationTools(pending.toolCalls()),
+                                    ChatApprovalSupport.confirmationTools(pending.toolCalls()),
                                     pending.expiresAtMs(),
                                     pending.approvalMode()));
                         } else if (event instanceof AgentResultEvent result) {
@@ -985,7 +885,7 @@ public class ChatStreamService {
                         return Flux.fromIterable(out);
                     })
                     .onErrorResume(err -> {
-                        if (executionCancelled(runId)) {
+                        if (executionReconciler.executionCancelled(runId)) {
                             status.set(ChatStreamEvent.STATUS_CANCELLED);
                             expirePendingConfirmations(runId);
                             if (archive != null
@@ -1009,10 +909,12 @@ public class ChatStreamService {
                     })
                     .concatWith(Flux.defer(() -> {
                         long elapsedMs = System.currentTimeMillis() - startedAt;
-                        String finalStatus = finalStatus(runId, status.get());
-                        reconcileExecutionTerminal(runId, finalStatus);
+                        String finalStatus =
+                                executionReconciler.finalStatus(runId, status.get());
+                        executionReconciler.reconcileTerminal(runId, finalStatus);
                         List<ChatStreamEvent> tail = new ArrayList<>();
-                        emitArtifacts(artifacts, runId, emittedArtifacts, tail::add);
+                        ChatEventProjectionSupport.emitArtifacts(
+                                artifacts, runId, emittedArtifacts, tail::add);
                         tail.add(ChatStreamEvent.done(finalStatus, elapsedMs));
                         log.info("[Chat] 结束 run={} turn={} agent={} session={} status={} elapsedMs={}",
                                 runId, turnId, agentId, sessionId, finalStatus, elapsedMs);
@@ -1072,17 +974,7 @@ public class ChatStreamService {
      * 超过保留窗口或服务重启后返回 null，由调用方提示改走会话历史回放。
      */
     public Flux<ChatStreamEvent> attachRun(String agentId, String runId, String requester) {
-        if (agentId == null || agentId.isBlank() || runId == null || runId.isBlank()) {
-            return null;
-        }
-        DetachedChatRun run = detachedRuns.get(runId.trim());
-        if (run == null || !agentId.equals(run.agentId)) {
-            return null;
-        }
-        if (requester != null && !requester.isBlank() && !requester.equals(run.userId)) {
-            return null;
-        }
-        return run.frames;
+        return detachedRuns.attach(agentId, runId, requester);
     }
 
     /**
@@ -1095,227 +987,12 @@ public class ChatStreamService {
             String userId,
             Flux<ChatStreamEvent> sourceFrames,
             Consumer<ChatStreamEvent> observer) {
-        Sinks.Many<ChatStreamEvent> sink = Sinks.many().replay().all();
-        DetachedChatRun run = new DetachedChatRun(agentId, userId, sink.asFlux());
-        DetachedChatRun previous = detachedRuns.put(runId, run);
-        if (previous != null) {
-            Disposable old = previous.subscription.get();
-            if (old != null) {
-                old.dispose();
-            }
-            log.warn("[Chat] 覆盖了重复 runId 的后台执行缓存 run={}", runId);
-        }
-
-        Disposable subscription = sourceFrames.subscribe(
-                frame -> {
-                    if (observer != null) {
-                        try {
-                            observer.accept(frame);
-                        } catch (RuntimeException error) {
-                            log.warn("[Chat] 后台执行观察者处理帧失败 run={} type={} err={}",
-                                    runId, frame.type(), error.toString());
-                        }
-                    }
-                    Sinks.EmitResult emitted = sink.tryEmitNext(frame);
-                    if (emitted != Sinks.EmitResult.OK) {
-                        log.warn("[Chat] 后台执行帧入队失败 run={} type={} result={}",
-                                runId, frame.type(), emitted);
-                    }
-                },
-                error -> {
-                    sink.tryEmitError(error);
-                    scheduleDetachedEviction(runId, run);
-                },
-                () -> {
-                    sink.tryEmitComplete();
-                    scheduleDetachedEviction(runId, run);
-                });
-        run.subscription.set(subscription);
-        return run.frames;
-    }
-
-    private void scheduleDetachedEviction(String runId, DetachedChatRun run) {
-        Schedulers.parallel().schedule(
-                () -> detachedRuns.remove(runId, run),
-                DETACHED_RUN_RETENTION_MS,
-                TimeUnit.MILLISECONDS);
+        return detachedRuns.register(runId, agentId, userId, sourceFrames, observer);
     }
 
     @PreDestroy
     public void shutdownDetachedRuns() {
-        for (DetachedChatRun run : detachedRuns.values()) {
-            Disposable subscription = run.subscription.get();
-            if (subscription != null) {
-                subscription.dispose();
-            }
-        }
-        detachedRuns.clear();
-    }
-
-    private static final class DetachedChatRun {
-        private final String agentId;
-        private final String userId;
-        private final Flux<ChatStreamEvent> frames;
-        private final AtomicReference<Disposable> subscription = new AtomicReference<>();
-
-        private DetachedChatRun(
-                String agentId,
-                String userId,
-                Flux<ChatStreamEvent> frames) {
-            this.agentId = agentId;
-            this.userId = userId;
-            this.frames = frames;
-        }
-    }
-
-    /**
-     * 工具成功返回时登记已经提交为 READY。这里按数据库事实读取而不是解析模型可见文本，
-     * 所以模型即使声称“已生成下载链接”，也不能让页面出现不存在的文件。
-     */
-    private static void emitArtifacts(
-            ArtifactService artifacts,
-            String runId,
-            Set<String> emitted,
-            java.util.function.Consumer<ChatStreamEvent> consumer) {
-        if (artifacts == null) {
-            return;
-        }
-        List<ChatArtifactView> ready;
-        try {
-            ready = artifacts.readyByRun(runId);
-        } catch (RuntimeException error) {
-            // 文件本身已经安全落库；通知查询失败只影响当前连接，历史查询仍能恢复。
-            log.warn("[Chat] 读取本轮输出文件失败 run={} err={}",
-                    runId, error.toString(), error);
-            return;
-        }
-        // 下游消费（包括 SSE 序列化）的异常不能被吞掉，否则页面会静默丢失文件卡片。
-        for (ChatArtifactView artifact : ready) {
-            if (emitted.add(artifact.artifactId())) {
-                consumer.accept(ChatStreamEvent.artifact(artifact));
-            }
-        }
-    }
-
-    /**
-     * Harness 的子 Agent 调度在框架里就是普通工具，但主页面应把它识别为关键节点，
-     * 只提示“开始/返回”，不能把工具结果正文直接渲染成答案。
-     */
-    /**
-     * Harness 转发的子 Agent 事件会带非空 {@code source}
-     * （格式 {@code parentSessionId/agentId/subagentSessionId}）；顶层事件为 null。
-     */
-    private static boolean isForwardedSubagentEvent(AgentEvent event) {
-        return event != null && event.getSource() != null && !event.getSource().isBlank();
-    }
-
-    /**
-     * 解析被转发事件所属的子 Agent 与会话。优先用框架给出的 ExecutionIdentity，
-     * 老版本或缺失时回落解析 Harness 的 source 路径：{@code parentSession/agentId/childSession}。
-     */
-    private SubagentTarget resolveSubagentTarget(AgentEvent event) {
-        ExecutionIdentity execution = event == null ? null : event.getExecution();
-        if (execution != null
-                && execution.agentId() != null && !execution.agentId().isBlank()
-                && execution.sessionId() != null && execution.sessionId().startsWith("sub-")
-                && hasAgent(execution.agentId())) {
-            return new SubagentTarget(execution.agentId(), execution.sessionId());
-        }
-        String source = event == null ? null : event.getSource();
-        if (source == null || source.isBlank()) {
-            return null;
-        }
-        String[] parts = source.split("/");
-        if (parts.length < 3) {
-            return null;
-        }
-        String childAgent = parts[parts.length - 2] == null ? "" : parts[parts.length - 2].trim();
-        String childSession = parts[parts.length - 1] == null ? "" : parts[parts.length - 1].trim();
-        if (childAgent.isEmpty() || childSession.isEmpty()
-                || "remote".equalsIgnoreCase(childAgent)
-                || !childSession.startsWith("sub-")
-                || !hasAgent(childAgent)) {
-            return null;
-        }
-        return new SubagentTarget(childAgent, childSession);
-    }
-
-    private record SubagentTarget(String agentId, String sessionId) {
-    }
-
-    private static String toolKind(String toolName) {
-        if ("agent_spawn".equals(toolName)
-                || "wait_async_results".equals(toolName)
-                || "task_output".equals(toolName)
-                || "task_list".equals(toolName)) {
-            return "subagent";
-        }
-        return null;
-    }
-
-    private String finalStatus(String runId, String current) {
-        if (ChatStreamEvent.STATUS_WAITING.equals(current)) {
-            return current;
-        }
-        return executionCancelled(runId) ? ChatStreamEvent.STATUS_CANCELLED : current;
-    }
-
-    private boolean executionCancelled(String runId) {
-        if (executionStore == null) {
-            return false;
-        }
-        AgentRunExecutionEntity execution;
-        try {
-            execution = executionStore.find(runId);
-        } catch (Exception e) {
-            log.warn("[Chat] 读取执行状态失败 run={} err={}", runId, e.getMessage());
-            return false;
-        }
-        if (execution == null) {
-            return false;
-        }
-        AgentRunExecutionStatus status = execution.statusAsEnum();
-        return status == AgentRunExecutionStatus.CANCEL_REQUESTED
-                || status == AgentRunExecutionStatus.CANCELLED;
-    }
-
-    /**
-     * 正常路径由 AgentRunCoordinator 的 usingWhen 收口；发出 done 前再做一次幂等兜底，
-     * 防止 trace 已经完成但执行表仍停在 RUNNING，导致会话永久处理中并挡住下一轮。
-     */
-    private void reconcileExecutionTerminal(String runId, String finalStatus) {
-        if (executionStore == null || ChatStreamEvent.STATUS_WAITING.equals(finalStatus)) {
-            return;
-        }
-        try {
-            AgentRunExecutionEntity row = executionStore.find(runId);
-            if (row == null || row.terminal()) {
-                return;
-            }
-            long now = System.currentTimeMillis();
-            String owner = row.getOwnerInstance();
-            if (ChatStreamEvent.STATUS_CANCELLED.equals(finalStatus)) {
-                executionStore.markCancelled(runId, owner, now, "对话流取消收口");
-            } else if (ChatStreamEvent.STATUS_ERROR.equals(finalStatus)) {
-                executionStore.markFailed(runId, owner, now, "CHAT_STREAM_ERROR", "对话流异常结束");
-            } else {
-                executionStore.markDone(runId, owner, now);
-            }
-        } catch (RuntimeException error) {
-            log.warn("[Chat] 兜底收口执行状态失败 run={} status={} err={}",
-                    runId, finalStatus, error.toString());
-        }
-    }
-
-    private static List<Map<String, Object>> confirmationTools(List<ToolUseBlock> tools) {
-        return tools.stream().map(tool -> {
-            Map<String, Object> view = new LinkedHashMap<>();
-            view.put("toolCallId", tool.getId());
-            view.put("name", tool.getName());
-            view.put("input", tool.getInput());
-            view.put("state", tool.getState() == null ? null : tool.getState().name());
-            return view;
-        }).toList();
+        detachedRuns.shutdown();
     }
 
     /**

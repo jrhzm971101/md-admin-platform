@@ -408,7 +408,11 @@ public class ConfigurableAgentBuilder {
             builder.skillRepository(repo);
         }
         applyStateStore(builder, def);
-        applyTuning(builder, def, contextPolicy);
+        new HarnessExecutionConfigurer(
+                modelFactory,
+                this::configuredMiddleware,
+                platformProperties.getWorkspaceRoot())
+                .apply(builder, def, contextPolicy);
         applyTrace(builder, def);
         builder.middleware(businessErrorGuard);
         Map<String, AtomicReference<AbstractFilesystem>> sharedFilesystemRefs =
@@ -700,404 +704,9 @@ public class ConfigurableAgentBuilder {
         }
     }
 
-    private void applyTuning(
-            HarnessAgent.Builder builder,
-            AgentDefinition def,
-            ContextPolicyResolver.EffectiveContextPolicy contextPolicy) {
-        if (def.getMaxIters() != null) {
-            builder.maxIters(def.getMaxIters());
-        }
-        if (def.getMaxRetries() != null) {
-            builder.maxRetries(def.getMaxRetries());
-        }
-        if (notBlank(def.getDefaultSessionId())) {
-            builder.defaultSessionId(def.getDefaultSessionId());
-        }
-        if (def.getEnableMetaTool() != null) {
-            builder.enableMetaTool(def.getEnableMetaTool());
-        }
-        if (def.getEnablePendingToolRecovery() != null) {
-            builder.enablePendingToolRecovery(def.getEnablePendingToolRecovery());
-        }
-        // 多中间件按声明顺序逐个注册：框架按注册顺序包洋葱，顺序即执行先后
-        for (String middlewareBean : def.getMiddleware()) {
-            MiddlewareBase configured = configuredMiddleware(middlewareBean);
-            if (configured != null) {
-                builder.middleware(configured);
-            }
-        }
-        if (def.getCheckRunning() != null) {
-            builder.checkRunning(def.getCheckRunning());
-        }
-        if (def.getEnableTaskList() != null) {
-            builder.enableTaskList(def.getEnableTaskList());
-        }
-        if (def.getStopOnReject() != null) {
-            builder.stopOnReject(def.getStopOnReject());
-        }
-        if (notBlank(def.getFallbackModelRef())) {
-            builder.fallbackModel(modelFactory.resolve(def.getFallbackModelRef()));
-        }
-        if (notBlank(def.getAgentId())) {
-            builder.agentId(def.getAgentId());
-        }
-        if (notBlank(def.getEnvironment())) {
-            builder.environment(def.getEnvironment());
-        }
-        if (notBlank(def.getEnvironmentMemory())) {
-            builder.environmentMemory(def.getEnvironmentMemory());
-        }
-        // project-global-skills-dir 不再接线：技能内容的唯一来源是按 skill-names 从 MySQL 解析，
-        // 文件目录只作为历史数据保留，不参与装配。
-        if (contextPolicy.maxContextTokens() != null) {
-            builder.maxContextTokens(contextPolicy.maxContextTokens());
-        }
-        if (def.getEnableAgentTracingLog() != null) {
-            builder.enableAgentTracingLog(def.getEnableAgentTracingLog());
-        }
-        if (def.getSkillsEnabled() != null) {
-            builder.skillsEnabled(def.getSkillsEnabled());
-        }
-        if (!def.getEnableSkills().isEmpty()) {
-            builder.enableSkills(def.getEnableSkills().toArray(new String[0]));
-        }
-        if (!def.getDisableSkills().isEmpty()) {
-            builder.disableSkills(def.getDisableSkills().toArray(new String[0]));
-        }
-        if (def.getEnablePlanMode() != null) {
-            builder.enablePlanMode(def.getEnablePlanMode());
-        }
-        if (notBlank(def.getPlanFileDirectory())) {
-            builder.planFileDirectory(def.getPlanFileDirectory());
-        }
-        if (def.getPlanModeAllowShell() != null) {
-            builder.allowShellInPlanMode(def.getPlanModeAllowShell());
-        }
-        if (def.getUseLegacyXmlWorkspaceContext() != null) {
-            builder.useLegacyXmlWorkspaceContext(def.getUseLegacyXmlWorkspaceContext());
-        }
-        applyAdditionalContextFiles(builder, def);
-        applySkillManageTool(builder, def);
-        applyDisableFlags(builder, def);
-        applyMemory(builder, def, contextPolicy);
-    }
-
     private String resolveHarnessWorkspace(AgentDefinition def) {
         return (def.getWorkspace() != null && !def.getWorkspace().isBlank())
                 ? def.getWorkspace().trim() : "harness/" + def.getName();
-    }
-
-    // ==================== HARNESS 扩展装配（压缩 / 记忆 / 驱逐 / 三态开关） ====================
-
-    /** 附加上下文文件：逐个透传（框架侧是追加语义，可多次调用）。 */
-    private void applyAdditionalContextFiles(HarnessAgent.Builder builder, AgentDefinition def) {
-        for (String file : def.getAdditionalContextFiles()) {
-            if (notBlank(file)) {
-                builder.additionalContextFile(file.trim());
-            }
-        }
-    }
-
-    /**
-     * 技能管理工具（让 agent 自己起草 / 晋升技能）。
-     *
-     * <p>配置项存在即视为开启：页面上填了 drafts-dir 却因为开关没勾而不生效，
-     * 是典型的"配了看不出效果"。开关字段只在<b>没有配置</b>时才单独生效。
-     */
-    private void applySkillManageTool(HarnessAgent.Builder builder, AgentDefinition def) {
-        Map<String, Object> raw = def.getSkillManageConfig();
-        if (raw != null && !raw.isEmpty()) {
-            SkillManageConfig.Builder cfg = SkillManageConfig.builder();
-            if (raw.get("autoPromote") instanceof Boolean b) {
-                cfg.autoPromote(b);
-            }
-            if (raw.get("securityScan") instanceof Boolean b) {
-                cfg.securityScan(b);
-            }
-            if (raw.get("draftsDir") instanceof String s && notBlank(s)) {
-                cfg.draftsDir(s);
-            }
-            if (raw.get("mainDir") instanceof String s && notBlank(s)) {
-                cfg.mainDir(s);
-            }
-            builder.enableSkillManageTool(cfg.build());
-            return;
-        }
-        if (def.getSkillManageToolEnabled() != null) {
-            builder.enableSkillManageTool(def.getSkillManageToolEnabled());
-        }
-    }
-
-    /**
-     * 13 个 {@code disableXxx()} 三态开关。
-     *
-     * <p>三态语义：{@code TRUE} = 调 {@code disableXxx()}；{@code FALSE} = 显式要求开启；
-     * {@code null} = 未设置。后两者在这里都是「不调用任何方法」——
-     * 框架这批开关的默认值各不相同（有的默认开、有的默认关），所以「显式开启」的唯一正确表达
-     * 就是「什么都不做，用框架默认」，不能自作主张传 false。
-     *
-     * <p>这也是页面必须能区分 null 与 false 的原因（设计文档 §10.4）：
-     * 否则会把「当次框架默认值」写死进库，将来框架改默认值，库里还留着旧语义。
-     */
-    private void applyDisableFlags(HarnessAgent.Builder builder, AgentDefinition def) {
-        if (Boolean.TRUE.equals(def.getDisableFilesystemTools())) {
-            builder.disableFilesystemTools();
-        }
-        if (Boolean.TRUE.equals(def.getDisableShellTool())) {
-            builder.disableShellTool();
-        }
-        if (Boolean.TRUE.equals(def.getDisableMemoryTools())) {
-            builder.disableMemoryTools();
-        }
-        if (Boolean.TRUE.equals(def.getDisableMemoryHooks())) {
-            builder.disableMemoryHooks();
-        }
-        if (Boolean.TRUE.equals(def.getDisableTranscript())) {
-            builder.disableTranscript();
-        }
-        if (Boolean.TRUE.equals(def.getDisableSessionPersistence())) {
-            builder.disableSessionPersistence();
-        }
-        if (Boolean.TRUE.equals(def.getDisableWorkspaceContext())) {
-            builder.disableWorkspaceContext();
-        }
-        if (Boolean.TRUE.equals(def.getDisableAtPathExpansion())) {
-            builder.disableAtPathExpansion();
-        }
-        if (Boolean.TRUE.equals(def.getDisableSubagents())) {
-            builder.disableSubagents();
-        }
-        if (Boolean.TRUE.equals(def.getDisableDynamicSubagents())) {
-            builder.disableDynamicSubagents();
-        }
-        if (Boolean.TRUE.equals(def.getDisableDynamicSkills())) {
-            builder.disableDynamicSkills();
-        }
-        // disable_default_workspace_skills 刻意不在这里接线：HARNESS 的技能来源统一由
-        // applySkillSourcePolicy 决定（无条件关闭工作区技能扫描），DB 字段对 HARNESS 已无意义。
-        if (Boolean.TRUE.equals(def.getDisableToolsConfig())) {
-            builder.disableToolsConfig();
-        }
-    }
-
-    /** 上下文压缩 / 记忆 / 工具结果驱逐 —— 三块同属"上下文怎么收敛"，一起装配。 */
-    private void applyMemory(
-            HarnessAgent.Builder builder,
-            AgentDefinition def,
-            ContextPolicyResolver.EffectiveContextPolicy policy) {
-        applyCompaction(builder, def, policy);
-        applyMemoryConfig(builder, def, policy);
-        applyToolResultEviction(builder, def, policy);
-    }
-
-    /**
-     * 上下文压缩。
-     *
-     * <p>三条互斥路径，顺序不能颠倒：
-     * <ol>
-     *   <li>{@code compaction-disabled=true} → 只调 {@code disableCompaction()}，
-     *       后面那批阈值<b>全部忽略</b>（框架侧 disable 优先，传了也不生效）；</li>
-     *   <li>没有任何阈值 → <b>什么都不传</b>，让框架用自己的默认 config。
-     *       这里如果自作主张传一个空 builder，等于把框架默认值抄进我们的代码，框架升级就漂移；</li>
-     *   <li>有阈值 → 建 builder，只 set 显式配过的项（builder 未 set 的字段保持框架默认）。</li>
-     * </ol>
-     */
-    private void applyCompaction(
-            HarnessAgent.Builder builder,
-            AgentDefinition def,
-            ContextPolicyResolver.EffectiveContextPolicy policy) {
-        if (policy.compactionDisabled()) {
-            builder.disableCompaction();
-            return;
-        }
-        if (!policy.compactionConfigured()) {
-            return;
-        }
-        CompactionConfig.Builder cfg = CompactionConfig.builder();
-        if (def.getTriggerMessages() != null) {
-            cfg.triggerMessages(def.getTriggerMessages());
-        }
-        if (def.getTriggerTokens() != null) {
-            cfg.triggerTokens(def.getTriggerTokens());
-        }
-        if (def.getReserved() != null) {
-            cfg.reserved(def.getReserved());
-        }
-        if (def.getKeepMessages() != null) {
-            cfg.keepMessages(def.getKeepMessages());
-        }
-        if (def.getKeepTokens() != null) {
-            cfg.keepTokens(def.getKeepTokens());
-        }
-        if (def.getKeepTokensMin() != null) {
-            cfg.keepTokensMin(def.getKeepTokensMin());
-        }
-        if (def.getKeepTokensMax() != null) {
-            cfg.keepTokensMax(def.getKeepTokensMax());
-        }
-        if (def.getKeepTokensRatio() != null) {
-            cfg.keepTokensRatio(def.getKeepTokensRatio().doubleValue());
-        }
-        if (notBlank(def.getSummaryPrompt())) {
-            cfg.summaryPrompt(def.getSummaryPrompt());
-        }
-        if (def.getFlushBeforeCompact() != null) {
-            cfg.flushBeforeCompact(def.getFlushBeforeCompact());
-        }
-//        if (def.getOffloadBeforeCompact() != null) {
-//            cfg.offloadBeforeCompact(def.getOffloadBeforeCompact());
-//        }
-        if (notBlank(policy.compactionModelRef())) {
-            cfg.model(modelFactory.resolve(policy.compactionModelRef()));
-        }
-        CompactionConfig.TruncateArgsConfig truncate = buildTruncateArgs(def.getTruncateArgs());
-        if (truncate != null) {
-            cfg.truncateArgs(truncate);
-        }
-        CompactionConfig.PruneConfig prune = buildPrune(def.getPrune());
-        if (prune != null) {
-            cfg.prune(prune);
-        }
-        builder.compaction(cfg.build());
-    }
-
-    /** {@code TruncateArgsConfig}：JSON 列 → 框架内部类。全空返回 null，交给调用方走"什么都不传"。 */
-    private static CompactionConfig.TruncateArgsConfig buildTruncateArgs(Map<String, Object> raw) {
-        if (raw == null || raw.isEmpty()) {
-            return null;
-        }
-        CompactionConfig.TruncateArgsConfig.TruncateArgsBuilder cfg =
-                CompactionConfig.TruncateArgsConfig.builder();
-        Integer v;
-        if ((v = intOf(raw, "triggerMessages")) != null) {
-            cfg.triggerMessages(v);
-        }
-        if ((v = intOf(raw, "triggerTokens")) != null) {
-            cfg.triggerTokens(v);
-        }
-        if ((v = intOf(raw, "keepMessages")) != null) {
-            cfg.keepMessages(v);
-        }
-        if ((v = intOf(raw, "keepTokens")) != null) {
-            cfg.keepTokens(v);
-        }
-        if ((v = intOf(raw, "maxArgLength")) != null) {
-            cfg.maxArgLength(v);
-        }
-        if (raw.get("truncationText") instanceof String s && notBlank(s)) {
-            cfg.truncationText(s);
-        }
-        return cfg.build();
-    }
-
-    /** {@code PruneConfig}：JSON 列 → 框架内部类，语义同 {@link #buildTruncateArgs(Map)}。 */
-    private static CompactionConfig.PruneConfig buildPrune(Map<String, Object> raw) {
-        if (raw == null || raw.isEmpty()) {
-            return null;
-        }
-        CompactionConfig.PruneConfig.PruneBuilder cfg = CompactionConfig.PruneConfig.builder();
-        Integer v;
-        if ((v = intOf(raw, "protectTokens")) != null) {
-            cfg.protectTokens(v);
-        }
-        if ((v = intOf(raw, "minimumTokens")) != null) {
-            cfg.minimumTokens(v);
-        }
-        if ((v = intOf(raw, "maxOutputChars")) != null) {
-            cfg.maxOutputChars(v);
-        }
-        if (raw.get("excludedTools") instanceof List<?> list) {
-            Set<String> names = new LinkedHashSet<>();
-            for (Object item : list) {
-                if (item != null) {
-                    names.add(String.valueOf(item));
-                }
-            }
-            cfg.excludedTools(names);
-        }
-        return cfg.build();
-    }
-
-    /** 记忆整理配置。与压缩同样的三种情形：没配就不传。 */
-    private void applyMemoryConfig(
-            HarnessAgent.Builder builder,
-            AgentDefinition def,
-            ContextPolicyResolver.EffectiveContextPolicy policy) {
-        if (!policy.memoryConfigured()) {
-            return;
-        }
-        MemoryConfig.Builder cfg = MemoryConfig.builder();
-        if (notBlank(policy.memoryModelRef())) {
-            cfg.model(modelFactory.resolve(policy.memoryModelRef()));
-        }
-        if (notBlank(def.getFlushPrompt())) {
-            cfg.flushPrompt(def.getFlushPrompt());
-        }
-        if (notBlank(def.getConsolidationPrompt())) {
-            cfg.consolidationPrompt(def.getConsolidationPrompt());
-        }
-        if (def.getConsolidationMaxTokens() != null) {
-            cfg.consolidationMaxTokens(def.getConsolidationMaxTokens());
-        }
-        if (def.getConsolidationMinGapMs() != null) {
-            cfg.consolidationMinGap(Duration.ofMillis(def.getConsolidationMinGapMs()));
-        }
-        if (def.getDailyFileRetentionDays() != null) {
-            cfg.dailyFileRetentionDays(def.getDailyFileRetentionDays());
-        }
-//        if (def.getSessionRetentionDays() != null) {
-//            cfg.sessionRetentionDays(def.getSessionRetentionDays());
-//        }
-        MemoryConfig.FlushTrigger trigger = toFlushTrigger(policy.memoryFlush());
-        if (trigger != null) {
-            cfg.flushTrigger(trigger);
-        }
-        builder.memory(cfg.build());
-    }
-
-    private static MemoryConfig.FlushTrigger toFlushTrigger(ContextPolicyResolver.MemoryFlush flush) {
-        if (flush == null) {
-            return null;
-        }
-        return switch (flush.mode()) {
-            case ALWAYS -> MemoryConfig.FlushTrigger.always();
-            case NEVER -> MemoryConfig.FlushTrigger.never();
-            case THROTTLED -> MemoryConfig.FlushTrigger.throttled(Duration.ofMillis(flush.intervalMs()));
-        };
-    }
-
-    /** 工具结果驱逐：大结果转存到磁盘、上下文只留预览。关掉与没配同样是两条路径。 */
-    private void applyToolResultEviction(
-            HarnessAgent.Builder builder,
-            AgentDefinition def,
-            ContextPolicyResolver.EffectiveContextPolicy policy) {
-        if (policy.evictionDisabled()) {
-            builder.disableToolResultEviction();
-            return;
-        }
-        if (!policy.evictionConfigured()) {
-            return;
-        }
-        ToolResultEvictionConfig.Builder cfg = ToolResultEvictionConfig.builder();
-        if (def.getEvictMaxResultChars() != null) {
-            cfg.maxResultChars(def.getEvictMaxResultChars());
-        }
-        if (def.getEvictPreviewChars() != null) {
-            cfg.previewChars(def.getEvictPreviewChars());
-        }
-        if (notBlank(def.getEvictPath())) {
-            cfg.evictionPath(def.getEvictPath());
-        }
-        if (!def.getEvictExcludedTools().isEmpty()) {
-            cfg.excludedToolNames(new LinkedHashSet<>(def.getEvictExcludedTools()));
-        }
-        builder.toolResultEviction(cfg.build());
-    }
-
-    /** JSON 列里的数字统一按 {@link Number} 取（Jackson 反序列化可能是 Integer / Long / Double）。 */
-    private static Integer intOf(Map<String, Object> raw, String key) {
-        Object value = raw.get(key);
-        return value instanceof Number n ? n.intValue() : null;
     }
 
     // ==================== 解析 ====================
@@ -1113,70 +722,22 @@ public class ConfigurableAgentBuilder {
 
     /** 工具集 = Spring 工具 bean + MCP 远端工具（MCP 名与 skills 同源，按名解析）。 */
     Toolkit buildToolkit(AgentDefinition def, CompiledAgentPermission permission) {
-        Toolkit toolkit = environmentInstanceToolInterceptor == null
-                ? new Toolkit()
-                : new Toolkit(ToolkitConfig.builder()
-                        .interceptor(environmentInstanceToolInterceptor)
-                        .build());
-        Toolkit discovered = new Toolkit();
-        Map<String, List<ToolMeta>> toolsByBean = toolCatalog.groupedByBeanName();
-        List<String> effectiveTools = effectiveTools(def);
-        for (String name : effectiveTools) {
-            discovered.registerTool(getBean(name, Object.class));
-        }
-        for (String beanName : effectiveTools) {
-            for (ToolMeta meta : toolsByBean.getOrDefault(beanName, List.of())) {
-                AgentTool delegate = discovered.getTool(meta.name());
-                if (delegate == null) {
-                    continue;
-                }
-                List<String> parameterRules =
-                        permission.parameterRuleContents().getOrDefault(meta.name(), List.of());
-                toolkit.registerAgentTool(
-                        parameterRules.isEmpty() || meta.kind() == ToolDefinitionKind.AGENT_TOOL
-                        ? delegate
-                        : new PermissionAwareTool(delegate));
-            }
-        }
-        if (listEnvironmentInstances != null
-                && !toolkit.getToolNames().contains("list-environment-instances")) {
-            toolkit.registerTool(listEnvironmentInstances);
-        }
-        Set<String> localToolNames = new LinkedHashSet<>(toolkit.getToolNames());
-        List<McpServerBinding> mcpBindings = resolveMcpBindings(def);
-        registerMcpClients(toolkit, mcpBindings);
-        registerSkillToolGroups(toolkit, def);
-        Map<String, AgentTraceRuntime.ToolIdentity> identities = new LinkedHashMap<>();
-        for (String toolName : localToolNames) {
-            identities.put(toolName, new AgentTraceRuntime.ToolIdentity("LOCAL", null));
-        }
-        for (McpServerBinding binding : mcpBindings) {
-            for (String toolName : binding.toolNames()) {
-                identities.put(toolName,
-                        new AgentTraceRuntime.ToolIdentity("MCP", binding.name()));
-            }
-        }
-        if (runTraceMiddleware != null) {
-            runTraceMiddleware.registerToolIdentities(def.getName(), identities);
-        }
-        return toolkit;
+        return toolkitAssembler().build(def, permission);
     }
 
-    /**
-     * 文件产物能力仅对 HARNESS Agent 自动开放：HARNESS 的沙箱里会产生任意文件，
-     * 需要 artifact-upload-file / artifact-export-* 把文件上传到 TOS 并回传预签名链接。
-     * 普通 REACT Agent 不自动注入，即使配置中误带 artifactExportTool 也会被过滤。
-     * 上下文缺失（例如非对话渠道）时工具本身会拒绝，不会把文件错误归属给默认用户。
-     */
+    private AgentToolkitAssembler toolkitAssembler() {
+        return new AgentToolkitAssembler(
+                applicationContext,
+                toolCatalog,
+                runTraceMiddleware,
+                environmentInstanceToolInterceptor,
+                listEnvironmentInstances,
+                dbMcpClientFactory);
+    }
+
+    /** 保留给现有装配测试直接验证 HARNESS 的产物工具归属。 */
     private List<String> effectiveTools(AgentDefinition def) {
-        LinkedHashSet<String> names = new LinkedHashSet<>(def.getTools());
-        if (def.getType() == AgentDefinition.Type.HARNESS
-                && applicationContext.containsBean("artifactExportTool")) {
-            names.add("artifactExportTool");
-        } else {
-            names.remove("artifactExportTool");
-        }
-        return List.copyOf(names);
+        return toolkitAssembler().effectiveTools(def);
     }
 
     /**
@@ -1189,67 +750,7 @@ public class ConfigurableAgentBuilder {
      * 不能让 Skill 激活状态反过来控制它。两条绑定的并集仍成立，只是显式直接绑定的优先级更高。
      */
     void registerSkillToolGroups(Toolkit toolkit, AgentDefinition def) {
-        List<AgentTraceRuntime.SkillToolGroupBinding> traceBindings = new ArrayList<>();
-        if (def.getToolGroups().isEmpty()) {
-            if (runTraceMiddleware != null) {
-                runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
-            }
-            return;
-        }
-        if (def.getType() == AgentDefinition.Type.HARNESS) {
-            /*
-             * Harness 的工具选择发生在其自身运行时，AgentScope 的 SkillToolGroup 只在
-             * REACT 的 load_skill 链路中激活。若这里仍创建 inactive group，成员虽然已注册进
-             * Toolkit，却会从 Harness 模型 schema 中隐藏，表现为“日志显示有 19 个工具，
-             * 模型实际只能看到 execute”。Harness 绑定工具组表示显式授予能力，因此保持成员
-             * 为普通 active tool；工具组激活 skill 仍保留给 REACT 使用。
-             */
-            if (runTraceMiddleware != null) {
-                runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
-            }
-            log.info("[Agent] {} 为 HARNESS，工具组 {} 的成员直接生效，不创建 inactive SkillToolGroup",
-                    def.getName(),
-                    def.getToolGroups().stream().map(ToolGroupSpec::groupKey).toList());
-            return;
-        }
-        Map<String, List<ToolMeta>> catalog = toolCatalog.groupedByBeanName();
-        Set<String> directBeans = new HashSet<>(def.getDirectTools());
-        for (ToolGroupSpec group : def.getToolGroups()) {
-            if (notBlank(group.skillName())) {
-                LinkedHashSet<String> runtimeToolNames = new LinkedHashSet<>();
-                for (String beanName : group.toolBeanNames()) {
-                    if (directBeans.contains(beanName)) {
-                        continue;
-                    }
-                    for (ToolMeta meta : catalog.getOrDefault(beanName, List.of())) {
-                        runtimeToolNames.add(meta.name());
-                    }
-                }
-                if (runtimeToolNames.isEmpty()) {
-                    log.warn("[Agent] {} 的工具组 {} 没有可动态激活的成员（成员可能全部被直接绑定覆盖）",
-                            def.getName(), group.groupKey());
-                    continue;
-                }
-                String description = notBlank(group.description())
-                        ? group.description()
-                        : group.displayName();
-                toolkit.createSkillToolGroup(
-                        group.groupKey(),
-                        description,
-                        false,
-                        group.skillName());
-                for (String toolName : runtimeToolNames) {
-                    toolkit.addToolToGroup(group.groupKey(), toolName);
-                }
-                traceBindings.add(new AgentTraceRuntime.SkillToolGroupBinding(
-                        group.groupKey(), group.skillName(), List.copyOf(runtimeToolNames)));
-                log.info("[Agent] {} 注册 SkillToolGroup: group={}, skill={}, tools={}",
-                        def.getName(), group.groupKey(), group.skillName(), runtimeToolNames);
-            }
-        }
-        if (runTraceMiddleware != null) {
-            runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
-        }
+        toolkitAssembler().registerSkillToolGroups(toolkit, def);
     }
 
     /**
@@ -1264,44 +765,12 @@ public class ConfigurableAgentBuilder {
      * 看到的工具不一样」这种在页面上无法解释的状态。名单随绑定一起传进来（见 {@link McpServerBinding}）。
      */
     static void registerMcpClients(Toolkit toolkit, List<McpServerBinding> bindings) {
-        for (McpServerBinding binding : bindings) {
-            if (binding.filtered()) {
-                log.info("[MCP] {} 工具过滤: enable={} disable={}",
-                        binding.name(), binding.enableTools(), binding.disableTools());
-            }
-            toolkit.registration()
-                    .mcpClient(binding.client())
-                    .enableTools(binding.enableTools())
-                    .disableTools(binding.disableTools())
-                    .apply();
-        }
+        AgentToolkitAssembler.registerMcpClients(toolkit, bindings);
     }
 
     /** 是否显式提供 toolkit：声明了工具 bean 或 MCP 即算。 */
     private static boolean hasToolkit(AgentDefinition def) {
         return !def.getTools().isEmpty() || !def.getMcpNames().isEmpty();
-    }
-
-    /**
-     * 解析 agent 声明的 MCP：建链并带上该 MCP 自己的工具名单。单个失败只告警跳过。
-     *
-     * <p>名单的归属只有一处：{@code md_mcp_server} 行（随绑定一起传进来，见 {@link McpServerBinding}）。
-     * 历史上还有过「名单挂在 agent 定义上」的第二条路（Nacos / Local 源），已随 Nacos 数据源一起删除。
-     */
-    private List<McpServerBinding> resolveMcpBindings(AgentDefinition def) {
-        List<String> mcpNames = def.getMcpNames();
-        if (mcpNames == null || mcpNames.isEmpty()) {
-            return List.of();
-        }
-        List<McpServerBinding> bindings = dbMcpClientFactory.resolveAll(mcpNames);
-        if (bindings.size() < mcpNames.size()) {
-            // resolveAll 对单个 MCP 只逐条 ERROR 后跳过，「少挂了」这件事必须在这里再说一次：
-            // 工具少了只在模型行为上体现，页面与接口都看不出来（2026-09-24 的事故就是这样藏了两天）。
-            log.warn("[Agent] {} 的 MCP 未全部挂载: 成功 {}/{}，缺失原因见上方的 [MCP] 行",
-                    def.getName(), bindings.size(), mcpNames.size());
-        }
-        log.info("[Agent] {} 挂载 MCP: {} (成功 {} 个)", def.getName(), mcpNames, bindings.size());
-        return bindings;
     }
 
     /**

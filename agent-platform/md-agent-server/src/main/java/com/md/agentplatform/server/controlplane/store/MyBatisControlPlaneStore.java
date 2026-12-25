@@ -69,6 +69,9 @@ import java.util.function.Function;
 /**
  * {@link ControlPlaneStore} 的 MySQL 实现（MyBatis-Plus）。
  *
+ * <p>本类只保留事务门面、发布/回滚编排和少量跨领域查询；Agent、渠道、模型、工作流、
+ * 写入校验与版本快照分别由同包职责组件处理，避免再次长成单个上帝类。
+ *
  * <h2>一、这个类只做三件事</h2>
  * 行模型的读写、聚合的整体替换、以及"引用完整性"这一条事务内校验。
  * <b>不做</b>领域对象转换（那是 {@code AgentDefinitionResolver} 的事）、
@@ -170,17 +173,12 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
      * 绕过接口就能把未校验的图发布出去，而页面上看不出任何区别。
      */
     private final WorkflowValidator workflowValidator;
-
-    /**
-     * 专用于快照 JSON 的序列化器，<b>刻意不复用容器里的 ObjectMapper</b>。
-     *
-     * <p>快照是落进 LONGTEXT 列、要能跨版本读回来的持久化格式。
-     * 容器的 ObjectMapper 会被别人改（SNAKE_CASE、NON_NULL、自定义模块……），
-     * 那种改动对接口响应是无害的偏好，对已落库的快照却是"语料格式变了"，
-     * 后果是老快照回滚时反序列化出 null 字段 —— 一个改 Jackson 配置的人根本想不到的连带影响。
-     * 自己的实例把这份格式钉死在本类里。
-     */
-    private final ObjectMapper snapshotMapper = new ObjectMapper();
+    private final ControlPlanePayloadValidator payloadValidator;
+    private final ControlPlaneSnapshotStore snapshots;
+    private final WorkflowControlPlaneStore workflows;
+    private final ChannelControlPlaneStore channels;
+    private final AgentControlPlaneStore agents;
+    private final ModelControlPlaneStore models;
 
     public MyBatisControlPlaneStore(AgentMapper agentMapper, AgentRefMapper refMapper,
                                     AgentRuntimeMapper runtimeMapper, AgentMemoryMapper memoryMapper,
@@ -213,6 +211,20 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
         this.workflowMapper = workflowMapper;
         this.workflowNodeRefMapper = workflowNodeRefMapper;
         this.workflowValidator = workflowValidator;
+        this.payloadValidator = new ControlPlanePayloadValidator(
+                agentMapper, subAgentMapper, toolGroupMapper,
+                promptMapper, mcpMapper, skillMetaMapper);
+        this.snapshots = new ControlPlaneSnapshotStore(versionMapper);
+        this.workflows = new WorkflowControlPlaneStore(
+                workflowMapper, workflowNodeRefMapper, agentMapper,
+                versionMapper, workflowValidator, snapshots);
+        this.channels = new ChannelControlPlaneStore(
+                channelMapper, channelBindingMapper, versionMapper, payloadValidator);
+        this.agents = new AgentControlPlaneStore(
+                agentMapper, refMapper, runtimeMapper, memoryMapper,
+                workspaceMapper, subAgentMapper, agentToolGroupMapper,
+                versionMapper, payloadValidator);
+        this.models = new ModelControlPlaneStore(modelMapper, versionMapper);
     }
 
     // ==================================================================================
@@ -221,139 +233,23 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
 
     @Override
     public List<AgentEntity> listAgents() {
-        return agentMapper.selectList(Wrappers.<AgentEntity>lambdaQuery()
-                .orderByDesc(AgentEntity::getUpdatedAtMs)
-                // 补一个名字升序：同一毫秒更新的两个 agent 否则顺序不稳，
-                // 列表刷新时会看到两条记录来回换位。
-                .orderByAsc(AgentEntity::getAgentName));
+        return agents.list();
     }
 
     @Override
     public AgentEntity findAgent(String agentName) {
-        return agentName == null || agentName.isBlank() ? null : agentMapper.selectById(agentName);
+        return agents.find(agentName);
     }
 
     @Override
     public AgentDefinitionBundle loadAgentBundle(String agentName) {
-        if (agentName == null || agentName.isBlank()) {
-            return null;
-        }
-        AgentEntity agent = agentMapper.selectById(agentName);
-        if (agent == null) {
-            return null;
-        }
-        AgentDefinitionBundle bundle = new AgentDefinitionBundle();
-        bundle.setAgent(agent);
-        bundle.setRef(refMapper.selectById(agentName));
-        bundle.setRuntime(runtimeMapper.selectById(agentName));
-        bundle.setMemory(memoryMapper.selectById(agentName));
-        bundle.setWorkspace(workspaceMapper.selectById(agentName));
-        bundle.setSubAgents(loadSubAgents(agentName));
-        bundle.setToolGroupKeys(loadToolGroupKeys(agentName));
-        return bundle;
+        return agents.loadBundle(agentName);
     }
 
     @Override
     public List<AgentDefinitionBundle> loadAllAgentBundles() {
-        // 6 条全表查询 + 内存分组。逐个 agent 查 6 次在 14 个 agent 时就是 84 条 SQL，
-        // 而且每加一个 agent 线性变差 —— 控制面表的数据量是"人手维护的元数据"，
-        // 全表读回来的成本可以忽略，这个取舍写在这里以免后人"优化"回去。
-        List<AgentEntity> agents = agentMapper.selectList(Wrappers.<AgentEntity>lambdaQuery()
-                .orderByAsc(AgentEntity::getAgentName));
-        Map<String, AgentRefEntity> refs = index(refMapper.selectList(null), AgentRefEntity::getAgentName);
-        Map<String, AgentRuntimeEntity> runtimes =
-                index(runtimeMapper.selectList(null), AgentRuntimeEntity::getAgentName);
-        Map<String, AgentMemoryEntity> memories =
-                index(memoryMapper.selectList(null), AgentMemoryEntity::getAgentName);
-        Map<String, AgentWorkspaceEntity> workspaces =
-                index(workspaceMapper.selectList(null), AgentWorkspaceEntity::getAgentName);
-        // 子 agent 是有序的：先按 agent 分组、组内按 sort_order 排，
-        // 分组用 LinkedHashMap + 有序游标，保证组内顺序与 SQL 的排序一致。
-        Map<String, List<AgentSubAgentEntity>> subAgents = groupSubAgents(subAgentMapper.selectList(
-                Wrappers.<AgentSubAgentEntity>lambdaQuery()
-                        .orderByAsc(AgentSubAgentEntity::getAgentName)
-                        .orderByAsc(AgentSubAgentEntity::getSortOrder)));
-        Map<String, List<String>> toolGroups = groupToolGroupKeys(agentToolGroupMapper.selectList(
-                Wrappers.<AgentToolGroupEntity>lambdaQuery()
-                        .orderByAsc(AgentToolGroupEntity::getAgentName)
-                        .orderByAsc(AgentToolGroupEntity::getSortOrder)
-                        .orderByAsc(AgentToolGroupEntity::getGroupKey)));
-
-        List<AgentDefinitionBundle> bundles = new ArrayList<>(agents.size());
-        for (AgentEntity agent : agents) {
-            String name = agent.getAgentName();
-            AgentDefinitionBundle bundle = new AgentDefinitionBundle();
-            bundle.setAgent(agent);
-            bundle.setRef(refs.get(name));
-            bundle.setRuntime(runtimes.get(name));
-            bundle.setMemory(memories.get(name));
-            bundle.setWorkspace(workspaces.get(name));
-            bundle.setSubAgents(subAgents.getOrDefault(name, List.of()));
-            bundle.setToolGroupKeys(toolGroups.getOrDefault(name, List.of()));
-            bundles.add(bundle);
-        }
-        log.debug("控制面加载 agent 定义束: {} 个", bundles.size());
-        return bundles;
+        return agents.loadAllBundles();
     }
-
-    // ==================================================================================
-    // 私有：读取辅助
-    // ==================================================================================
-
-    /** 某个 agent 的子 agent 声明，按 sort_order 升序 —— 顺序即页面表格顺序，也影响装配时的呈现顺序。 */
-    private List<AgentSubAgentEntity> loadSubAgents(String agentName) {
-        return subAgentMapper.selectList(Wrappers.<AgentSubAgentEntity>lambdaQuery()
-                .eq(AgentSubAgentEntity::getAgentName, agentName)
-                .orderByAsc(AgentSubAgentEntity::getSortOrder));
-    }
-
-    /** 某个 Agent 绑定的工具组键，按页面保存顺序返回。 */
-    private List<String> loadToolGroupKeys(String agentName) {
-        return agentToolGroupMapper.selectList(Wrappers.<AgentToolGroupEntity>lambdaQuery()
-                        .eq(AgentToolGroupEntity::getAgentName, agentName)
-                        .orderByAsc(AgentToolGroupEntity::getSortOrder)
-                        .orderByAsc(AgentToolGroupEntity::getGroupKey))
-                .stream()
-                .map(AgentToolGroupEntity::getGroupKey)
-                .toList();
-    }
-
-    /**
-     * 把一批行按某个键建索引。
-     *
-     * <p>用 {@code Function} 传取键逻辑，而不是给这几张表抽一个公共接口：
-     * 它们唯一的共同点就是"外键是 agent_name"，为这个共同点造一个接口，
-     * 会让人以为它们还有别的共性。四张表各传一个方法引用，意图反而更直白。
-     *
-     * <p>键重复时后写覆盖先写：这些是"每个 agent 一行"的表，重复意味着主键约束被绕过，
-     * 属于不可能发生的情况；真发生了也只是装配到错的那行，不会静默丢数据。
-     */
-    private static <T> Map<String, T> index(List<T> rows, Function<T, String> keyFn) {
-        Map<String, T> indexed = new HashMap<>(Math.max(16, rows.size() * 2));
-        for (T row : rows) {
-            indexed.put(keyFn.apply(row), row);
-        }
-        return indexed;
-    }
-
-    /** 子 agent 行按父 agent 名分组；组内保持 SQL 给出的 sort_order 顺序（见调用方注释）。 */
-    private static Map<String, List<AgentSubAgentEntity>> groupSubAgents(List<AgentSubAgentEntity> rows) {
-        Map<String, List<AgentSubAgentEntity>> grouped = new LinkedHashMap<>();
-        for (AgentSubAgentEntity row : rows) {
-            grouped.computeIfAbsent(row.getAgentName(), key -> new ArrayList<>(4)).add(row);
-        }
-        return grouped;
-    }
-
-    private static Map<String, List<String>> groupToolGroupKeys(List<AgentToolGroupEntity> rows) {
-        Map<String, List<String>> grouped = new LinkedHashMap<>();
-        for (AgentToolGroupEntity row : rows) {
-            grouped.computeIfAbsent(row.getAgentName(), ignored -> new ArrayList<>(4))
-                    .add(row.getGroupKey());
-        }
-        return grouped;
-    }
-
 
     // ==================================================================================
     // 二、agent 写
@@ -362,158 +258,19 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Override
     @Transactional
     public boolean createAgent(AgentDefinitionBundle bundle, String operator) {
-        validateAgentContent(bundle);
-        AgentEntity incoming = bundle.getAgent();
-        if (agentMapper.selectById(incoming.getAgentName()) != null) {
-            // 重名属于重复提交 / 并发下的正常竞争，用返回值表达，不抛异常（约定见接口注释第三节）。
-            return false;
-        }
-        long now = System.currentTimeMillis();
-        // 生命周期字段由存储层覆盖：请求体里带的 version / status 一律不作数，理由见 GovernedRow#initGovernance。
-        incoming.initGovernance(operator, now);
-        if (incoming.getEnabled() == null) {
-            // enabled 是 NOT NULL 列，而"新建出来的 agent 一般是拿来用的"，缺省给 true。
-            incoming.setEnabled(Boolean.TRUE);
-        }
-        replaceAgentRows(bundle);
-        log.info("控制面新建 agent: {} type={} operator={}", incoming.getAgentName(),
-                incoming.getAgentType(), operator);
-        return true;
+        return agents.create(bundle, operator);
     }
 
     @Override
     @Transactional
     public boolean saveAgent(AgentDefinitionBundle bundle, String operator) {
-        AgentEntity incoming = bundle == null ? null : bundle.getAgent();
-        if (incoming == null || isBlank(incoming.getAgentName())) {
-            throw new ControlPlaneValidationException("agent-name 不能为空");
-        }
-        AgentEntity existing = agentMapper.selectById(incoming.getAgentName());
-        if (existing == null) {
-            return false;
-        }
-        // ── 类型变更（2026-09-22；2026-12-24 允许 REACT → HARNESS）──
-        // advanceDraft 只继承治理字段，不继承 agentType。降级 HARNESS → REACT 会丢掉子 Agent
-        // 和 workspace 结构，继续禁止。升级 REACT → HARNESS 必须携带完整 workspace 行，随后
-        // replaceAgentRows 会原子替换全部关联行；升级前版本仍保留，必要时可显式回滚。
-        String existingType = normalizeType(existing.getAgentType());
-        String incomingType = normalizeType(incoming.getAgentType());
-        validateAgentTypeTransition(existingType, incomingType, bundle);
-        if (incomingType == null || incomingType.equals(existingType)) {
-            // 漏传或写成小写时以库里的归一值为准，避免校验放行后类型字段又漂移。
-            incoming.setAgentType(existingType);
-        }
-        validateAgentContent(bundle);
-        long now = System.currentTimeMillis();
-        incoming.advanceDraft(existing, operator, now);
-        if (incoming.getEnabled() == null) {
-            incoming.setEnabled(existing.getEnabled());
-        }
-        replaceAgentRows(bundle);
-        log.info("控制面保存 agent 草稿: {} → v{} status={} operator={}", incoming.getAgentName(),
-                incoming.getVersion(), incoming.getStatus(), operator);
-        return true;
+        return agents.save(bundle, operator);
     }
 
     @Override
     @Transactional
     public void deleteAgent(String agentName) {
-        if (isBlank(agentName)) {
-            return;
-        }
-        // 没有外键，删除顺序不影响正确性；先删子表只是为了让"父行已删、子行还在"的中间态窗口最短。
-        subAgentMapper.deleteByAgentName(agentName);
-        agentToolGroupMapper.delete(Wrappers.<AgentToolGroupEntity>lambdaQuery()
-                .eq(AgentToolGroupEntity::getAgentName, agentName));
-        workspaceMapper.deleteById(agentName);
-        memoryMapper.deleteById(agentName);
-        runtimeMapper.deleteById(agentName);
-        refMapper.deleteById(agentName);
-        agentMapper.deleteById(agentName);
-        // 版本快照一并删除，理由见 deleteVersionsOf。
-        int snapshots = deleteVersionsOf(ResourceType.AGENT, agentName);
-        log.info("控制面删除 agent: {}（7 张表 + {} 份版本快照）", agentName, snapshots);
-    }
-
-    // ==================================================================================
-    // 私有：agent 写入辅助
-    // ==================================================================================
-
-    /**
-     * 用 bundle 的内容整体替换该 agent 的全部行（调用方保证已在事务内）。
-     *
-     * <p>create / save / rollback 三条路径共用这一段，是刻意的：
-     * 它们的差别只在"内容从哪来"（新建入参 / 编辑入参 / 旧快照），
-     * 而"这些内容怎么落成 7 张表的行"必须完全一致，否则三条路径会各自长出细微差异。
-     */
-    private void replaceAgentRows(AgentDefinitionBundle bundle) {
-        String agentName = bundle.agentName();
-        // 主表也走"先删后插"：既让保存草稿能真正清空字段（见类注释第二节），
-        // 也让三条路径不需要各自区分 insert 与 update。
-        replaceRow(agentName, bundle.getAgent(), agentMapper);
-        replaceRow(agentName, bundle.getRef(), refMapper);
-        replaceRow(agentName, bundle.getRuntime(), runtimeMapper);
-        replaceRow(agentName, bundle.getMemory(), memoryMapper);
-        replaceRow(agentName, bundle.getWorkspace(), workspaceMapper);
-        replaceSubAgents(agentName, bundle.getSubAgents());
-        replaceToolGroups(agentName, bundle.getToolGroupKeys());
-    }
-
-    /**
-     * 四张"每个 agent 一行"的关联表共用的替换逻辑。
-     *
-     * <p>入参为 null 时<b>删掉这一行</b>，而不是写一行全 null：NULL 与"没有这行"在页面上是两回事
-     * （一个 agent 没有 harness 配置，正确表达就是 md_agent_workspace 里没有它），
-     * 写一行全 null 会让"配置被清空"和"配置本来就没有"混在一起，
-     * 将来想按"是否存在 workspace 行"判断类型时就会踩坑。
-     */
-    private <T> void replaceRow(String agentName, T row, BaseMapper<T> mapper) {
-        mapper.deleteById(agentName);
-        if (row != null) {
-            mapper.insert(row);
-        }
-    }
-
-    /**
-     * 替换某个 agent 的子 agent 声明。
-     *
-     * <p>按 {@code sort_order} 落库，缺省按数组下标补齐 —— 页面表格的行序就是装配时子 agent 的呈现顺序，
-     * 不能交给数据库的物理顺序决定。
-     */
-    private void replaceSubAgents(String agentName, List<AgentSubAgentEntity> subAgents) {
-        subAgentMapper.deleteByAgentName(agentName);
-        if (subAgents == null || subAgents.isEmpty()) {
-            return;
-        }
-        int order = 0;
-        for (AgentSubAgentEntity sub : subAgents) {
-            // id 必须清空：回滚时这些行来自快照，带着上一世的自增 id，
-            // 直接插入会撞主键唯一约束（uk_agent_sub 之外还有主键）。
-            sub.setId(null);
-            sub.setAgentName(agentName);
-            if (sub.getSortOrder() == null) {
-                sub.setSortOrder(order);
-            }
-            subAgentMapper.insert(sub);
-            order++;
-        }
-    }
-
-    /** Agent 保存时整体替换工具组绑定；顺序即页面选择顺序。 */
-    private void replaceToolGroups(String agentName, List<String> groupKeys) {
-        agentToolGroupMapper.delete(Wrappers.<AgentToolGroupEntity>lambdaQuery()
-                .eq(AgentToolGroupEntity::getAgentName, agentName));
-        if (groupKeys == null || groupKeys.isEmpty()) {
-            return;
-        }
-        int order = 0;
-        for (String groupKey : groupKeys) {
-            AgentToolGroupEntity binding = new AgentToolGroupEntity();
-            binding.setAgentName(agentName);
-            binding.setGroupKey(groupKey);
-            binding.setSortOrder(order++);
-            agentToolGroupMapper.insert(binding);
-        }
+        agents.delete(agentName);
     }
 
     /**
@@ -536,176 +293,11 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     // 私有：校验
     // ==================================================================================
 
-    /**
-     * agent 内容校验 —— 一次收集全部问题再抛（理由见 {@link ControlPlaneValidationException}）。
-     *
-     * <p>校验放在存储层且和写入同一个事务，而不是放在控制器：
-     * 控制器先校验、存储层后写入，中间有一段窗口，被引用的 prompt 可能刚好被删掉，
-     * 于是就落下一个指向不存在 prompt 的 agent。放进事务里，"校验通过"与"写入完成"之间没有缝。
-     */
-    private void validateAgentContent(AgentDefinitionBundle bundle) {
-        AgentEntity agent = bundle == null ? null : bundle.getAgent();
-        if (agent == null) {
-            throw new ControlPlaneValidationException("agent 定义缺失（bundle.agent 为 null）");
-        }
-        List<String> problems = new ArrayList<>();
-        String agentName = agent.getAgentName();
-        if (isBlank(agentName)) {
-            problems.add("agent-name 不能为空");
-        }
-        // 展示名是页面卡片标题的唯一来源，留空等于给出一张没有标题的卡片。
-        // 这里不回落成 agent-name：回落看着更省事，代价是页面长期停在一堆机器名上，
-        // 那这条列就白加了。宁可让创建时多填一个字段。
-        if (isBlank(agent.getDisplayName())) {
-            problems.add("显示名不能为空（页面卡片标题用它，不填会显示成空白）");
-        } else {
-            // 顺手 trim：展示名会被写进标题与快照，前后空白在页面上看不出来，
-            // 却会让"看起来一样"的两个名字在快照里不相等。
-            agent.setDisplayName(agent.getDisplayName().trim());
-        }
-        if (isBlank(agent.getAgentType())) {
-            problems.add("agent-type 不能为空（REACT | HARNESS）");
-        } else if (!AGENT_TYPES.contains(agent.getAgentType().trim().toUpperCase(Locale.ROOT))) {
-            problems.add("agent-type 只能是 REACT 或 HARNESS，收到: " + agent.getAgentType());
-        } else {
-            // 归一大写再落库：库里只认 REACT / HARNESS 两种取值，页面传来小写不该变成第三、第四种。
-            agent.setAgentType(agent.getAgentType().trim().toUpperCase(Locale.ROOT));
-        }
-
-        AgentRefEntity ref = bundle.getRef();
-        if (ref != null) {
-            String promptKey = ref.getPromptKey();
-            if (!isBlank(promptKey) && promptMapper.selectById(promptKey) == null) {
-                problems.add("prompt 不存在: " + promptKey);
-            }
-            for (String skill : nonNull(ref.getSkillNames())) {
-                if (skillMetaMapper.selectById(skill) == null) {
-                    problems.add("skill 不存在: " + skill);
-                }
-            }
-            for (String mcp : nonNull(ref.getMcpNames())) {
-                McpServerEntity server = mcpMapper.selectById(mcp);
-                if (server == null) {
-                    problems.add("MCP 不存在: " + mcp);
-                } else if (!Boolean.TRUE.equals(server.getEnabled())) {
-                    // 停用的 MCP 不该被新引用：装配期会跳过它并告警，
-                    // 用户以为挂上了、实际没挂，这种"静默失效"必须在保存时就拦住。
-                    problems.add("MCP 已停用: " + mcp);
-                }
-            }
-        }
-
-        AgentRuntimeEntity runtime = bundle.getRuntime();
-        if (runtime != null) {
-            String mode = runtime.getPermissionMode();
-            if (isBlank(mode)) {
-                // 兼容旧快照和旧页面：未配置时保持平台此前的行为。
-                runtime.setPermissionMode("BYPASS");
-            } else {
-                String normalized = mode.trim().toUpperCase(Locale.ROOT);
-                if (!PERMISSION_MODES.contains(normalized)) {
-                    problems.add("permission-mode 非法，可选值: " + PERMISSION_MODES);
-                } else {
-                    runtime.setPermissionMode(normalized);
-                }
-            }
-        }
-
-        LinkedHashSet<String> toolGroupKeys = new LinkedHashSet<>();
-        for (String rawKey : nonNull(bundle.getToolGroupKeys())) {
-            if (isBlank(rawKey)) {
-                problems.add("工具组键不能为空");
-                continue;
-            }
-            String groupKey = rawKey.trim();
-            if (!toolGroupKeys.add(groupKey)) {
-                problems.add("工具组重复绑定: " + groupKey);
-                continue;
-            }
-            if (toolGroupMapper.selectById(groupKey) == null) {
-                problems.add("工具组不存在: " + groupKey);
-            }
-        }
-        bundle.setToolGroupKeys(new ArrayList<>(toolGroupKeys));
-
-        Set<String> declared = new HashSet<>();
-        boolean cycleReported = false;
-        for (AgentSubAgentEntity sub : nonNull(bundle.getSubAgents())) {
-            String subName = sub.getSubName();
-            if (isBlank(subName)) {
-                problems.add("子 agent 缺少 sub-name");
-                continue;
-            }
-            if (subName.equals(agentName)) {
-                problems.add("子 agent 不允许自引用: " + agentName);
-            }
-            if (!declared.add(subName)) {
-                problems.add("子 agent 重复声明: " + subName);
-                continue;
-            }
-            if (Boolean.TRUE.equals(sub.getRemote())) {
-                // 远程子 agent 不在本平台注册表里，只要求给得出端点。
-                if (isBlank(sub.getUrl())) {
-                    problems.add("远程子 agent 缺少 url: " + subName);
-                }
-                continue;
-            }
-            AgentEntity subAgent = agentMapper.selectById(subName);
-            if (subAgent == null) {
-                problems.add("子 agent 不存在: " + subName);
-            } else if (!cycleReported && reachesAgent(agentName, subName, new HashSet<>())) {
-                problems.add("子 agent 引用形成循环: " + agentName + " → " + subName);
-                cycleReported = true;
-            }
-        }
-
-        if (!problems.isEmpty()) {
-            throw new ControlPlaneValidationException(problems);
-        }
-    }
-
-    private boolean reachesAgent(String target, String current, Set<String> visited) {
-        if (target.equals(current)) {
-            return true;
-        }
-        if (isBlank(current) || !visited.add(current)) {
-            return false;
-        }
-        List<AgentSubAgentEntity> rows = subAgentMapper.selectList(
-                Wrappers.<AgentSubAgentEntity>lambdaQuery()
-                        .eq(AgentSubAgentEntity::getAgentName, current));
-        for (AgentSubAgentEntity nested : nonNull(rows)) {
-            if (!Boolean.TRUE.equals(nested.getRemote())
-                    && reachesAgent(target, nested.getSubName(), visited)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 类型比对用的归一：抹平大小写与首尾空白，避免 "react" 被当成"换了一种类型"。 */
-    private static String normalizeType(String raw) {
-        return raw == null ? null : raw.trim().toUpperCase(Locale.ROOT);
-    }
-
     static void validateAgentTypeTransition(
             String existingType,
             String incomingType,
             AgentDefinitionBundle bundle) {
-        if (incomingType == null || incomingType.equals(existingType)) {
-            return;
-        }
-        if ("REACT".equals(existingType) && "HARNESS".equals(incomingType)) {
-            if (bundle == null
-                    || bundle.getWorkspace() == null
-                    || isBlank(bundle.getWorkspace().getWorkspacePath())) {
-                throw new ControlPlaneValidationException(
-                        "REACT 升级为 HARNESS 必须提供 workspace 配置");
-            }
-            return;
-        }
-        throw new ControlPlaneValidationException("agent 类型不可从 " + existingType
-                + " 变更为 " + incomingType + "；仅支持 REACT → HARNESS 升级");
+        AgentControlPlaneStore.validateAgentTypeTransition(existingType, incomingType, bundle);
     }
 
     /** null 安全的集合遍历：调用方不必在每个循环前写一遍 List.of() 兜底。 */
@@ -755,14 +347,14 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Override
     @Transactional
     public boolean createPrompt(PromptEntity prompt, String operator) {
-        validatePrompt(prompt);
+        payloadValidator.validatePrompt(prompt);
         return insertGovernedRow(prompt, prompt.getPromptKey(), promptMapper, "prompt", operator);
     }
 
     @Override
     @Transactional
     public boolean savePrompt(PromptEntity prompt, String operator) {
-        validatePrompt(prompt);
+        payloadValidator.validatePrompt(prompt);
         return replaceGovernedRow(prompt, prompt.getPromptKey(), promptMapper, "prompt", operator);
     }
 
@@ -796,14 +388,14 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Override
     @Transactional
     public boolean createMcpServer(McpServerEntity server, String operator) {
-        validateMcp(server);
+        payloadValidator.validateMcp(server);
         return insertGovernedRow(server, server.getServerName(), mcpMapper, "MCP", operator);
     }
 
     @Override
     @Transactional
     public boolean saveMcpServer(McpServerEntity server, String operator) {
-        validateMcp(server);
+        payloadValidator.validateMcp(server);
         return replaceGovernedRow(server, server.getServerName(), mcpMapper, "MCP", operator);
     }
 
@@ -853,7 +445,7 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Transactional
     public boolean createSkill(SkillMetaEntity meta, String skillContent, Map<String, String> resources,
                                String operator) {
-        validateSkill(meta, skillContent);
+        payloadValidator.validateSkill(meta, skillContent);
         String skillName = meta.getSkillName();
         if (skillMetaMapper.selectById(skillName) != null) {
             return false;
@@ -870,7 +462,7 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Transactional
     public boolean saveSkill(SkillMetaEntity meta, String skillContent, Map<String, String> resources,
                              String operator) {
-        validateSkill(meta, skillContent);
+        payloadValidator.validateSkill(meta, skillContent);
         String skillName = meta.getSkillName();
         SkillMetaEntity existing = skillMetaMapper.selectById(skillName);
         if (existing == null) {
@@ -968,90 +560,6 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
         }
     }
 
-    private void validatePrompt(PromptEntity prompt) {
-        if (prompt == null || isBlank(prompt.getPromptKey())) {
-            throw new ControlPlaneValidationException("prompt-key 不能为空");
-        }
-        List<String> problems = new ArrayList<>();
-        if (isBlank(prompt.getDisplayName())) {
-            problems.add("显示名不能为空（页面卡片标题用它，不填会显示成空白）");
-        } else {
-            prompt.setDisplayName(prompt.getDisplayName().trim());
-        }
-        if (!problems.isEmpty()) {
-            throw new ControlPlaneValidationException(problems);
-        }
-        if (isBlank(prompt.getBody())) {
-            // 不拦（草稿允许边写边存），但要留痕：引用它的 agent 会拿到一个空的系统提示词，
-            // 而"agent 突然变得不听话"这类问题很难联想到是 prompt 正文被清空了。
-            log.warn("prompt {} 的正文为空 —— 引用它的 agent 将拿到空的系统提示词", prompt.getPromptKey());
-        }
-    }
-
-    private void validateMcp(McpServerEntity server) {
-        if (server == null || isBlank(server.getServerName())) {
-            throw new ControlPlaneValidationException("server-name 不能为空");
-        }
-        List<String> problems = new ArrayList<>();
-        if (isBlank(server.getDisplayName())) {
-            problems.add("显示名不能为空（页面卡片标题用它，不填会显示成空白）");
-        } else {
-            server.setDisplayName(server.getDisplayName().trim());
-        }
-        String transport = server.getTransport();
-        if (isBlank(transport)) {
-            // 没写 transport 时至少要给得出一个端点：既没有 url 也没有 command 的 MCP 是没法连的。
-            if (isBlank(server.getUrl()) && isBlank(server.getCommand())) {
-                problems.add("MCP 至少要给 url（远端）或 command（stdio）之一");
-            }
-        } else {
-            String normalized = transport.trim().toLowerCase(Locale.ROOT);
-            if (!MCP_TRANSPORTS.contains(normalized)) {
-                problems.add("transport 只能是 streamable / sse / stdio，收到: " + transport);
-            } else {
-                server.setTransport(normalized);
-                if (!"stdio".equals(normalized) && isBlank(server.getUrl())) {
-                    problems.add("transport=" + normalized + " 时必须给 url");
-                }
-            }
-        }
-        if (server.getEnabled() == null) {
-            server.setEnabled(Boolean.TRUE);
-        }
-        if (!problems.isEmpty()) {
-            throw new ControlPlaneValidationException(problems);
-        }
-    }
-
-    private void validateSkill(SkillMetaEntity meta, String skillContent) {
-        if (meta == null || isBlank(meta.getSkillName())) {
-            throw new ControlPlaneValidationException("skill-name 不能为空");
-        }
-        List<String> problems = new ArrayList<>();
-        // 这条列从建表起就存在，但一直是选填（页面回落显示 skill-name）。
-        // 现在统一成必填：四类资源加渠道的展示口径必须一致，否则"哪一页可以留空"
-        // 会变成一个要翻代码才能回答的问题。
-        if (isBlank(meta.getDisplayName())) {
-            problems.add("显示名不能为空（页面卡片标题用它，不填会显示成空白）");
-        } else {
-            meta.setDisplayName(meta.getDisplayName().trim());
-        }
-        // 这两条 NOT NULL 是官方表定的（见设计文档 §4.3.1）。不在这里拦，
-        // 用户看到的就是一句 "Column description cannot be null"，没人能从这句话知道该填什么。
-        if (isBlank(meta.getDescription())) {
-            problems.add("skill 描述不能为空（官方内容表该列 NOT NULL，框架要用它拼技能提示词）");
-        }
-        if (isBlank(skillContent)) {
-            problems.add("skill 正文不能为空");
-        }
-        if (meta.getEnabled() == null) {
-            meta.setEnabled(Boolean.TRUE);
-        }
-        if (!problems.isEmpty()) {
-            throw new ControlPlaneValidationException(problems);
-        }
-    }
-
     private static int sizeOf(Map<String, String> map) {
         return map == null ? 0 : map.size();
     }
@@ -1062,127 +570,45 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
 
     @Override
     public List<ChannelEntity> listChannels() {
-        return channelMapper.selectList(Wrappers.<ChannelEntity>lambdaQuery()
-                .orderByDesc(ChannelEntity::getUpdatedAtMs)
-                .orderByAsc(ChannelEntity::getChannelId));
+        return channels.list();
     }
 
     @Override
     public ChannelEntity findChannel(String channelId) {
-        return isBlank(channelId) ? null : channelMapper.selectById(channelId);
+        return channels.find(channelId);
     }
 
     @Override
     public ChannelDefinitionBundle loadChannelBundle(String channelId) {
-        ChannelEntity channel = findChannel(channelId);
-        if (channel == null) {
-            return null;
-        }
-        return new ChannelDefinitionBundle(channel, loadBindings(channelId));
+        return channels.loadBundle(channelId);
     }
 
     @Override
     public List<ChannelDefinitionBundle> loadAllChannelBundles() {
-        List<ChannelEntity> channels = listChannels();
-        if (channels.isEmpty()) {
-            return List.of();
-        }
-        // 一次把绑定全捞回来再按 channel_id 分组：渠道数量是个位数、绑定也是，
-        // 这样是 2 次查询，而不是"每个渠道查一次绑定"的 1+N 次。
-        Map<String, List<ChannelBindingEntity>> byChannel = new HashMap<>();
-        for (ChannelBindingEntity binding : channelBindingMapper.selectList(
-                Wrappers.<ChannelBindingEntity>lambdaQuery()
-                        .orderByAsc(ChannelBindingEntity::getChannelId)
-                        .orderByAsc(ChannelBindingEntity::getSortOrder)
-                        .orderByAsc(ChannelBindingEntity::getId))) {
-            byChannel.computeIfAbsent(binding.getChannelId(), key -> new ArrayList<>()).add(binding);
-        }
-        List<ChannelDefinitionBundle> bundles = new ArrayList<>(channels.size());
-        for (ChannelEntity channel : channels) {
-            bundles.add(new ChannelDefinitionBundle(channel,
-                    byChannel.getOrDefault(channel.getChannelId(), List.of())));
-        }
-        return bundles;
+        return channels.loadAllBundles();
     }
 
     @Override
     @Transactional
     public boolean createChannel(ChannelDefinitionBundle bundle, String operator) {
-        validateChannel(bundle);
-        ChannelEntity channel = bundle.channel();
-        // 先插主表：insertGovernedRow 内部做存在性检查，已存在就直接返回 false，
-        // 于是绑定不会先于"渠道已存在"这个结论落地（顺序反了会留下一堆孤儿绑定行）。
-        boolean created = insertGovernedRow(channel, channel.getChannelId(), channelMapper, "channel", operator);
-        if (created) {
-            replaceChannelBindings(channel.getChannelId(), bundle.bindings());
-        }
-        return created;
+        return channels.create(bundle, operator);
     }
 
     @Override
     @Transactional
     public boolean saveChannel(ChannelDefinitionBundle bundle, String operator) {
-        validateChannel(bundle);
-        ChannelEntity channel = bundle.channel();
-        boolean saved = replaceGovernedRow(channel, channel.getChannelId(), channelMapper, "channel", operator);
-        if (saved) {
-            replaceChannelBindings(channel.getChannelId(), bundle.bindings());
-        }
-        return saved;
+        return channels.save(bundle, operator);
     }
 
     @Override
     @Transactional
     public void deleteChannel(String channelId) {
-        if (isBlank(channelId)) {
-            return;
-        }
-        channelMapper.deleteById(channelId);
-        // 绑定随渠道一起删：绑定是渠道的组成部分，"没有渠道的绑定"不是一种有意义的形态。
-        channelBindingMapper.delete(Wrappers.<ChannelBindingEntity>lambdaQuery()
-                .eq(ChannelBindingEntity::getChannelId, channelId));
-        int snapshots = deleteVersionsOf(ResourceType.CHANNEL, channelId);
-        log.info("控制面删除 channel: {}（含其绑定与 {} 份版本快照）", channelId, snapshots);
+        channels.delete(channelId);
     }
 
     @Override
     public List<String> findReferencingChannels(String agentName) {
-        return isBlank(agentName) ? List.of() : channelBindingMapper.findChannelIdsByAgentId(agentName);
-    }
-
-    // ------------------------------- 私有：渠道读写辅助 -------------------------------
-
-    /** 读某个渠道的绑定行，按 sort_order 升序；同序时按 id，保证顺序稳定（免得页面顺序每次刷新都在跳）。 */
-    private List<ChannelBindingEntity> loadBindings(String channelId) {
-        return channelBindingMapper.selectList(Wrappers.<ChannelBindingEntity>lambdaQuery()
-                .eq(ChannelBindingEntity::getChannelId, channelId)
-                .orderByAsc(ChannelBindingEntity::getSortOrder)
-                .orderByAsc(ChannelBindingEntity::getId));
-    }
-
-    /**
-     * 替换某个渠道的全部绑定（先删后插）。
-     *
-     * <p>与 {@code replaceSubAgents} 同一套做法与同一个理由：绑定数量是个位数，
-     * 逐行 diff 换不来收益，却会引入"某个字段忘了比对"的静默丢数据。
-     */
-    private void replaceChannelBindings(String channelId, List<ChannelBindingEntity> bindings) {
-        channelBindingMapper.delete(Wrappers.<ChannelBindingEntity>lambdaQuery()
-                .eq(ChannelBindingEntity::getChannelId, channelId));
-        if (bindings == null || bindings.isEmpty()) {
-            return;
-        }
-        int order = 0;
-        for (ChannelBindingEntity binding : bindings) {
-            // id 必须清空：回滚时这些行来自快照，带着上一世的自增 id，直接插入会撞主键。
-            binding.setId(null);
-            binding.setChannelId(channelId);
-            if (binding.getSortOrder() == null) {
-                binding.setSortOrder(order);
-            }
-            channelBindingMapper.insert(binding);
-            order++;
-        }
+        return channels.findReferencing(agentName);
     }
 
     /**
@@ -1203,142 +629,36 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
      * 属于装配层的 {@code ChannelValidator}。存储层认识 type 的具体含义，
      * 就意味着"加一个平台要改存储层"，那是这次重构要消灭的东西。
      */
-    private void validateChannel(ChannelDefinitionBundle bundle) {
-        if (bundle == null || bundle.channel() == null) {
-            throw new ControlPlaneValidationException("渠道内容不能为空");
-        }
-        ChannelEntity channel = bundle.channel();
-        List<String> problems = new ArrayList<>();
-        if (isBlank(channel.getChannelId())) {
-            problems.add("channel-id 不能为空");
-        }
-        // 展示名从选填改成必填：页面表格里 channel-id 是次要信息（mono 小字），
-        // 主标题是展示名。留空会让整张表的首列空掉，那比显示一个机器名更糟。
-        if (isBlank(channel.getDisplayName())) {
-            problems.add("显示名不能为空（页面列表首列用它，不填会显示成空白）");
-        } else {
-            channel.setDisplayName(channel.getDisplayName().trim());
-        }
-        if (isBlank(channel.getChannelType())) {
-            problems.add("channel-type 不能为空（wecom / feishu ...，决定用哪个适配器装配）");
-        }
-        // enabled 在库里是 NOT NULL，而三态的最后一种取值（null）对渠道没有语义，
-        // 所以这里补默认值，而不是留着 null 去撞数据库约束（那会冒出英文的 SQL 报错）。
-        if (channel.getEnabled() == null) {
-            channel.setEnabled(Boolean.TRUE);
-        }
-        if (!isBlank(channel.getDmScope())
-                && !DM_SCOPES.contains(channel.getDmScope().trim().toUpperCase(Locale.ROOT))) {
-            problems.add("dm-scope 只能是 " + DM_SCOPES + " 之一，收到: " + channel.getDmScope());
-        }
-        if (!isBlank(channel.getDefaultAgentId())
-                && agentMapper.selectById(channel.getDefaultAgentId()) == null) {
-            problems.add("默认 agent 不存在: " + channel.getDefaultAgentId());
-        }
-        int index = 0;
-        for (ChannelBindingEntity binding : bundle.bindings()) {
-            index++;
-            String where = "第 " + index + " 条绑定";
-            if (binding == null) {
-                problems.add(where + "是空的");
-                continue;
-            }
-            if (isBlank(binding.getAgentId())) {
-                problems.add(where + " 没写 agent");
-            } else if (agentMapper.selectById(binding.getAgentId()) == null) {
-                problems.add(where + " 指向的 agent 不存在: " + binding.getAgentId());
-            }
-            if (isBlank(binding.getPeer()) && isBlank(binding.getParentPeer()) && isBlank(binding.getGuild())
-                    && isBlank(binding.getTeam()) && isBlank(binding.getAccount()) && isBlank(binding.getChannel())) {
-                problems.add(where + " 没有任何匹配条件"
-                        + "（peer / parent-peer / guild / team / account / channel 至少填一个），这条规则永远不会命中");
-            }
-            if (!isBlank(binding.getSessionScope())
-                    && !DM_SCOPES.contains(binding.getSessionScope().trim().toUpperCase(Locale.ROOT))) {
-                problems.add(where + " 的 session-scope 只能是 " + DM_SCOPES + " 之一，收到: "
-                        + binding.getSessionScope());
-            }
-        }
-        if (!problems.isEmpty()) {
-            throw new ControlPlaneValidationException(problems);
-        }
-    }
-
     // ==================================================================================
     // 七、模型（md_model）
     // ==================================================================================
 
     @Override
     public List<ModelEntity> listModels() {
-        // 展示名 + model-key 双排序：同名的两个模型（或展示名都为空的老数据）顺序才稳定
-        return modelMapper.selectList(Wrappers.<ModelEntity>lambdaQuery()
-                .orderByAsc(ModelEntity::getDisplayName)
-                .orderByAsc(ModelEntity::getModelKey));
+        return models.list();
     }
 
     @Override
     public ModelEntity findModel(String modelKey) {
-        return isBlank(modelKey) ? null : modelMapper.selectById(modelKey);
+        return models.find(modelKey);
     }
 
     @Override
     @Transactional
     public boolean createModel(ModelEntity model, String operator) {
-        String key = model.getModelKey();
-        // 存在性检查放在"清旧默认值"之前：反过来的话，一次重名的创建失败会顺手把别人的默认标记清掉，
-        // 而这次调用返回的是 false（正常的 409 竞争），事务不会回滚 —— 默认模型就此凭空消失。
-        if (modelMapper.selectById(key) != null) {
-            return false;
-        }
-        if (Boolean.TRUE.equals(model.getIsDefault())) {
-            clearDefaultModel(key);
-        }
-        return insertGovernedRow(model, key, modelMapper, "模型", operator);
+        return models.create(model, operator);
     }
 
     @Override
     @Transactional
     public boolean saveModel(ModelEntity model, String operator) {
-        String key = model.getModelKey();
-        if (modelMapper.selectById(key) == null) {
-            return false;
-        }
-        if (Boolean.TRUE.equals(model.getIsDefault())) {
-            clearDefaultModel(key);
-        }
-        return replaceGovernedRow(model, key, modelMapper, "模型", operator);
+        return models.save(model, operator);
     }
 
     @Override
     @Transactional
     public void deleteModel(String modelKey) {
-        if (isBlank(modelKey)) {
-            return;
-        }
-        modelMapper.deleteById(modelKey);
-        int snapshots = deleteVersionsOf(ResourceType.MODEL, modelKey);
-        log.info("控制面删除模型: {}（含 {} 份版本快照）", modelKey, snapshots);
-    }
-
-    /**
-     * 把"默认模型"收敛到唯一一行：清掉除 {@code keepKey} 之外的全部默认标记。
-     *
-     * <p>为什么由应用层而不是数据库保证唯一：MySQL 没有"部分唯一索引"，
-     * 而"用 NULL 表示非默认"会与快照还原冲突（NULL 与 0 在三态语义下不等价，
-     * 见建表脚本第 11 节的注释）。既然只能在应用层做，就把它放在事务内 ——
-     * 两个默认模型同时存在时，装配期取到哪个取决于查询计划，那是无法复现的故障。
-     */
-    private void clearDefaultModel(String keepKey) {
-        List<ModelEntity> defaults = modelMapper.selectList(Wrappers.<ModelEntity>lambdaQuery()
-                .eq(ModelEntity::getIsDefault, true));
-        for (ModelEntity row : defaults) {
-            if (row.getModelKey().equals(keepKey)) {
-                continue;
-            }
-            row.setIsDefault(false);
-            modelMapper.updateById(row);
-            log.info("控制面取消旧的默认模型标记: {}", row.getModelKey());
-        }
+        models.delete(modelKey);
     }
 
     // ==================================================================================
@@ -1407,11 +727,11 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
                 // 的图上线，代价是"运行时才炸"，而那时前面的节点已经产生副作用了。
                 // 注意校验在 markPublished <b>之前</b>：先改状态再校验的话，校验失败时
                 // 主表已经写着已发布，而这个版本永远不会有一份快照。
-                workflowValidator.validate(row.getSpec(), this::agentExists);
+                workflows.validateForPublish(row);
                 row.markPublished(now, operator);
                 workflowMapper.updateById(row);
                 writeSnapshot(type, name, row.getVersion(), row, changeNote, operator, now);
-                projectNodeRefs(row);
+                workflows.projectNodeRefs(row);
             }
         }
     }
@@ -1465,7 +785,7 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
                 oldAgent.setAgentName(name);
                 oldAgent.setDisplayName(pickDisplayName(oldAgent.getDisplayName(), current.getDisplayName(), name));
                 oldAgent.advanceDraft(current, operator, now);
-                replaceAgentRows(old);
+                agents.replaceRows(old);
             }
             case CHANNEL -> {
                 ChannelSnapshot old = readSnapshot(snapshot, ChannelSnapshot.class);
@@ -1480,7 +800,7 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
                 channelMapper.insert(bundle.channel());
                 // 绑定也一起回滚：只还原渠道行、留下当前这批绑定，是回滚里最容易被忽略的错误 ——
                 // 页面上看起来"回滚成功了"，实际生效的路由规则还是新的那套。
-                replaceChannelBindings(name, bundle.bindings());
+                channels.replaceBindings(name, bundle.bindings());
             }
             case MODEL -> {
                 ModelEntity old = readSnapshot(snapshot, ModelEntity.class);
@@ -1571,45 +891,17 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
      */
     @Override
     public List<WorkflowEntity> listWorkflows() {
-        return workflowMapper.selectList(Wrappers.<WorkflowEntity>lambdaQuery()
-                .orderByDesc(WorkflowEntity::getUpdatedAtMs));
+        return workflows.list();
     }
 
     @Override
     public WorkflowEntity findWorkflow(String workflowKey) {
-        return isBlank(workflowKey) ? null : workflowMapper.selectById(workflowKey.trim());
+        return workflows.find(workflowKey);
     }
 
     @Override
     public WorkflowEntity loadPublishedWorkflow(String workflowKey) {
-        if (isBlank(workflowKey)) {
-            return null;
-        }
-        WorkflowEntity row = workflowMapper.selectById(workflowKey.trim());
-        // never published 有两种成因：新建后没发过、或快照被手工清了。
-        // 两种都归到"没有可执行的版本"，由调用方给出同一句人话提示。
-        if (row == null || row.getPublishedVersion() == null) {
-            return null;
-        }
-        ResourceVersionEntity snapshot =
-                findVersionRow(ResourceType.WORKFLOW, row.getWorkflowKey(), row.getPublishedVersion());
-        if (snapshot == null) {
-            log.warn("工作流 {} 的已发布版本 v{} 没有快照行，按未发布处理",
-                    row.getWorkflowKey(), row.getPublishedVersion());
-            return null;
-        }
-        WorkflowEntity published = readSnapshot(snapshot, WorkflowEntity.class);
-        if (published == null) {
-            return null;
-        }
-        // 主键与发布号以主表为准，不信快照里存的：快照描述的是"当时的内容"，
-        // 而"现在线上是哪一版"这件事只有主表知道（同 rollback 分支的约定）。
-        published.setWorkflowKey(row.getWorkflowKey());
-        published.setPublishedVersion(row.getPublishedVersion());
-        published.setPublishedAtMs(row.getPublishedAtMs());
-        published.setStatus(row.getStatus());
-        published.setVersion(row.getVersion());
-        return published;
+        return workflows.loadPublished(workflowKey);
     }
 
     /**
@@ -1622,53 +914,14 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Override
     @Transactional
     public boolean createWorkflow(WorkflowEntity workflow, String operator) {
-        if (workflow == null || isBlank(workflow.getWorkflowKey())) {
-            throw new ControlPlaneValidationException("工作流缺少 workflow_key");
-        }
-        String key = workflow.getWorkflowKey().trim();
-        workflow.setWorkflowKey(key);
-        if (workflowMapper.selectById(key) != null) {
-            return false;
-        }
-        if (isBlank(workflow.getDisplayName())) {
-            throw new ControlPlaneValidationException("工作流 " + key + " 缺少展示名 displayName");
-        }
-        if (workflow.getSpec() == null) {
-            // 主表那一列是 NOT NULL，空图收敛成一个空 spec 而不是 null
-            workflow.setSpec(new WorkflowSpec());
-        }
-        workflow.initGovernance(operator, System.currentTimeMillis());
-        workflowMapper.insert(workflow);
-        return true;
+        return workflows.create(workflow, operator);
     }
 
     /** 保存草稿：整体替换 + version+1 + 状态回 DRAFT；库里没有这个 key 时返回 false（控制器回 404）。 */
     @Override
     @Transactional
     public boolean saveWorkflow(WorkflowEntity workflow, String operator) {
-        if (workflow == null || isBlank(workflow.getWorkflowKey())) {
-            throw new ControlPlaneValidationException("工作流缺少 workflow_key");
-        }
-        String key = workflow.getWorkflowKey().trim();
-        workflow.setWorkflowKey(key);
-        WorkflowEntity current = workflowMapper.selectById(key);
-        if (current == null) {
-            return false;
-        }
-        if (isBlank(workflow.getDisplayName())) {
-            // 展示名不因为"页面没传"被清空：它会被列表页与运行详情页当作标题显示，
-            // 空标题在这些地方看起来像加载失败。要改就显式给一个值。
-            workflow.setDisplayName(current.getDisplayName());
-        }
-        if (workflow.getSpec() == null) {
-            workflow.setSpec(new WorkflowSpec());
-        }
-        // 先删后插而不是 updateById：与 agent 那套"整体替换"同一个理由 ——
-        // MyBatis-Plus 默认只更新非 null 字段，清空 description 这类操作会被静默忽略。
-        workflow.advanceDraft(current, operator, System.currentTimeMillis());
-        workflowMapper.deleteById(key);
-        workflowMapper.insert(workflow);
-        return true;
+        return workflows.save(workflow, operator);
     }
 
     /**
@@ -1680,74 +933,17 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
     @Override
     @Transactional
     public void deleteWorkflow(String workflowKey) {
-        if (isBlank(workflowKey)) {
-            return;
-        }
-        String key = workflowKey.trim();
-        workflowMapper.deleteById(key);
-        workflowNodeRefMapper.deleteByWorkflow(key);
-        deleteVersionsOf(ResourceType.WORKFLOW, key);
+        workflows.delete(workflowKey);
     }
 
     @Override
     public List<String> findReferencingWorkflows(String agentName) {
-        if (isBlank(agentName)) {
-            return List.of();
-        }
-        return workflowNodeRefMapper.findWorkflowKeysByAgent(agentName.trim());
+        return workflows.findReferencing(agentName);
     }
 
     @Override
     public List<String> checkWorkflowSpec(WorkflowSpec spec) {
-        return workflowValidator.check(spec, this::agentExists);
-    }
-
-    /**
-     * agent 是否存在。
-     *
-     * <p>校验器要的是一个"断言"，这里用主表的一条等值查询兑现 ——
-     * 刻意不注入 AgentManager（运行时注册表）：装配源尚未切到 db 时，
-     * 注册表里可能一个实例都没有，用它做校验会把所有工作流都判成"引用了不存在的 agent"。
-     * 治理数据之间的一致性应该由治理数据自己回答。
-     */
-    private boolean agentExists(String agentName) {
-        return !isBlank(agentName) && agentMapper.selectById(agentName.trim()) != null;
-    }
-
-    /**
-     * 把本次发布版本的节点引用投影成行。
-     *
-     * <p>先按 revision 清、再插，让"重复发布同一版"保持幂等（与 writeSnapshot 是同一个套路）。
-     * 只投影 agent 节点：condition / join 不引用任何受治理资源，
-     * 将来 condition 引用知识库时在这里加一个分支，而不是给 ref_type 加一堆空行。
-     */
-    private void projectNodeRefs(WorkflowEntity workflow) {
-        int revision = workflow.getVersion() == null ? 1 : workflow.getVersion();
-        workflowNodeRefMapper.deleteByWorkflowRevision(workflow.getWorkflowKey(), revision);
-        for (WorkflowSpec.WorkflowNode node : workflow.getSpec().nodesOrEmpty()) {
-            if (node == null || isBlank(node.getAgentId())) {
-                continue;
-            }
-            WorkflowNodeType nodeType;
-            try {
-                nodeType = WorkflowNodeType.fromSpec(node.getType());
-            } catch (ControlPlaneValidationException e) {
-                // 发布前已校验过，走到这里说明校验被绕过了；跳过而不是中断整次发布，
-                // 因为此刻状态与快照都已经写好了，为一条引用投影把事务回滚代价更大
-                continue;
-            }
-            if (nodeType != WorkflowNodeType.AGENT) {
-                continue;
-            }
-            WorkflowNodeRefEntity ref = new WorkflowNodeRefEntity();
-            ref.setWorkflowKey(workflow.getWorkflowKey());
-            ref.setRevision(revision);
-            ref.setNodeKey(node.keyOrEmpty());
-            ref.setNodeType(nodeType.name());
-            ref.setRefType(WorkflowNodeRefEntity.REF_AGENT);
-            ref.setRefId(node.getAgentId().trim());
-            workflowNodeRefMapper.insert(ref);
-        }
+        return workflows.check(spec);
     }
 
     // ==================================================================================
@@ -1763,50 +959,16 @@ public class MyBatisControlPlaneStore implements ControlPlaneStore {
      */
     private void writeSnapshot(ResourceType type, String name, Integer version, Object payload,
                                String changeNote, String operator, long now) {
-        int snapshotVersion = version == null ? 1 : version;
-        versionMapper.delete(Wrappers.<ResourceVersionEntity>lambdaQuery()
-                .eq(ResourceVersionEntity::getResourceType, type.name())
-                .eq(ResourceVersionEntity::getResourceName, name)
-                .eq(ResourceVersionEntity::getVersion, snapshotVersion));
-
-        ResourceVersionEntity snapshot = new ResourceVersionEntity();
-        snapshot.setResourceType(type.name());
-        snapshot.setResourceName(name);
-        snapshot.setVersion(snapshotVersion);
-        snapshot.setSnapshotJson(toJson(payload));
-        snapshot.setChangeNote(changeNote);
-        snapshot.setCreatedAtMs(now);
-        snapshot.setCreatedBy(operator);
-        versionMapper.insert(snapshot);
-        log.info("控制面发布 {}: {} v{} operator={} 变更说明={}", type, name, snapshotVersion, operator,
-                changeNote);
+        snapshots.write(type, name, version, payload, changeNote, operator, now);
     }
 
     /** 取指定版本快照的整行（含正文），回滚才需要。 */
     private ResourceVersionEntity findVersionRow(ResourceType type, String name, int version) {
-        return versionMapper.selectOne(Wrappers.<ResourceVersionEntity>lambdaQuery()
-                .eq(ResourceVersionEntity::getResourceType, type.name())
-                .eq(ResourceVersionEntity::getResourceName, name)
-                .eq(ResourceVersionEntity::getVersion, version));
-    }
-
-    private String toJson(Object payload) {
-        try {
-            return snapshotMapper.writeValueAsString(payload);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("快照序列化失败: " + payload.getClass().getSimpleName(), e);
-        }
+        return snapshots.find(type, name, version);
     }
 
     private <T> T readSnapshot(ResourceVersionEntity snapshot, Class<T> payloadType) {
-        try {
-            return snapshotMapper.readValue(snapshot.getSnapshotJson(), payloadType);
-        } catch (JsonProcessingException e) {
-            // 快照读不出来是运维级故障（库被手工改过 / 反序列化格式演进不兼容），
-            // 不是用户输入问题，所以走 IllegalStateException 而不是校验异常。
-            throw new IllegalStateException("快照反序列化失败: " + snapshot.getResourceType() + " "
-                    + snapshot.getResourceName() + " v" + snapshot.getVersion(), e);
-        }
+        return snapshots.read(snapshot, payloadType);
     }
 
     private static <T> T requireRow(T row, ResourceType type, String name) {

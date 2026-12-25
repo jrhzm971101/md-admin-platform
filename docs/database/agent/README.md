@@ -74,3 +74,19 @@ mysql -h <host> -P <port> -u <user> -p md-agent-platform \
 - 不使用外键与级联删除，引用完整性由应用层校验。
 - 时间统一使用 `BIGINT` 存 epoch millis，不引入时区换算。
 - 历史增量脚本已归档到 `docs/agent/archive/db-migrations/`，只用于既有库升级；全新库只执行 `init.sql`。
+
+## 版本化迁移
+
+后续结构变更统一放到
+`agent-platform/md-agent-bootstrap/src/main/resources/db/migrations/`，文件名以递增版本号开头，
+例如 `2026122501__trace_event_meta.sql`。执行器为 `deploy/ops/db-migrate.sh`：
+
+```bash
+MYSQL_HOST=... MYSQL_PORT=3306 MYSQL_USERNAME=... MYSQL_PASSWORD=... \
+  MD_MIGRATIONS_DIR=.../db/migrations \
+  MD_DB_BASELINE=2026122501 \
+  bash deploy/ops/db-migrate.sh
+```
+
+已有库首次接入时，`MD_DB_BASELINE` 填写当前已经完成的最高版本，执行器会登记基线并跳过更早脚本；
+之后只执行版本号更大的迁移，并校验已执行脚本的 checksum。全新环境先执行 `init.sql`，再以同一基线初始化。
