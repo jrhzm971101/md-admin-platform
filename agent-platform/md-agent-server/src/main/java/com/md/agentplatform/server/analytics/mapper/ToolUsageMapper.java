@@ -57,7 +57,7 @@ public interface ToolUsageMapper extends BaseMapper<ToolCallFactEntity> {
             + " FROM md_tool_call_fact"
             + " WHERE run_id = #{runId}"
             + " AND tool_name IS NOT NULL"
-            + " AND tool_category &lt;&gt; 'SUBAGENT'"
+            + " AND tool_category != 'SUBAGENT'"
             + " GROUP BY agent_name, tool_name"
             + " ORDER BY agent_name ASC, calls DESC, tool_name ASC")
     List<AnalyticsRows.RunToolRow> runToolCounts(@Param("runId") String runId);
