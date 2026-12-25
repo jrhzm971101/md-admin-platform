@@ -401,12 +401,12 @@ spec:
           command:
             - /usr/bin/java
           args:
-            - -Xms128m
-            - -Xmx256m
+            - -Xms256m
+            - -Xmx768m
             - -XX:+UseSerialGC
             - -XX:ActiveProcessorCount=2
-            - -XX:MaxMetaspaceSize=192m
-            - -XX:ReservedCodeCacheSize=96m
+            - -XX:MaxMetaspaceSize=256m
+            - -XX:ReservedCodeCacheSize=128m
             - -jar
             - /app/md-agent-platform.jar
           envFrom:
@@ -454,11 +454,11 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 384Mi
+              memory: 512Mi
               ephemeral-storage: 256Mi
             limits:
               cpu: 500m
-              memory: 768Mi
+              memory: 1536Mi
               ephemeral-storage: 2Gi
           volumeMounts:
             - name: work

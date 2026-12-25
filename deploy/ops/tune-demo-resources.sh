@@ -22,7 +22,7 @@ kubectl -n "${NAMESPACE}" patch deployment md-gateway --type=strategic -p \
   '{"spec":{"template":{"spec":{"containers":[{"name":"md-gateway","args":["-Xms64m","-Xmx128m","-XX:+UseSerialGC","-XX:ActiveProcessorCount=2","-XX:MaxMetaspaceSize=112m","-XX:ReservedCodeCacheSize=64m","-jar","/app/md-gateway.jar"],"resources":{"requests":{"cpu":"50m","memory":"128Mi","ephemeral-storage":"128Mi"},"limits":{"cpu":"300m","memory":"320Mi","ephemeral-storage":"1Gi"}}}]}}}}'
 
 kubectl -n "${NAMESPACE}" patch deployment md-agent-platform --type=strategic -p \
-  '{"spec":{"template":{"spec":{"containers":[{"name":"md-agent-platform","args":["-Xms128m","-Xmx256m","-XX:+UseSerialGC","-XX:ActiveProcessorCount=2","-XX:MaxMetaspaceSize=192m","-XX:ReservedCodeCacheSize=96m","-jar","/app/md-agent-platform.jar"],"resources":{"requests":{"cpu":"100m","memory":"256Mi","ephemeral-storage":"256Mi"},"limits":{"cpu":"500m","memory":"640Mi","ephemeral-storage":"2Gi"}}}]}}}}'
+  '{"spec":{"template":{"spec":{"containers":[{"name":"md-agent-platform","args":["-Xms256m","-Xmx768m","-XX:+UseSerialGC","-XX:ActiveProcessorCount=2","-XX:MaxMetaspaceSize=256m","-XX:ReservedCodeCacheSize=128m","-jar","/app/md-agent-platform.jar"],"resources":{"requests":{"cpu":"100m","memory":"512Mi","ephemeral-storage":"256Mi"},"limits":{"cpu":"500m","memory":"1536Mi","ephemeral-storage":"2Gi"}}}]}}}}'
 
 kubectl -n default patch statefulset mysql --type=strategic -p \
   '{"spec":{"template":{"spec":{"containers":[{"name":"mysql","args":["--performance-schema=OFF","--max-connections=120","--table-open-cache=200","--innodb-buffer-pool-size=128M"],"resources":{"requests":{"cpu":"100m","memory":"384Mi"},"limits":{"cpu":"1","memory":"704Mi"}}}]}}}}'
