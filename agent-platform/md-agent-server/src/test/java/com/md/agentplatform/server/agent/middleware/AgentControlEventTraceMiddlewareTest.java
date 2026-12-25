@@ -7,6 +7,7 @@ import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.ConfirmResult;
+import io.agentscope.core.event.CustomEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.UserConfirmResultEvent;
 import io.agentscope.core.message.ToolUseBlock;
@@ -16,10 +17,28 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class AgentControlEventTraceMiddlewareTest {
+
+    @Test
+    void customEventsAreIgnoredUntilAConcreteWhitelistIsDefined() {
+        AgentTraceRegistry registry = new AgentTraceRegistry();
+        AgentTraceRun run = registry.start("t_agent", AgentTraceRun.AGENT_KIND_HARNESS,
+                "s-custom", "admin", Map.of("messages", List.of()));
+        RuntimeContext ctx = RuntimeContext.builder()
+                .sessionId("s-custom").userId("admin").build();
+        ctx.put(AgentTraceRuntime.RUN_STATE_KEY, new AgentTraceRunState(run, null));
+        AgentControlEventTraceMiddleware middleware =
+                new AgentControlEventTraceMiddleware(
+                        new AgentTraceRuntime(registry, new PlatformRuntimeProperties()));
+
+        middleware.onAgentEvent(null, ctx, new CustomEvent("state_updated", Map.of("state", "busy")));
+
+        assertEquals(1, run.getEvents().size(), "除 run 根事件外，不应为自定义事件写入节点");
+    }
 
     @Test
     void confirmationAndDecisionEventsArePersistedIntoTheTrace() {

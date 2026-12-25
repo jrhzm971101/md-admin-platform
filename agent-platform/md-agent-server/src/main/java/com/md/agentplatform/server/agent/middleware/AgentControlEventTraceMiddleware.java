@@ -5,7 +5,6 @@ import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AllToolsDeniedEvent;
-import io.agentscope.core.event.CustomEvent;
 import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.ExternalExecutionResultEvent;
 import io.agentscope.core.event.HintBlockEvent;
@@ -55,7 +54,7 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
                 || !state.markControlEventSeen(event.getId())) {
             return;
         }
-        Observation observation = observe(agent, event);
+        Observation observation = observe(event);
         if (observation == null) {
             return;
         }
@@ -98,7 +97,7 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
         }
     }
 
-    private Observation observe(Agent agent, AgentEvent event) {
+    private Observation observe(AgentEvent event) {
         String toolName = null;
         Map<String, Object> input = new LinkedHashMap<>();
         Map<String, Object> output = new LinkedHashMap<>();
@@ -152,12 +151,6 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
             input.put("hintSource", hint.getHintSource());
             input.put("hint", runtime.payloadFormatter().digestText(hint.getHint()));
             output.put("state", "HINT");
-        } else if (event instanceof CustomEvent custom) {
-            title = "自定义事件 · " + (custom.getName() == null
-                    ? "custom" : custom.getName());
-            input.put("name", custom.getName());
-            input.put("value", safeMap(custom.getValue()));
-            output.put("state", "CUSTOM");
         } else {
             return null;
         }
@@ -208,10 +201,6 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
                 .filter(name -> name != null && !name.isBlank())
                 .findFirst()
                 .orElse("tool_confirm");
-    }
-
-    private static Map<String, Object> safeMap(Map<String, Object> value) {
-        return value == null ? Map.of() : new LinkedHashMap<>(value);
     }
 
     private record Observation(
