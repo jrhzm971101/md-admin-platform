@@ -365,6 +365,45 @@ class ChatStreamServiceTest {
     }
 
     @Test
+    void harnessDoesNotLeakForwardedSubagentTextOrResultIntoParentAnswer() {
+        HarnessAgent harness = mock(HarnessAgent.class);
+        AgentEvent childDelta = new TextBlockDeltaEvent("child-r", "child-b", "## 子 Agent 长回答")
+                .withSource("console-1/code_agent/sub-1");
+        AgentEvent childResult = new AgentResultEvent(msg("## 子 Agent 最终回答"))
+                .withSource("console-1/code_agent/sub-1");
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name);
+            }
+
+            @Override
+            public io.agentscope.core.agent.Agent get(String name) {
+                return AGENT.equals(name) ? harness : null;
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                return Flux.just(
+                        childDelta,
+                        childResult,
+                        new TextBlockDeltaEvent("parent-r", "parent-b", "主 Agent 最终回答"),
+                        new AgentResultEvent(msg("主 Agent 最终回答")));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager);
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-harness", null)
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "delta", "final", "done"), types(frames),
+                "子 Agent 的 delta/final 不能进入父对话正文");
+        assertEquals("主 Agent 最终回答", frames.get(1).data().get("text"));
+        assertEquals("主 Agent 最终回答", frames.get(2).data().get("text"));
+    }
+
+    @Test
     void sseDisconnectKeepsBackgroundRunAliveAndAllowsReattach() {
         Sinks.Many<AgentEvent> source = Sinks.many().unicast().onBackpressureBuffer();
         AtomicBoolean cancelled = new AtomicBoolean(false);

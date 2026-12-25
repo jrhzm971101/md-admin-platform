@@ -20,6 +20,7 @@ import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.ConfirmResult;
 import io.agentscope.core.event.RequireUserConfirmEvent;
@@ -741,25 +742,30 @@ public class ChatStreamService {
                     // 不能用 handle：Reactor 的 fuseable handle 对同一个上游事件只允许 next 一次。
                     .concatMap(event -> {
                         List<ChatStreamEvent> out = new ArrayList<>(2);
+                        // Harness 会把子 Agent 的事件原样转发进父事件流，并用非空 source 标识来源。
+                        // 这些子 Agent 的正文/thinking/最终结果只属于执行链路，不能冒充父 Agent
+                        // 的临时正文或 final 推给对话页面，否则页面会先打印一大段子 Agent 回答，
+                        // 等父 Agent 真正 final 到达时又被替换掉（看起来就是“打印后收起”）。
+                        boolean forwardedSubagent = isForwardedSubagentEvent(event);
                         if (event instanceof TextBlockDeltaEvent td) {
                             String delta = td.getDelta();
-                            if (delta != null && !delta.isEmpty()) {
+                            if (!forwardedSubagent && delta != null && !delta.isEmpty()) {
                                 out.add(ChatStreamEvent.delta(delta));
                             }
                         } else if (event instanceof ThinkingBlockDeltaEvent td) {
-                            if (td.getDelta() != null && !td.getDelta().isEmpty()) {
+                            if (!forwardedSubagent && td.getDelta() != null && !td.getDelta().isEmpty()) {
                                 out.add(ChatStreamEvent.thinking(td.getDelta()));
                             }
                         } else if (event instanceof ToolCallStartEvent tc) {
                             // Harness 对话只展示少量里程碑动作，由进度桥按关键级别上报；
                             // 原始工具 start/end 仍进入执行链路，不再逐条污染聊天气泡。
-                            if (!harnessMode) {
+                            if (!harnessMode && !forwardedSubagent) {
                                 out.add(ChatStreamEvent.tool(tc.getToolCallId(), tc.getToolCallName(),
                                         ChatStreamEvent.TOOL_PHASE_START, null,
                                         toolKind(tc.getToolCallName())));
                             }
                         } else if (event instanceof ToolResultEndEvent te) {
-                            if (!harnessMode) {
+                            if (!harnessMode && !forwardedSubagent) {
                                 out.add(ChatStreamEvent.tool(
                                         te.getToolCallId(),
                                         te.getToolCallName(),
@@ -793,14 +799,15 @@ public class ChatStreamService {
                                     pending.expiresAtMs(),
                                     pending.approvalMode()));
                         } else if (event instanceof AgentResultEvent result) {
-                            if (artifacts != null && result.getResult() != null) {
+                            if (!forwardedSubagent && artifacts != null && result.getResult() != null) {
                                 artifacts.bindMessage(
                                         turnId,
                                         runId,
                                         result.getResult().getId(),
                                         "ASSISTANT");
                             }
-                            if (!ChatStreamEvent.STATUS_WAITING.equals(status.get())
+                            if (!forwardedSubagent
+                                    && !ChatStreamEvent.STATUS_WAITING.equals(status.get())
                                     && result.getResult() != null) {
                                 String text = result.getResult().getTextContent();
                                 if (text != null && !text.isEmpty()) {
@@ -1041,6 +1048,14 @@ public class ChatStreamService {
      * Harness 的子 Agent 调度在框架里就是普通工具，但主页面应把它识别为关键节点，
      * 只提示“开始/返回”，不能把工具结果正文直接渲染成答案。
      */
+    /**
+     * Harness 转发的子 Agent 事件会带非空 {@code source}
+     * （格式 {@code parentSessionId/agentId/subagentSessionId}）；顶层事件为 null。
+     */
+    private static boolean isForwardedSubagentEvent(AgentEvent event) {
+        return event != null && event.getSource() != null && !event.getSource().isBlank();
+    }
+
     private static String toolKind(String toolName) {
         if ("agent_spawn".equals(toolName)
                 || "wait_async_results".equals(toolName)
