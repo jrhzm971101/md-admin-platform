@@ -151,6 +151,27 @@ class AgentSessionAdminServiceTest {
         assertEquals(List.of("console-cancelled"), withoutSnapshot);
     }
 
+    @Test
+    void 运行中的会话尚无快照时仍出现在最近会话() {
+        SessionAggregateRow running =
+                aggregated("admin", "console-running", 1, 0, 5, "e2", "console", 3L, 4L);
+        running.setLatestStatus("RUNNING");
+        running.setLatestEndedAtMs(null);
+        SessionAggregateRow completedWithSnapshot =
+                aggregated("admin", "console-complete", 1, 0, 5, "e2", "console", 1L, 2L);
+        SessionAggregateRow completedWithoutSnapshot =
+                aggregated("admin", "console-cancelled", 1, 0, 5, "e2", "console", 1L, 2L);
+        when(mapper.aggregateSessions()).thenReturn(List.of(
+                running, completedWithSnapshot, completedWithoutSnapshot));
+        when(stateService.snapshotSlotIds()).thenReturn(Set.of("admin:console-complete"));
+
+        List<String> visible = service
+                .list(null, null, null, null, null, null, true, 20, 0)
+                .items().stream().map(AgentSessionViews.Session::sessionId).toList();
+
+        assertEquals(List.of("console-running", "console-complete"), visible);
+    }
+
     /**
      * 状态库读不到时，列表必须照常返回，只是不带记忆标记。
      *

@@ -4,6 +4,7 @@ import com.md.agentplatform.model.session.response.AgentSessionViews;
 import com.md.agentplatform.model.session.response.SessionAggregateRow;
 import com.md.agentplatform.model.session.response.SessionRunRow;
 import com.md.agentplatform.model.trace.response.AgentRunStatus;
+import com.md.agentplatform.model.trace.model.AgentTraceRun;
 
 import com.md.agentplatform.server.state.AgentStateAdminService;
 import com.md.agentplatform.server.chat.ChatMessageArchiveService;
@@ -92,9 +93,9 @@ public class AgentSessionAdminService {
      *                因此只能在内存里过 —— 而且<b>必须在这里过</b>：会话是分页返回的，
      *                让页面自己在当页数据上筛，会让"共 57 个会话"与筛出来的条数互相矛盾，
      *                用户无法判断是筛完了还是没翻完。
-     * @param hasSnapshot 是否有可回放的 agent_state 快照：TRUE=只返回有快照的会话，
-     *                    FALSE=只返回没有快照的会话，null=不限。对话页最近会话用 TRUE，
-     *                    会话记录页保持 null，不隐藏取消或失败的真实执行记录。
+     * @param hasSnapshot 是否有可回放的 agent_state 快照：TRUE=返回有快照或最近一次
+     *                    run 仍在运行的会话（运行中快照尚未落盘），FALSE=只返回没有快照
+     *                    的会话，null=不限。对话页最近会话用 TRUE，会话记录页保持 null。
      */
     public AgentSessionViews.SessionPage list(String agentId, String source, Long fromMs, Long toMs,
                                               String keyword, Boolean hasState, int limit, int offset) {
@@ -147,8 +148,16 @@ public class AgentSessionAdminService {
             }
 
             String slotId = AgentStateAdminService.slotId(row.getUserId(), row.getSessionId());
-            if (hasSnapshot != null && hasSnapshot != snapshots.contains(slotId)) {
-                continue;
+            boolean hasReplayableSnapshot = snapshots.contains(slotId);
+            boolean running = AgentTraceRun.STATUS_RUNNING.equalsIgnoreCase(
+                    row.getLatestStatus());
+            if (hasSnapshot != null) {
+                boolean visibleUnderSnapshotRule = Boolean.TRUE.equals(hasSnapshot)
+                        ? hasReplayableSnapshot || running
+                        : !hasReplayableSnapshot;
+                if (!visibleUnderSnapshotRule) {
+                    continue;
+                }
             }
             List<String> tables = memories.getOrDefault(slotId, List.of());
             boolean remembered = !tables.isEmpty();
