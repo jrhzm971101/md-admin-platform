@@ -117,7 +117,7 @@ public class AgentTraceRegistry {
      *
      * <p>页面对话需要先把 runId 回执给前端，但 HARNESS 的沙箱准备发生在 tracing 中间件之前。
      * 为避免前端拿到 runId 后立刻查链路命中 404，ChatStreamService 会在发出 run 帧之前
-     * 先登记 trace，并把对象放进上下文；{@code AgentRunTraceMiddleware} 随后直接复用它。
+     * 先登记 trace，并把对象放进上下文；{@code AgentLifecycleTraceMiddleware} 随后直接复用它。
      */
     public static final String TRACE_RUN_ATTR = "md.trace.run";
 
@@ -222,7 +222,7 @@ public class AgentTraceRegistry {
      * 开始一次 run。返回的对象由 middleware 透传给后续的 beginStage / endStage / finish。
      *
      * @param agentKind 取值见 {@link AgentTraceRun#AGENT_KIND_REACT} / {@link AgentTraceRun#AGENT_KIND_HARNESS}。
-     *                  刻意不给默认值：调用方（AgentRunTraceMiddleware）按装配期登记的类型快照判定，
+     *                  刻意不给默认值：调用方（AgentTraceRuntime）按装配期登记的类型快照判定，
      *                  漏判就会给 harness 的运行贴成 react 标签，而页面是拿它当徽标显示的。
      */
     public AgentTraceRun start(String agentName, String agentKind, String sessionId, String userId,
@@ -278,7 +278,7 @@ public class AgentTraceRegistry {
     /**
      * 最全形状：再带上"是哪个父 run 派发出这条 run 的、对应哪个后台任务"。
      *
-     * <p>只有一种调用方会用到这里：{@link com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware}
+     * <p>只有一种调用方会用到这里：{@link com.md.agentplatform.server.agent.middleware.AgentLifecycleTraceMiddleware}
      * 在"上下文里的 RunState 已经收口、只能新开一条 run"时说清楚它是谁的子链路（异步子 agent）。
      * 其余入口继续用上面的短重载，不必写四个 null。
      *
@@ -340,11 +340,17 @@ public class AgentTraceRegistry {
      */
     public int beginStage(AgentTraceRun run, String phase, String title, long stageStartMs,
                           Map<String, Object> input) {
+        return beginStage(run, phase, title, stageStartMs, input, null);
+    }
+
+    public int beginStage(AgentTraceRun run, String phase, String title, long stageStartMs,
+                          Map<String, Object> input, Map<String, Object> metadata) {
         if (run == null) {
             return 0;
         }
         int seq = run.nextSeq();
-        AgentTraceEvent event = AgentTraceEvent.started(seq, phase, title, stageStartMs, input);
+        AgentTraceEvent event = AgentTraceEvent.started(
+                seq, phase, title, stageStartMs, input, metadata);
         record(run, event);
         return seq;
     }
@@ -358,6 +364,17 @@ public class AgentTraceRegistry {
      */
     public void endStage(AgentTraceRun run, int stageSeq, long costMs,
                          Map<String, Object> output, String error) {
+        endStage(run, stageSeq, costMs, output, error, null);
+    }
+
+    /**
+     * 阶段收口，并允许显式覆盖完成事件的结构上下文。
+     *
+     * <p>metadata 为 null 时沿用 STARTED 的上下文，保证一对事件默认属于同一 agent/session/tool。
+     */
+    public void endStage(AgentTraceRun run, int stageSeq, long costMs,
+                         Map<String, Object> output, String error,
+                         Map<String, Object> metadata) {
         if (run == null || stageSeq <= 0) {
             return;
         }
@@ -366,7 +383,9 @@ public class AgentTraceRegistry {
             return;
         }
         AgentTraceEvent event = AgentTraceEvent.completed(run.nextSeq(), stageSeq, started.phase(),
-                started.title(), started.stageStartMs(), costMs, output, error);
+                started.title(), started.stageStartMs(), costMs,
+                error == null ? AgentTraceEvent.STATUS_OK : AgentTraceEvent.STATUS_ERROR,
+                output, error, metadata != null ? metadata : started.metadata());
         record(run, event);
     }
 

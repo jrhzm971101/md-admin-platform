@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.agent.middleware;
 
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.model.trace.model.AgentTraceEvent;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -25,7 +26,7 @@ class AgentControlEventTraceMiddlewareTest {
         AgentTraceRun run = registry.start("t_agent", AgentTraceRun.AGENT_KIND_HARNESS,
                 "s-confirm", "admin", Map.of("messages", List.of()));
         RuntimeContext ctx = RuntimeContext.builder().sessionId("s-confirm").userId("admin").build();
-        ctx.put(AgentRunTraceMiddleware.RUN_STATE_KEY,
+        ctx.put(AgentTraceRuntime.RUN_STATE_KEY,
                 new AgentTraceRunState(run, null));
         Agent agent = mock(Agent.class);
         when(agent.getName()).thenReturn("t_agent");
@@ -47,5 +48,9 @@ class AgentControlEventTraceMiddlewareTest {
                 "用户确认工具调用 · 已允许".equals(event.title())));
         assertTrue(saved.getEvents().stream().anyMatch(event ->
                 "ninedata-list-datasource".equals(event.input().get("tool"))));
+        assertTrue(saved.getEvents().stream().anyMatch(event ->
+                AgentTraceEvent.PHASE_CONTROL.equals(event.phase())
+                        && "REQUIRE_USER_CONFIRM".equals(
+                                event.metadata().get("frameworkEventType"))));
     }
 }

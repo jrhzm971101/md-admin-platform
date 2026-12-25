@@ -11,7 +11,7 @@ import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
 import com.md.agentplatform.server.agent.AgentManager;
-import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentTraceRuntime;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
 import com.md.agentplatform.server.common.UserFacingErrors;
@@ -137,7 +137,7 @@ public class ChatStreamService {
      * 前端拿到 runId 后立即打开链路命中 404。required=false 保持服务层单测可 new。
      */
     @Autowired(required = false)
-    private AgentRunTraceMiddleware runTraceMiddleware;
+    private AgentTraceRuntime runTraceMiddleware;
 
     /** 子 Agent 公开进度桥；测试直接 new 服务时可为空。 */
     @Autowired(required = false)

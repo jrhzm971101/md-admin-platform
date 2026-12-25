@@ -51,7 +51,7 @@ public class AgentRunEventEntity {
     /** RUNNING | OK | ERROR。 */
     private String status;
 
-    /** 阶段开始时刻：两种事件都带，父子关系靠它算。 */
+    /** 阶段开始时刻：两种事件都带，用于计算耗时；历史数据也用它做父子关系兼容。 */
     private long stageStartMs;
 
     /** 阶段耗时；STARTED 恒为 0。 */
@@ -62,6 +62,10 @@ public class AgentRunEventEntity {
 
     @TableField(value = "output", typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> output;
+
+    /** 事件结构上下文，与 input/output 分离。 */
+    @TableField(value = "meta", typeHandler = JacksonTypeHandler.class)
+    private Map<String, Object> meta;
 
     private String error;
 
@@ -93,6 +97,7 @@ public class AgentRunEventEntity {
         entity.setInput(event.input());
         entity.setOutput(event.output());
         entity.setError(event.error());
+        entity.setMeta(event.metadata());
         entity.setCreatedAtMs(System.currentTimeMillis());
         return entity;
     }

@@ -27,7 +27,8 @@ public class MiddlewareQueryServiceImpl implements MiddlewareQueryService {
     @Override
     public Mono<MiddlewareChainView> chain() {
         return Mono.just(new MiddlewareChainView(
-                List.of("AgentRunTraceMiddleware"),
+                List.of("AgentLifecycleTraceMiddleware", "AgentReasoningTraceMiddleware",
+                        "AgentActingTraceMiddleware", "AgentControlEventTraceMiddleware"),
                 "其余中间件按 agent 的 md_agent_ref.middleware 声明挂载，见 agent 详情"));
     }
 }

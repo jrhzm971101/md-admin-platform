@@ -5,7 +5,10 @@ import com.md.agentplatform.model.agent.model.AgentDefinition;
 import com.md.agentplatform.model.agent.model.ToolDefinitionKind;
 import com.md.agentplatform.model.agent.model.ToolMeta;
 
-import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentTraceRuntime;
+import com.md.agentplatform.server.agent.middleware.AgentLifecycleTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentReasoningTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentActingTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.AgentControlEventTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.BusinessErrorGuardMiddleware;
 import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
@@ -139,7 +142,16 @@ public class ConfigurableAgentBuilder {
      * 自己 new 拿不到那个依赖。全局单例共享的语义不变。
      */
     @Autowired
-    private AgentRunTraceMiddleware runTraceMiddleware;
+    private AgentTraceRuntime runTraceMiddleware;
+
+    @Autowired(required = false)
+    private AgentLifecycleTraceMiddleware lifecycleTraceMiddleware;
+
+    @Autowired(required = false)
+    private AgentReasoningTraceMiddleware reasoningTraceMiddleware;
+
+    @Autowired(required = false)
+    private AgentActingTraceMiddleware actingTraceMiddleware;
 
     /** 框架确认/控制事件的独立采集中间件；与主 trace 中间件共享 RunState。 */
     @Autowired(required = false)
@@ -193,7 +205,7 @@ public class ConfigurableAgentBuilder {
      * 唯一装配入口。subAgentResolver 由 AgentManager 提供（agents::get，支持运行时新建即路由）。
      *
      * <p>顺带在这里登记 agent 类型：观测中间件的回调只会拿到内层 ReActAgent
-     * （原因见 {@link AgentRunTraceMiddleware} 里 agentKinds 的注释），
+     * （原因见 {@link AgentTraceRuntime#agentKind(Agent)} 的实现），
      * 「这个 run 是 react 还是 harness」这件事只有装配期知道，登记与分派写在一处才不会漏。
      *
      * <p>登记放在 build 成功之后：build 抛异常时不该用新类型覆盖掉仍在服役的旧实例，
@@ -594,7 +606,9 @@ public class ConfigurableAgentBuilder {
      * 因此 {@code onAgent} 看到的是压缩、上下文注入之前的原始输入。
      */
     private void applyTrace(ReActAgent.Builder builder) {
-        builder.middleware(runTraceMiddleware);
+        if (lifecycleTraceMiddleware != null) builder.middleware(lifecycleTraceMiddleware);
+        if (reasoningTraceMiddleware != null) builder.middleware(reasoningTraceMiddleware);
+        if (actingTraceMiddleware != null) builder.middleware(actingTraceMiddleware);
         if (controlEventTraceMiddleware != null) {
             builder.middleware(controlEventTraceMiddleware);
         }
@@ -604,7 +618,9 @@ public class ConfigurableAgentBuilder {
     }
 
     private void applyTrace(HarnessAgent.Builder builder) {
-        builder.middleware(runTraceMiddleware);
+        if (lifecycleTraceMiddleware != null) builder.middleware(lifecycleTraceMiddleware);
+        if (reasoningTraceMiddleware != null) builder.middleware(reasoningTraceMiddleware);
+        if (actingTraceMiddleware != null) builder.middleware(actingTraceMiddleware);
         if (controlEventTraceMiddleware != null) {
             builder.middleware(controlEventTraceMiddleware);
         }
@@ -614,7 +630,9 @@ public class ConfigurableAgentBuilder {
     }
 
     private void applyTrace(HarnessAgent.Builder builder, AgentDefinition def) {
-        builder.middleware(runTraceMiddleware);
+        if (lifecycleTraceMiddleware != null) builder.middleware(lifecycleTraceMiddleware);
+        if (reasoningTraceMiddleware != null) builder.middleware(reasoningTraceMiddleware);
+        if (actingTraceMiddleware != null) builder.middleware(actingTraceMiddleware);
         if (controlEventTraceMiddleware != null) {
             builder.middleware(controlEventTraceMiddleware);
         }
@@ -1128,14 +1146,14 @@ public class ConfigurableAgentBuilder {
         List<McpServerBinding> mcpBindings = resolveMcpBindings(def);
         registerMcpClients(toolkit, mcpBindings);
         registerSkillToolGroups(toolkit, def);
-        Map<String, AgentRunTraceMiddleware.ToolIdentity> identities = new LinkedHashMap<>();
+        Map<String, AgentTraceRuntime.ToolIdentity> identities = new LinkedHashMap<>();
         for (String toolName : localToolNames) {
-            identities.put(toolName, new AgentRunTraceMiddleware.ToolIdentity("LOCAL", null));
+            identities.put(toolName, new AgentTraceRuntime.ToolIdentity("LOCAL", null));
         }
         for (McpServerBinding binding : mcpBindings) {
             for (String toolName : binding.toolNames()) {
                 identities.put(toolName,
-                        new AgentRunTraceMiddleware.ToolIdentity("MCP", binding.name()));
+                        new AgentTraceRuntime.ToolIdentity("MCP", binding.name()));
             }
         }
         if (runTraceMiddleware != null) {
@@ -1171,7 +1189,7 @@ public class ConfigurableAgentBuilder {
      * 不能让 Skill 激活状态反过来控制它。两条绑定的并集仍成立，只是显式直接绑定的优先级更高。
      */
     void registerSkillToolGroups(Toolkit toolkit, AgentDefinition def) {
-        List<AgentRunTraceMiddleware.SkillToolGroupBinding> traceBindings = new ArrayList<>();
+        List<AgentTraceRuntime.SkillToolGroupBinding> traceBindings = new ArrayList<>();
         if (def.getToolGroups().isEmpty()) {
             if (runTraceMiddleware != null) {
                 runTraceMiddleware.registerSkillToolGroups(def.getName(), traceBindings);
@@ -1223,7 +1241,7 @@ public class ConfigurableAgentBuilder {
                 for (String toolName : runtimeToolNames) {
                     toolkit.addToolToGroup(group.groupKey(), toolName);
                 }
-                traceBindings.add(new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                traceBindings.add(new AgentTraceRuntime.SkillToolGroupBinding(
                         group.groupKey(), group.skillName(), List.copyOf(runtimeToolNames)));
                 log.info("[Agent] {} 注册 SkillToolGroup: group={}, skill={}, tools={}",
                         def.getName(), group.groupKey(), group.skillName(), runtimeToolNames);
@@ -1382,8 +1400,10 @@ public class ConfigurableAgentBuilder {
      */
     private MiddlewareBase configuredMiddleware(String beanName) {
         MiddlewareBase middleware = getBean(beanName, MiddlewareBase.class);
-        if (middleware == runTraceMiddleware
-                || middleware instanceof AgentRunTraceMiddleware) {
+        if (middleware instanceof AgentLifecycleTraceMiddleware
+                || middleware instanceof AgentReasoningTraceMiddleware
+                || middleware instanceof AgentActingTraceMiddleware
+                || middleware instanceof AgentControlEventTraceMiddleware) {
             log.warn("[Agent] 忽略重复配置的系统 Trace 中间件: {}", beanName);
             return null;
         }

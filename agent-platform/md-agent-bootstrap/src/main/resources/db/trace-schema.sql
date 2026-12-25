@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS `md_agent_run_event`
     `cost_ms`        BIGINT       NOT NULL DEFAULT 0 COMMENT '阶段耗时；STARTED 恒为 0',
     `input`          JSON         DEFAULT NULL COMMENT '阶段入参（只写在 STARTED 上）',
     `output`         JSON         DEFAULT NULL COMMENT '阶段出参（只写在 COMPLETED 上）',
+    `meta`           JSON         DEFAULT NULL COMMENT '事件结构上下文：agent/session/toolCallId/key/frameworkEventType',
     `error`          TEXT         DEFAULT NULL COMMENT '失败摘要',
     `created_at_ms`  BIGINT       NOT NULL COMMENT '落库时刻，用于排查「事件比 run 晚多久落盘」',
     PRIMARY KEY (`id`),

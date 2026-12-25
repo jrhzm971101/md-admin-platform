@@ -1,7 +1,10 @@
 package com.md.agentplatform.server.controlplane;
 
 import io.agentscope.core.middleware.MiddlewareBase;
-import com.md.agentplatform.server.agent.middleware.AgentRunTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentLifecycleTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentReasoningTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentActingTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.AgentControlEventTraceMiddleware;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
@@ -63,7 +66,11 @@ public class MiddlewareCatalog {
             } catch (Exception ignored) {
                 continue; // 惰性/未就绪的 bean，跳过
             }
-            if (bean instanceof MiddlewareBase && !(bean instanceof AgentRunTraceMiddleware)) {
+            if (bean instanceof MiddlewareBase
+                    && !(bean instanceof AgentLifecycleTraceMiddleware)
+                    && !(bean instanceof AgentReasoningTraceMiddleware)
+                    && !(bean instanceof AgentActingTraceMiddleware)
+                    && !(bean instanceof AgentControlEventTraceMiddleware)) {
                 Class<?> type = bean.getClass();
                 result.add(new MiddlewareMeta(beanName, type.getSimpleName(), type.getName()));
             }

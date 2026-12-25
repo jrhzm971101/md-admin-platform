@@ -20,7 +20,8 @@ import java.util.Map;
  * 事件记录（{@link AgentTraceEvent}）→ 前端事件流（{@link AgentRunEvent}）。
  *
  * <h2>一、这一层现在做什么、不做什么</h2>
- * <b>做</b>：把散着的事件配对成"阶段"，按时间区间推导出树的父子关系，给每个节点算出 path。
+ * <b>做</b>：把散着的事件配对成"阶段"，依据真实 agentSession / childSession 还原父子关系，
+ * 给每个节点算出 path。
  * <b>不做</b>：<b>不再分配 seq</b>。
  *
  * <p>早期版本里 seq 是本类现场累加出来的（按 step 顺序逐条 +1）。那在纯内存场景没问题，但在
@@ -40,41 +41,14 @@ import java.util.Map;
  *       先于 COMPLETED，本类不做补救。</li>
  * </ol>
  *
- * <h2>三、path 是算出来的，不是存下来的</h2>
- * 层级由"时间区间包含"推导：外层阶段（onReasoning）开始得更早、结束得更晚，它内部发生的阶段
- * （onActing）区间被它包住，于是成为它的子节点。能这么算的前提是事件带了 stageStartMs + costMs。
+ * <h2>三、path 由事实关系投影出来</h2>
+ * 新事件的 metadata 带 agentSessionId / toolCallId；派发完成事件带 childSession。
+ * 子 Agent 节点按"我的 agentSession = 某次派发的 childSession"精确挂载。根 Agent 的动作
+ * 始终挂在 run 根下，不因为时间重叠被收进兄弟节点。
  *
- * <p>派生而不是写入时分配，是为了避开并发：写入方是会被复制给子 agent 复用的 middleware 实例，
- * 并行工具 / 并行子 agent 的订阅可能交错，"谁先 push 谁就定下 path"的共享栈一定会串台。
- * 纯函数没有共享状态，随便并发。
- *
- * <p>代价是已知且可接受的：路径会随新阶段的到达而变化（一个阶段被后来的更外层阶段收编后，
- * 路径从 1.2 变成 1.1.1）。页面按 path 选中节点时会回落到根节点（TracesPage 已有兜底），
- * 刷新后重新对齐即可。
- *
- * <h2>四、进行中的阶段怎么参与成树</h2>
- * 未收口的阶段没有结束时刻，这里取 {@link Long#MAX_VALUE}。理由是"进行中的容器应当能收编
- * 它内部正在跑的节点"（否则运行期间树会一直跳变）。副作用是两个"同时进行中且开始时刻不同"的
- * 节点会被判成父子 —— 实际上不会发生：同一批并行工具 / 并行派发的开始时刻取的是同一个值
- * （见中间件），而 {@code contains} 要求"外层开始得更早"，所以它们恒为平级。
- *
- * <h2>五、同一批并发的东西为什么一定是平级</h2>
- * {@code contains} 只认"外层开始得更早"，而不是"区间包住"——差别在于<b>开始时刻相同、耗时不同</b>
- * 的那一批：一批并行工具（或一次并发派发出来的多个子 agent）开始时刻相同，但各自结束得早
- * 晚不同，区间会互相重叠。若只按"区间包含"判父子，跑得久的那一个就会把其余兄弟吞成子节点，
- * 页面上表现为一层层套起来的"子 agent 派发"链，而它们本该并排。这也是子 agent 派发能看清
- * "一次扇出 N 个"的前提。
- *
- * <p><b>2026-09-28 起归属改为精确制导。</b>此前只能靠"区间包含"，于是并发的子 agent 会在重叠区间里
- * 随便挑一个"包住它的派发节点"挂上去 —— 页面上看不出哪个子节点属于哪一次派发。当时以为框架不提供
- * span id 就没辙，实测后发现有一条更硬的线索：<b>每个子实例的 sessionId 都不同</b>
- * （框架给它发的 ctx 是 {@code RuntimeContext.builder(parentCtx).sessionId("sub-…")}，
- * 子 agent 的所有回调都带这个值），而派发结果文本里恰好写着这个 {@code session_id}。
- * 写入侧把两边都记下来（节点的 input.agentSession、派发节点的 output.childSession），
- * 这里按"节点属于哪个子会话"直接挂到对应的派发节点下 —— 见 {@link #sessionParentOf}。
- * 它同时也是异步派发的唯一解法：父 run 早就收口，子 agent 的区间与派发节点的区间根本不重叠。
- *
- * <p>时间区间那条路仍然保留，作为"没有子会话信息"（老数据、普通工具节点）的兜底。
+ * <p>派发尚未完成时 childSession 还不可知，此时且仅当节点属于子会话，才临时用进行中容器的
+ * 时间包含关系挂载；派发完成后仍以 childSession 的精确关系为准。历史事件没有 agentSession
+ * 时保留同一条时间区间兼容路径。写入阶段不再靠共享栈分配 path，避免并发串台。
  */
 public final class AgentRunEventTranslator {
 
@@ -149,7 +123,14 @@ public final class AgentRunEventTranslator {
         for (int i = 0; i < nodes.size(); i++) {
             Node node = nodes.get(i);
             Node parent = sessionParentOf(node, dispatchByChildSession);
-            if (parent == null) {
+            boolean rootSession = node.agentSession != null
+                    && node.agentSession.equals(run.getSessionId());
+            /*
+             * 根 Agent 的动作永远是 run 的直接子节点。子会话在派发完成前尚不知道
+             * childSession 时，才临时按“进行中的派发容器”挂载；历史数据没有
+             * agentSession 时同样走这条兼容路径。
+             */
+            if (parent == null && !rootSession) {
                 for (int j = 0; j < i; j++) {
                     Node candidate = nodes.get(j);
                     if (!contains(candidate, node)) {
@@ -259,7 +240,8 @@ public final class AgentRunEventTranslator {
                 ROOT_PATH, null, AgentRunEvent.KIND_AGENT,
                 run.getAgentName(), null, AgentRunEvent.STATUS_RUN,
                 null, null,
-                new AgentRunEvent.Payload(event.input(), null, null, null));
+                new AgentRunEvent.Payload(event.input(), null, null, null),
+                AgentRunEvent.Context.from(event.metadata()));
     }
 
     /**
@@ -295,7 +277,8 @@ public final class AgentRunEventTranslator {
                 // 根节点再报一次就翻倍了。run 级用量走上面的 metrics（详情面板里能看到）。
                 null,
                 new AgentRunEvent.Payload(null, event.output(),
-                        terminalNote(run, event, failed), metrics));
+                        terminalNote(run, event, failed), metrics),
+                AgentRunEvent.Context.from(event.metadata()));
     }
 
     private static String terminalNote(AgentTraceRun run, AgentTraceEvent event, boolean failed) {
@@ -330,7 +313,8 @@ public final class AgentRunEventTranslator {
                 startedTypeOf(node), iso(node.startMs),
                 node.path, parentPathOf(node), kindOf(node),
                 node.stage.title(), sourceOf(node), AgentRunEvent.STATUS_RUN,
-                null, null, null);
+                null, null, null,
+                AgentRunEvent.Context.from(event.metadata()));
     }
 
     /**
@@ -354,7 +338,8 @@ public final class AgentRunEventTranslator {
                 terminalStatusOf(node, failed),
                 event.costMs(), tokensOf(node),
                 new AgentRunEvent.Payload(node.stage.input(), failed ? null : event.output(),
-                        failed ? event.error() : terminalNoteOf(node), metricsOf(node)));
+                        failed ? event.error() : terminalNoteOf(node), metricsOf(node)),
+                AgentRunEvent.Context.from(event.metadata()));
     }
 
     /**
@@ -378,7 +363,7 @@ public final class AgentRunEventTranslator {
 
     /**
      * 这次派发是不是"丢到后台去了"。判据取自写入侧从 agent_spawn 结果文本里解析出的 status
-     * （见 {@code AgentRunTraceMiddleware#lineValue}），取值缺省时按"同步"处理 ——
+     * （见 {@code TraceToolPayloads#lineValue}），取值缺省时按"同步"处理 ——
      * 老数据与解析不到的情况都退回改造前的表现，不凭空造一个 wait 出来。
      */
     private static boolean isBackgroundDispatch(Node node) {
@@ -410,6 +395,9 @@ public final class AgentRunEventTranslator {
 
     /** 阶段 → 开始事件的类型。 */
     private static String startedTypeOf(Node node) {
+        if (AgentTraceEvent.PHASE_CONTROL.equals(node.stage.phase())) {
+            return AgentRunEvent.TYPE_CONTROL_OBSERVED;
+        }
         if (AgentTraceEvent.PHASE_SUBAGENT.equals(node.stage.phase())) {
             return AgentRunEvent.TYPE_SUBAGENT_DISPATCHED;
         }
@@ -422,6 +410,9 @@ public final class AgentRunEventTranslator {
 
     /** 阶段 → 完成事件的类型（与 started 严格成对，否则前端会丢掉整个节点）。 */
     private static String completedTypeOf(Node node) {
+        if (AgentTraceEvent.PHASE_CONTROL.equals(node.stage.phase())) {
+            return AgentRunEvent.TYPE_CONTROL_OBSERVED;
+        }
         if (AgentTraceEvent.PHASE_SUBAGENT.equals(node.stage.phase())) {
             return AgentRunEvent.TYPE_SUBAGENT_COMPLETED;
         }
@@ -434,6 +425,9 @@ public final class AgentRunEventTranslator {
 
     /** 阶段 → 节点类型（页面图例 / 图标用它）。 */
     private static String kindOf(Node node) {
+        if (AgentTraceEvent.PHASE_CONTROL.equals(node.stage.phase())) {
+            return AgentRunEvent.KIND_CONTROL;
+        }
         if (AgentTraceEvent.PHASE_SUBAGENT.equals(node.stage.phase())) {
             return AgentRunEvent.KIND_SUBAGENT;
         }
@@ -459,6 +453,10 @@ public final class AgentRunEventTranslator {
      * 还没有（工具来自本地 bean 还是 MCP，只有装配期知道），落库时再补；先如实给工具名，不编假数据。
      */
     private static String sourceOf(Node node) {
+        if (AgentTraceEvent.PHASE_CONTROL.equals(node.stage.phase())) {
+            String tool = toolNameOf(node);
+            return tool != null ? tool : textOf(node.stage.input(), "controlEvent");
+        }
         if (AgentTraceEvent.PHASE_SUBAGENT.equals(node.stage.phase())) {
             return textOf(node.stage.input(), "targetAgent");
         }
@@ -474,7 +472,8 @@ public final class AgentRunEventTranslator {
 
     /** 工具名；ACTING 阶段的入参里一定有（中间件按 toolCallId 从请求侧回查出来的）。 */
     private static String toolNameOf(Node node) {
-        if (!AgentTraceEvent.PHASE_ACTING.equals(node.stage.phase())) {
+        if (!AgentTraceEvent.PHASE_ACTING.equals(node.stage.phase())
+                && !AgentTraceEvent.PHASE_CONTROL.equals(node.stage.phase())) {
             return null;
         }
         return textOf(node.stage.input(), "tool");
@@ -583,7 +582,8 @@ public final class AgentRunEventTranslator {
     private static boolean isNodePhase(String phase) {
         return AgentTraceEvent.PHASE_REASONING.equals(phase)
                 || AgentTraceEvent.PHASE_ACTING.equals(phase)
-                || AgentTraceEvent.PHASE_SUBAGENT.equals(phase);
+                || AgentTraceEvent.PHASE_SUBAGENT.equals(phase)
+                || AgentTraceEvent.PHASE_CONTROL.equals(phase);
     }
 
     /** 自顶向下编号：根是 "1"，根的孩子们是 "1.1" / "1.2"，再往下 "1.1.1"。 */
@@ -756,7 +756,8 @@ public final class AgentRunEventTranslator {
 
         /** 这个阶段属于哪个子会话（写入侧在 input 里记的 ctx.sessionId）；拿不到返回 null。 */
         private String agentSession() {
-            return textOf(input(), "agentSession");
+            String fromMeta = textOf(started.metadata(), "agentSessionId");
+            return fromMeta != null ? fromMeta : textOf(input(), "agentSession");
         }
 
         /**

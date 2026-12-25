@@ -131,11 +131,16 @@ class TraceEntityMappingTest {
      */
     @Test
     void eventsRoundTripAndSeqCounterIsRestored() {
+        Map<String, Object> meta = Map.of(
+                "agentName", "t_agent",
+                "agentSessionId", "s1",
+                "toolCallId", "call-1",
+                "key", true);
         AgentTraceEvent started = AgentTraceEvent.started(2, AgentTraceEvent.PHASE_REASONING, "第 1 轮推理",
-                1_700_000_000_000L, Map.of("iteration", 1));
+                1_700_000_000_000L, Map.of("iteration", 1), meta);
         AgentTraceEvent completed = AgentTraceEvent.completed(3, 2, AgentTraceEvent.PHASE_REASONING,
                 "第 1 轮推理", 1_700_000_000_000L, 42L,
-                Map.of("model", "deepseek-v4-flash", "totalTokens", 30), null);
+                Map.of("model", "deepseek-v4-flash", "totalTokens", 30), null, meta);
 
         AgentRunEventEntity startedRow = AgentRunEventEntity.of("t1-a", started);
         AgentRunEventEntity completedRow = AgentRunEventEntity.of("t1-a", completed);
@@ -146,6 +151,7 @@ class TraceEntityMappingTest {
         assertEquals(AgentTraceEvent.EVENT_STARTED, startedRow.getEventType());
         assertEquals(AgentTraceEvent.STATUS_RUNNING, startedRow.getStatus());
         assertNull(startedRow.getOutput(), "STARTED 只带入参，不带出参");
+        assertEquals("call-1", startedRow.getMeta().get("toolCallId"));
 
         assertEquals(3, completedRow.getSeq());
         assertEquals(2, completedRow.getStageSeq(), "COMPLETED 靠 stageSeq 回到它所属的 STARTED");
@@ -163,6 +169,7 @@ class TraceEntityMappingTest {
         assertEquals(completed.stageStartMs(), back.stageStartMs());
         assertEquals(completed.costMs(), back.costMs());
         assertEquals(completed.output(), back.output());
+        assertEquals(meta, MyBatisTraceStore.toEvent(startedRow).metadata());
 
         // seq 计数器：回放 2、3 之后下一个应该是 4
         AgentTraceRun run = new AgentTraceRun("t1-a", "a", AgentTraceRun.AGENT_KIND_REACT, "s", "u",

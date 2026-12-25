@@ -19,7 +19,7 @@ import java.util.Map;
  * 为“还没进入业务中间件就失败”的调用补一条失败链路。
  *
  * <p>HARNESS 的沙箱创建发生在 {@link HarnessAgent#streamEvents(List, RuntimeContext)} 的
- * Flux 资源获取阶段，早于 ReAct 中间件链。沙箱失败时 {@code AgentRunTraceMiddleware.onAgent}
+ * Flux 资源获取阶段，早于 ReAct 中间件链。沙箱失败时 {@code AgentLifecycleTraceMiddleware.onAgent}
  * 根本没有机会执行，于是聊天页已经拿到了 runId，执行链路列表却没有这条 run。
  *
  * <p>本类只在前置失败且 Registry 中确实没有该 runId 时补记，正常调用不会产生重复链路。

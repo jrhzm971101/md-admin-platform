@@ -190,6 +190,23 @@ public class MyBatisTraceStore implements TraceStore {
     }
 
     @Override
+    public List<AgentTraceRun> findChildren(String parentRunId) {
+        if (parentRunId == null || parentRunId.isBlank()) {
+            return List.of();
+        }
+        List<AgentRunEntity> rows = runMapper.selectList(
+                Wrappers.<AgentRunEntity>lambdaQuery()
+                        .eq(AgentRunEntity::getParentRunId, parentRunId)
+                        .orderByAsc(AgentRunEntity::getStartedAtMs)
+                        .orderByAsc(AgentRunEntity::getRunId));
+        List<AgentTraceRun> runs = new ArrayList<>(rows.size());
+        for (AgentRunEntity row : rows) {
+            runs.add(toDomain(row, List.of()));
+        }
+        return runs;
+    }
+
+    @Override
     public List<AgentTraceRun> findPage(
             String keyword, String status, String agentName,
             Long fromMs, Long toMs, int limit, int offset) {
@@ -271,6 +288,7 @@ public class MyBatisTraceStore implements TraceStore {
     static AgentTraceEvent toEvent(AgentRunEventEntity entity) {
         return new AgentTraceEvent(entity.getSeq(), entity.getStageSeq(), entity.getEventType(),
                 entity.getPhase(), entity.getTitle(), entity.getStatus(), entity.getStageStartMs(),
-                entity.getCostMs(), entity.getInput(), entity.getOutput(), entity.getError());
+                entity.getCostMs(), entity.getInput(), entity.getOutput(), entity.getError(),
+                entity.getMeta());
     }
 }

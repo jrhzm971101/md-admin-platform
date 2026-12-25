@@ -42,8 +42,8 @@ import java.util.Map;
  * @param status       STARTED 恒为 {@link #STATUS_RUNNING}；COMPLETED 为 {@link #STATUS_OK}、
  *                     {@link #STATUS_ERROR}、{@link #STATUS_CANCELLED}、{@link #STATUS_TIMEOUT}
  *                     或 {@link #STATUS_REJECTED}
- * @param stageStartMs 阶段开始时刻（epoch millis）。<b>两种事件都带它</b>：读时要靠"时间区间包含"
- *                     推算树的父子关系，而配对后的结束时刻 = stageStartMs + costMs，缺了它就算不出来
+ * @param stageStartMs 阶段开始时刻（epoch millis）。两种事件都带它，用于计算结束时刻；历史事件
+ *                     没有 agentSession 时也用它做父子关系兼容，而结束时刻 = stageStartMs + costMs
  * @param costMs       阶段耗时；STARTED 恒为 0
  * @param input        结构化入参（阶段"调用前就已知"的东西）：STARTED 事件携带
  * @param output       结构化出参（阶段"调用后才产生"的东西）：COMPLETED 事件携带
@@ -60,7 +60,8 @@ public record AgentTraceEvent(
         long costMs,
         Map<String, Object> input,
         Map<String, Object> output,
-        String error) {
+        String error,
+        Map<String, Object> metadata) {
 
     // -------------------- eventType 词表 --------------------
 
@@ -71,7 +72,7 @@ public record AgentTraceEvent(
 
     // -------------------- phase 词表：全项目唯一一份 --------------------
     // 为什么收敛到 record 自己身上：同一批字面量有三个消费方 ——
-    // 写入方（AgentRunTraceMiddleware）、成树方（AgentRunEventTranslator）、断言方（测试）。
+    // 写入方（四个 Trace Middleware）、成树方（AgentRunEventTranslator）、断言方（测试）。
     // 三份迟早漂移，而漂移的表现是"页面上某个阶段整段消失"（成树方认不出来就跳过），排查成本很高。
 
     /** 整轮 run 的根节点，只由最外层 agent 产生，对应 run 级事件。 */
@@ -90,13 +91,17 @@ public record AgentTraceEvent(
      * 自己的推理 / 工具节点，而且它是"并发扇出"的载体（一次派发 N 个）。沿用 ACTING 只会让前端
      * 把它画成一个普通工具节点，子 agent 干的所有活都挤在同一层里。
      *
-     * <p>并发派发的节点在成树时保持平级：一批并行派发的开始时刻取的是同一个值，而
-     * {@link AgentRunEventTranslator} 判父子时要求"外层开始得更早"，所以它们不会互相收编
-     * （详见该类 contains 的注释）。子 agent 的内部节点会挂到"区间包住它的那个派发节点"下，
-     * 但并发派发的区间互相重叠，<b>具体挂到哪一个是不精确的</b> —— 框架不提供 span id，
-     * 这是已知且已接受的取舍。
+     * <p>并发派发节点保持平级；子 Agent 内部节点优先按 agentSession / childSession 精确挂载。
+     * 派发尚未完成、childSession 还不能取得时，才临时按进行中容器的时间范围归属。
      */
     public static final String PHASE_SUBAGENT = "SUBAGENT";
+    /**
+     * 框架控制事件：人工确认、工具拒绝、停止、最大迭代、外部执行等。
+     *
+     * <p>这些事件不是工具调用，不能伪装成 {@link #PHASE_ACTING}；它们进入同一棵 trace 树，
+     * 但保留独立 phase，页面才能准确区分“执行了工具”和“等待/处理确认”。
+     */
+    public static final String PHASE_CONTROL = "CONTROL";
 
     // -------------------- status 词表 --------------------
 
@@ -114,8 +119,14 @@ public record AgentTraceEvent(
      */
     public static AgentTraceEvent started(int seq, String phase, String title, long stageStartMs,
                                           Map<String, Object> input) {
+        return started(seq, phase, title, stageStartMs, input, null);
+    }
+
+    public static AgentTraceEvent started(int seq, String phase, String title, long stageStartMs,
+                                          Map<String, Object> input,
+                                          Map<String, Object> metadata) {
         return new AgentTraceEvent(seq, seq, EVENT_STARTED, phase, title, STATUS_RUNNING,
-                stageStartMs, 0L, input, null, null);
+                stageStartMs, 0L, input, null, null, metadata);
     }
 
     /**
@@ -128,15 +139,31 @@ public record AgentTraceEvent(
                                             long stageStartMs, long costMs,
                                             Map<String, Object> output, String error) {
         return completed(seq, stageSeq, phase, title, stageStartMs, costMs,
-                error == null ? STATUS_OK : STATUS_ERROR, output, error);
+                error == null ? STATUS_OK : STATUS_ERROR, output, error, null);
+    }
+
+    public static AgentTraceEvent completed(int seq, int stageSeq, String phase, String title,
+                                            long stageStartMs, long costMs,
+                                            Map<String, Object> output, String error,
+                                            Map<String, Object> metadata) {
+        return completed(seq, stageSeq, phase, title, stageStartMs, costMs,
+                error == null ? STATUS_OK : STATUS_ERROR, output, error, metadata);
     }
 
     public static AgentTraceEvent completed(int seq, int stageSeq, String phase, String title,
                                             long stageStartMs, long costMs, String terminalStatus,
                                             Map<String, Object> output, String error) {
+        return completed(seq, stageSeq, phase, title, stageStartMs, costMs,
+                terminalStatus, output, error, null);
+    }
+
+    public static AgentTraceEvent completed(int seq, int stageSeq, String phase, String title,
+                                            long stageStartMs, long costMs, String terminalStatus,
+                                            Map<String, Object> output, String error,
+                                            Map<String, Object> metadata) {
         return new AgentTraceEvent(seq, stageSeq, EVENT_COMPLETED, phase, title,
                 terminalStatus,
-                stageStartMs, costMs, null, output, error);
+                stageStartMs, costMs, null, output, error, metadata);
     }
 
     /** 阶段结束时刻。STARTED 事件上它等于开始时刻（尚未结束）。 */

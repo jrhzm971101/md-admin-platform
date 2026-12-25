@@ -619,6 +619,110 @@ class AgentRunEventTranslatorTest {
         assertThat(completed.payload().metrics()).containsEntry("syntheticReminders", "task_delivery");
     }
 
+    @Test
+    void agentSessionAndChildSessionBuildTheTreeWithoutTimeRangeGuessing() {
+        AgentTraceRun run = runningRun();
+        Map<String, Object> rootMeta = Map.of(
+                "agentName", "t_agent",
+                "agentSessionId", "s1",
+                "key", true);
+        Map<String, Object> childMeta = Map.of(
+                "agentName", "t_child",
+                "agentSessionId", "sub-1",
+                "key", true);
+
+        int dispatch = run.nextSeq();
+        run.addEvent(AgentTraceEvent.started(
+                dispatch, AgentTraceEvent.PHASE_SUBAGENT,
+                "子 agent 派发 · t_child", run.getStartedAtMs() + 100,
+                Map.of("agentSession", "s1", "targetAgent", "t_child"), rootMeta));
+        int childReasoning = run.nextSeq();
+        run.addEvent(AgentTraceEvent.started(
+                childReasoning, AgentTraceEvent.PHASE_REASONING,
+                "第 1 轮推理 · t_child", run.getStartedAtMs() + 200,
+                Map.of("agentSession", "sub-1", "agent", "t_child"), childMeta));
+        run.addEvent(AgentTraceEvent.completed(
+                run.nextSeq(), childReasoning, AgentTraceEvent.PHASE_REASONING,
+                "第 1 轮推理 · t_child", run.getStartedAtMs() + 200, 50,
+                Map.<String, Object>of("model", "m"), null, childMeta));
+        int childControl = run.nextSeq();
+        Map<String, Object> controlMeta = Map.of(
+                "agentName", "t_child",
+                "agentSessionId", "sub-1",
+                "frameworkEventType", "REQUIRE_USER_CONFIRM",
+                "key", true);
+        run.addEvent(AgentTraceEvent.started(
+                childControl, AgentTraceEvent.PHASE_CONTROL,
+                "等待工具确认 · deploy", run.getStartedAtMs() + 260,
+                Map.of("agentSession", "sub-1", "tool", "deploy"), controlMeta));
+        run.addEvent(AgentTraceEvent.completed(
+                run.nextSeq(), childControl, AgentTraceEvent.PHASE_CONTROL,
+                "等待工具确认 · deploy", run.getStartedAtMs() + 260, 0,
+                Map.<String, Object>of("state", "WAITING_CONFIRMATION"), null, controlMeta));
+        run.addEvent(AgentTraceEvent.completed(
+                run.nextSeq(), dispatch, AgentTraceEvent.PHASE_SUBAGENT,
+                "子 agent 派发 · t_child", run.getStartedAtMs() + 100, 400,
+                Map.<String, Object>of(
+                        "state", "SUCCESS", "childSession", "sub-1"), null, rootMeta));
+        int rootTool = run.nextSeq();
+        run.addEvent(AgentTraceEvent.started(
+                rootTool, AgentTraceEvent.PHASE_ACTING,
+                "工具调用 · read_file · t_agent", run.getStartedAtMs() + 500,
+                Map.of("agentSession", "s1", "tool", "read_file"), rootMeta));
+        run.addEvent(AgentTraceEvent.completed(
+                run.nextSeq(), rootTool, AgentTraceEvent.PHASE_ACTING,
+                "工具调用 · read_file · t_agent", run.getStartedAtMs() + 500, 10,
+                Map.<String, Object>of("state", "SUCCESS"), null, rootMeta));
+
+        List<AgentRunEvent> events = AgentRunEventTranslator.translate(run);
+
+        AgentRunEvent reasoning = events.stream()
+                .filter(event -> event.type().equals("reasoning.started"))
+                .findFirst().orElseThrow();
+        assertThat(reasoning.path()).isEqualTo("1.1.1");
+        assertThat(reasoning.context().agentSessionId()).isEqualTo("sub-1");
+        AgentRunEvent control = events.stream()
+                .filter(event -> event.type().equals(AgentRunEvent.TYPE_CONTROL_OBSERVED))
+                .findFirst().orElseThrow();
+        assertThat(control.kind()).isEqualTo(AgentRunEvent.KIND_CONTROL);
+        assertThat(control.path()).isEqualTo("1.1.2");
+        AgentRunEvent rootRead = events.stream()
+                .filter(event -> event.type().equals("tool.started"))
+                .findFirst().orElseThrow();
+        assertThat(rootRead.path()).isEqualTo("1.2");
+        assertThat(rootRead.context().toolCallId()).isNull();
+        assertThat(rootRead.context().agentSessionId()).isEqualTo("s1");
+    }
+
+    @Test
+    void runningDispatchStillContainsChildStepsBeforeChildSessionIsReturned() {
+        AgentTraceRun run = runningRun();
+        Map<String, Object> rootMeta = Map.of(
+                "agentName", "t_agent",
+                "agentSessionId", "s1");
+        Map<String, Object> childMeta = Map.of(
+                "agentName", "t_child",
+                "agentSessionId", "sub-live");
+        int dispatch = run.nextSeq();
+        run.addEvent(AgentTraceEvent.started(
+                dispatch, AgentTraceEvent.PHASE_SUBAGENT,
+                "子 agent 派发 · t_child", run.getStartedAtMs() + 100,
+                Map.of("agentSession", "s1", "targetAgent", "t_child"), rootMeta));
+        int child = run.nextSeq();
+        run.addEvent(AgentTraceEvent.started(
+                child, AgentTraceEvent.PHASE_REASONING,
+                "模型步骤 #1 · t_child", run.getStartedAtMs() + 200,
+                Map.of("agentSession", "sub-live", "agent", "t_child"), childMeta));
+
+        List<AgentRunEvent> events = AgentRunEventTranslator.translate(run);
+
+        AgentRunEvent childEvent = events.stream()
+                .filter(event -> "reasoning.started".equals(event.type()))
+                .findFirst().orElseThrow();
+        assertThat(childEvent.path()).isEqualTo("1.1.1");
+        assertThat(childEvent.parentPath()).isEqualTo("1.1");
+    }
+
     // ==================================================================================
     // 夹具：都按"事件真实产生的顺序"追加，与写入侧（AgentTraceRegistry）的行为对齐
     // ==================================================================================

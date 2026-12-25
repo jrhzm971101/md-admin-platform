@@ -61,7 +61,7 @@ import static org.mockito.Mockito.when;
  * 事件必须原样透传、error 信号不能被吞、per-run 状态不能跨 run 串、
  * 工具结果必须由 delta 拼出来（因为 ToolResultEndEvent 不带内容）。
  */
-class AgentRunTraceMiddlewareTest {
+class TraceMiddlewareHarnessTest {
 
     /**
      * 用真实的 Registry（纯内存实现，不需要 Spring）而不是 mock：
@@ -69,8 +69,8 @@ class AgentRunTraceMiddlewareTest {
      */
     private final AgentTraceRegistry traceRegistry = new AgentTraceRegistry();
     private final PlatformRuntimeProperties legacyFullTraceProperties = fullTraceProperties();
-    private final AgentRunTraceMiddleware middleware =
-            new AgentRunTraceMiddleware(traceRegistry, legacyFullTraceProperties);
+    private final TraceMiddlewareHarness middleware =
+            new TraceMiddlewareHarness(traceRegistry, legacyFullTraceProperties);
     private final Agent agent = mock(Agent.class);
 
     private static PlatformRuntimeProperties fullTraceProperties() {
@@ -230,7 +230,7 @@ class AgentRunTraceMiddlewareTest {
     @Test
     void modelCallUsageIsWrittenAsAnImmutableAnalyticsFact() {
         AnalyticsTelemetryService telemetry = mock(AnalyticsTelemetryService.class);
-        AgentRunTraceMiddleware observed = new AgentRunTraceMiddleware(
+        TraceMiddlewareHarness observed = new TraceMiddlewareHarness(
                 traceRegistry, new PlatformRuntimeProperties(), telemetry);
         RuntimeContext ctx = newContext("s-analytics", "u-analytics");
         io.agentscope.core.model.Model model = mock(
@@ -386,7 +386,7 @@ class AgentRunTraceMiddlewareTest {
                 .agentState(agentState)
                 .build();
         middleware.registerSkillToolGroups("t_agent", List.of(
-                new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                new AgentTraceRuntime.SkillToolGroupBinding(
                         "ops_group", "ops-skill", List.of("demo_tool", "export_tool"))));
         startRun(ctx);
 
@@ -435,7 +435,7 @@ class AgentRunTraceMiddlewareTest {
                 .agentState(agentState)
                 .build();
         middleware.registerSkillToolGroups("t_agent", List.of(
-                new AgentRunTraceMiddleware.SkillToolGroupBinding(
+                new AgentTraceRuntime.SkillToolGroupBinding(
                         "ops_group", "ops-skill", List.of("demo_tool"))));
         startRun(ctx);
 
@@ -763,7 +763,7 @@ class AgentRunTraceMiddlewareTest {
                 .filter(event -> !event.isTerminal())
                 .map(AgentTraceEvent::title).toList();
 
-        assertEquals(List.of("第 1 轮推理 · t_agent", "第 1 轮推理 · t_child", "第 2 轮推理 · t_agent"),
+        assertEquals(List.of("模型步骤 #1 · t_agent", "模型步骤 #1 · t_child", "模型步骤 #2 · t_agent"),
                 reasoningTitles, "轮次按 agent 分桶：子 agent 从 1 开始，而不是接着父 agent 抢号");
         assertEquals(3, rootCompletedOf(run).output().get("iterations"),
                 "run 级 iterations 是各 agent 分桶之和（父 2 轮 + 子 1 轮）");

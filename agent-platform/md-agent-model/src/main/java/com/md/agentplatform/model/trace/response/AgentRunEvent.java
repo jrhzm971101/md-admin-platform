@@ -19,8 +19,8 @@ import java.util.Set;
  * </ul>
  *
  * <p>转换里还有一样东西是"算出来"而不是"抄过来"的：<b>path / parentPath</b>。
- * 层级由时间区间包含关系推导（见 {@link AgentRunEventTranslator}），因为并行工具与并行子 agent
- * 的订阅可能交错，写入时靠共享栈决定父子一定会串台。这里给的是算完的结果。</p>
+ * 新事件按 agentSession / childSession 的真实关系挂载；只有派发尚未完成或历史事件缺少
+ * agentSession 时，才临时使用时间区间兼容。这里给的是算完的稳定结果。</p>
  *
  * <p><b>字段名与前端 {@code src/features/traces/model.ts} 的 {@code TraceEvent} 一一对应</b>，
  * 前端不做任何重命名 —— 这是硬约束：改名等于把前端页面的建树逻辑打散。字段类型也要对齐，
@@ -66,7 +66,8 @@ public record AgentRunEvent(
         String status,
         Long durationMs,
         Integer tokens,
-        Payload payload) {
+        Payload payload,
+        Context context) {
 
     // ============================ type：11 种 ============================
     // 与前端 TraceEventType 完全同词表，一一对应，不多不少。
@@ -94,6 +95,8 @@ public record AgentRunEvent(
      */
     public static final String TYPE_SUBAGENT_DISPATCHED = "subagent.dispatched";
     public static final String TYPE_SUBAGENT_COMPLETED = "subagent.completed";
+    /** 框架控制事件：确认、拒绝、停止、最大迭代、外部执行、提示/自定义信号。 */
+    public static final String TYPE_CONTROL_OBSERVED = "control.observed";
     /** 异常：任何阶段的失败收口事件，同时也是 run 失败时的终止事件。 */
     public static final String TYPE_ERROR_RAISED = "error.raised";
 
@@ -104,6 +107,7 @@ public record AgentRunEvent(
             TYPE_ACTING_STARTED, TYPE_ACTING_COMPLETED,
             TYPE_TOOL_STARTED, TYPE_TOOL_COMPLETED,
             TYPE_SUBAGENT_DISPATCHED, TYPE_SUBAGENT_COMPLETED,
+            TYPE_CONTROL_OBSERVED,
             TYPE_ERROR_RAISED);
 
     // ============================ kind：6 种 ============================
@@ -118,11 +122,14 @@ public record AgentRunEvent(
     public static final String KIND_TOOL = "tool";
     /** 子 Agent 调用。 */
     public static final String KIND_SUBAGENT = "subagent";
+    /** 人工确认、停止、最大迭代等框架控制节点。 */
+    public static final String KIND_CONTROL = "control";
     /** 异常。 */
     public static final String KIND_ERROR = "error";
 
     public static final Set<String> KINDS = Set.of(
-            KIND_AGENT, KIND_REASONING, KIND_ACTING, KIND_TOOL, KIND_SUBAGENT, KIND_ERROR);
+            KIND_AGENT, KIND_REASONING, KIND_ACTING, KIND_TOOL, KIND_SUBAGENT,
+            KIND_CONTROL, KIND_ERROR);
 
     // ============================ status：4 种（前端叫 Tone） ============================
 
@@ -175,5 +182,48 @@ public record AgentRunEvent(
             String note,
             /** 明细指标，例如 token 分项。 */
             Map<String, Object> metrics) {
+    }
+
+    /**
+     * 事件结构上下文。
+     *
+     * <p>这些字段不再需要前端从 input/output 里猜，也不靠时间区间推断 agent 会话归属。
+     * 历史事件没有 context 时为 null，前端按旧事件形态兼容。
+     */
+    public record Context(
+            String agentName,
+            String agentSessionId,
+            String toolCallId,
+            String actionSummary,
+            Boolean key,
+            String frameworkEventType) {
+
+        public static Context from(Map<String, Object> metadata) {
+            if (metadata == null || metadata.isEmpty()) {
+                return null;
+            }
+            return new Context(
+                    text(metadata.get("agentName")),
+                    text(metadata.get("agentSessionId")),
+                    text(metadata.get("toolCallId")),
+                    text(metadata.get("actionSummary")),
+                    bool(metadata.get("key")),
+                    text(metadata.get("frameworkEventType")));
+        }
+
+        private static String text(Object value) {
+            if (value == null) return null;
+            String text = String.valueOf(value).trim();
+            return text.isEmpty() ? null : text;
+        }
+
+        private static Boolean bool(Object value) {
+            if (value instanceof Boolean flag) return flag;
+            if (value instanceof String text) {
+                if ("true".equalsIgnoreCase(text)) return Boolean.TRUE;
+                if ("false".equalsIgnoreCase(text)) return Boolean.FALSE;
+            }
+            return null;
+        }
     }
 }

@@ -33,7 +33,7 @@ class AgentRunTraceSummaryModeTest {
         PlatformRuntimeProperties props = new PlatformRuntimeProperties();
         props.getTrace().setToolDetailMode("SUMMARY");
         AgentTraceRegistry registry = new AgentTraceRegistry();
-        AgentRunTraceMiddleware middleware = new AgentRunTraceMiddleware(registry, props);
+        TraceMiddlewareHarness middleware = new TraceMiddlewareHarness(registry, props);
         Agent agent = mock(Agent.class);
         when(agent.getName()).thenReturn("t_agent");
         RuntimeContext ctx = RuntimeContext.builder().sessionId("s1").userId("u1").build();
@@ -67,6 +67,10 @@ class AgentRunTraceSummaryModeTest {
                 .filter(event -> "read_file".equals(event.input().get("tool")))
                 .findFirst().orElseThrow();
         assertEquals("读取文件：a.java", readFile.input().get("actionSummary"));
+        assertEquals("c1", readFile.metadata().get("toolCallId"));
+        assertEquals("执行命令：mvn test", started.stream()
+                .filter(event -> "execute".equals(event.input().get("tool")))
+                .findFirst().orElseThrow().metadata().get("actionSummary"));
         assertTrue(started.stream().noneMatch(event ->
                 Boolean.TRUE.equals(event.input().get("folded"))),
                 "不再写折叠汇总节点来替代真实工具事件");
@@ -77,7 +81,7 @@ class AgentRunTraceSummaryModeTest {
         PlatformRuntimeProperties props = new PlatformRuntimeProperties();
         props.getTrace().setToolDetailMode("SUMMARY");
         AgentTraceRegistry registry = new AgentTraceRegistry();
-        AgentRunTraceMiddleware middleware = new AgentRunTraceMiddleware(registry, props);
+        TraceMiddlewareHarness middleware = new TraceMiddlewareHarness(registry, props);
         Agent agent = mock(Agent.class);
         when(agent.getName()).thenReturn("t_agent");
         RuntimeContext ctx = RuntimeContext.builder().sessionId("s2").userId("u1").build();
@@ -100,6 +104,7 @@ class AgentRunTraceSummaryModeTest {
         assertEquals(2, acting.size(), "失败工具必须补记 STARTED + COMPLETED 一对事件");
         assertEquals("read_file", acting.get(0).input().get("tool"));
         assertEquals("ERROR", acting.get(1).output().get("state"));
+        assertEquals(AgentTraceEvent.STATUS_ERROR, acting.get(1).status());
     }
 
     @Test
@@ -113,8 +118,8 @@ class AgentRunTraceSummaryModeTest {
                 actions.add(action);
             }
         };
-        AgentRunTraceMiddleware middleware =
-                new AgentRunTraceMiddleware(registry, props, null, broker);
+        TraceMiddlewareHarness middleware =
+                new TraceMiddlewareHarness(registry, props, null, broker);
         middleware.registerAgentKind("t_agent", AgentTraceRun.AGENT_KIND_HARNESS);
         Agent agent = mock(Agent.class);
         when(agent.getName()).thenReturn("t_agent");

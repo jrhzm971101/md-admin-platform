@@ -1,14 +1,16 @@
 package com.md.agentplatform.server.agent.middleware;
 
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
-import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AllToolsDeniedEvent;
+import io.agentscope.core.event.CustomEvent;
 import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.ExternalExecutionResultEvent;
+import io.agentscope.core.event.HintBlockEvent;
 import io.agentscope.core.event.RequestStopEvent;
 import io.agentscope.core.event.RequireExternalExecutionEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
@@ -19,49 +21,61 @@ import io.agentscope.core.middleware.MiddlewareBase;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 框架控制/人工确认事件采集中间件。
+ * 框架控制/人工确认事件采集。
  *
- * <p>与 {@link AgentRunTraceMiddleware} 分工：
- * 前者负责 Agent / Reasoning / ModelCall / Acting 阶段；
- * 本类只通过框架的 {@code onAgentEvent} 扩展点观察工具确认、拒绝、停止、
- * 达到最大迭代、外部执行和子 Agent 暴露等控制事件，把它们写入同一棵 trace 事件树。
- *
- * <p>所有事件都归属到 AgentRunTraceMiddleware 在 RuntimeContext 上建立的 RunState：
- * 事件带框架的 eventId，按 eventId 去重，避免 Harness 转发子 Agent 事件时父/子中间件重复入库。
+ * <p>使用框架 {@code onAgentEvent} 的生产边界通知，按 eventId 幂等去重（子 Agent 事件会
+ * 在子、父两侧被观察到）。它只采集 hook 看不到的控制语义，不重复记录工具和推理阶段。
  */
 @Component
 public class AgentControlEventTraceMiddleware implements MiddlewareBase {
 
-    private static final String PHASE_CONTROL_AS_ACTING = AgentTraceEvent.PHASE_ACTING;
+    private final AgentTraceRuntime runtime;
 
-    private final AgentTraceRegistry traceRegistry;
+    public AgentControlEventTraceMiddleware(AgentTraceRuntime runtime) {
+        this.runtime = runtime;
+    }
 
-    public AgentControlEventTraceMiddleware(AgentTraceRegistry traceRegistry) {
-        this.traceRegistry = traceRegistry;
+    /** 单测兼容：不装配运营事实采集。 */
+    AgentControlEventTraceMiddleware(AgentTraceRegistry registry) {
+        this(new AgentTraceRuntime(registry, new PlatformRuntimeProperties()));
+    }
+
+    @Override
+    public Set<ExtensionPoint> activePoints() {
+        return EnumSet.of(ExtensionPoint.ON_AGENT_EVENT);
     }
 
     @Override
     public void onAgentEvent(Agent agent, RuntimeContext ctx, AgentEvent event) {
-        if (ctx == null || event == null || traceRegistry == null) {
+        if (ctx == null || event == null) {
             return;
         }
-        AgentTraceRunState state =
-                ctx.get(AgentRunTraceMiddleware.RUN_STATE_KEY);
-        if (state == null || state.traceRun() == null) {
+        AgentTraceRunState state = ctx.get(AgentTraceRuntime.RUN_STATE_KEY);
+        if (state == null || state.traceRun() == null
+                || !state.markControlEventSeen(event.getId())) {
             return;
         }
-        if (!state.markControlEventSeen(event.getId())) {
+        Observation observation = observe(agent, event);
+        if (observation == null) {
             return;
         }
-        String title;
-        String toolName = null;
+        String agentName = agent == null ? null : agent.getName();
+        String sessionId = ctx.getSessionId();
+        Map<String, Object> metadata = TraceEventMetadata.framework(
+                agentName,
+                sessionId,
+                event.getType().name(),
+                event.getSource(),
+                observation.toolName(),
+                observation.title());
         Map<String, Object> input = new LinkedHashMap<>();
-        Map<String, Object> output = new LinkedHashMap<>();
         input.put("controlEvent", event.getType().name());
         if (event.getId() != null) input.put("eventId", event.getId());
         if (event.getSource() != null) input.put("source", event.getSource());
@@ -71,13 +85,36 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
             input.put("executionTurnId", event.getExecution().turnId());
             input.put("executionRunId", event.getExecution().runId());
         }
+        input.put("agent", agentName);
+        input.put("agentSession", sessionId);
+        input.put("actionSummary", observation.title());
+        if (observation.toolName() != null) input.put("tool", observation.toolName());
+        input.putAll(observation.input());
 
+        long at = System.currentTimeMillis();
+        int stageSeq = runtime.traceRegistry().beginStage(
+                state.traceRun(),
+                AgentTraceEvent.PHASE_CONTROL,
+                observation.title(),
+                at,
+                input,
+                metadata);
+        if (stageSeq > 0) {
+            runtime.traceRegistry().endStage(
+                    state.traceRun(), stageSeq, 0L, observation.output(), null, metadata);
+        }
+    }
+
+    private Observation observe(Agent agent, AgentEvent event) {
+        String toolName = null;
+        Map<String, Object> input = new LinkedHashMap<>();
+        Map<String, Object> output = new LinkedHashMap<>();
+        String title;
         if (event instanceof RequireUserConfirmEvent confirm) {
-            List<Map<String, Object>> tools = toolSummaries(confirm.getToolCalls());
             title = "等待工具确认 · " + toolNames(confirm.getToolCalls());
             toolName = firstToolName(confirm.getToolCalls(), "tool_confirm");
             input.put("replyId", confirm.getReplyId());
-            input.put("tools", tools);
+            input.put("tools", toolSummaries(confirm.getToolCalls()));
             output.put("state", "WAITING_CONFIRMATION");
         } else if (event instanceof UserConfirmResultEvent result) {
             boolean approved = !result.getConfirmResults().isEmpty()
@@ -94,8 +131,12 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
             output.put("state", "DENIED");
         } else if (event instanceof RequestStopEvent) {
             title = "收到停止请求";
-        } else if (event instanceof ExceedMaxItersEvent) {
+            output.put("state", "STOP_REQUESTED");
+        } else if (event instanceof ExceedMaxItersEvent max) {
             title = "达到最大迭代次数";
+            output.put("state", "EXCEED_MAX_ITERS");
+            output.put("maxIters", max.getMaxIters());
+            output.put("iter", max.getCurrentIter());
         } else if (event instanceof RequireExternalExecutionEvent external) {
             title = "请求外部执行 · " + toolNames(external.getToolCalls());
             toolName = firstToolName(external.getToolCalls(), "external_execution");
@@ -106,27 +147,34 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
             title = "外部执行完成";
             toolName = "external_execution";
             input.put("replyId", external.getReplyId());
+            output.put("state", "EXTERNAL_EXECUTION_COMPLETED");
             output.put("resultCount", external.getToolResults() == null
                     ? 0 : external.getToolResults().size());
         } else if (event instanceof SubagentExposedEvent) {
             title = "子 Agent 已暴露";
+            output.put("state", "SUBAGENT_EXPOSED");
+        } else if (event instanceof HintBlockEvent hint) {
+            title = "系统提示 · " + (hint.getHintSource() == null
+                    ? "runtime" : hint.getHintSource());
+            input.put("hintSource", hint.getHintSource());
+            input.put("hint", runtime.payloadFormatter().digestText(hint.getHint()));
+            output.put("state", "HINT");
+        } else if (event instanceof CustomEvent custom) {
+            title = "自定义事件 · " + (custom.getName() == null
+                    ? "custom" : custom.getName());
+            input.put("name", custom.getName());
+            input.put("value", safeMap(custom.getValue()));
+            output.put("state", "CUSTOM");
         } else {
-            return;
+            return null;
         }
-
-        if (toolName != null) input.put("tool", toolName);
-        input.put("agent", agent == null ? null : agent.getName());
-        input.put("actionSummary", title);
-        long now = System.currentTimeMillis();
-        int seq = traceRegistry.beginStage(state.traceRun(), PHASE_CONTROL_AS_ACTING,
-                title, now, input);
-        if (seq > 0) {
-            traceRegistry.endStage(state.traceRun(), seq, 0L, output, null);
-        }
+        return new Observation(title, toolName, input, output);
     }
 
     private static List<Map<String, Object>> toolSummaries(List<ToolUseBlock> tools) {
-        if (tools == null || tools.isEmpty()) return List.of();
+        if (tools == null || tools.isEmpty()) {
+            return List.of();
+        }
         List<Map<String, Object>> result = new ArrayList<>();
         for (ToolUseBlock tool : tools) {
             if (tool == null) continue;
@@ -159,11 +207,24 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
     }
 
     private static String firstResultToolName(UserConfirmResultEvent event) {
-        if (event == null || event.getConfirmResults() == null) return "tool_confirm";
+        if (event == null || event.getConfirmResults() == null) {
+            return "tool_confirm";
+        }
         return event.getConfirmResults().stream()
                 .map(item -> item.getToolCall() == null ? null : item.getToolCall().getName())
                 .filter(name -> name != null && !name.isBlank())
                 .findFirst()
                 .orElse("tool_confirm");
+    }
+
+    private static Map<String, Object> safeMap(Map<String, Object> value) {
+        return value == null ? Map.of() : new LinkedHashMap<>(value);
+    }
+
+    private record Observation(
+            String title,
+            String toolName,
+            Map<String, Object> input,
+            Map<String, Object> output) {
     }
 }

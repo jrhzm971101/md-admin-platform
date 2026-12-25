@@ -122,6 +122,54 @@ class AgentTraceControllerTest {
     }
 
     @Test
+    void childRunsExposeTheAsyncSubagentLinksByTaskId() {
+        AgentTraceRun parent = registry.start(
+                "t_agent", AgentTraceRun.AGENT_KIND_HARNESS, "s1", "u1", Map.of());
+        AgentTraceRun child = registry.start(
+                "t_child", AgentTraceRun.AGENT_KIND_HARNESS, "sub-1", "u1", Map.of(),
+                null, null, null, null, parent.getRunId(), "task_async_1");
+
+        client.get().uri("/api/traces/{runId}/children", parent.getRunId())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.length()").isEqualTo(1)
+                .jsonPath("$[0].runId").isEqualTo(child.getRunId())
+                .jsonPath("$[0].parentRunId").isEqualTo(parent.getRunId())
+                .jsonPath("$[0].taskId").isEqualTo("task_async_1");
+    }
+
+    @Test
+    void eventContextIsSerializedWithoutChangingThePayloadContract() {
+        AgentTraceRun run = registry.start(
+                "t_agent", AgentTraceRun.AGENT_KIND_HARNESS, "s1", "u1", Map.of());
+        int stage = registry.beginStage(
+                run,
+                AgentTraceEvent.PHASE_ACTING,
+                "工具调用 · execute",
+                run.getStartedAtMs() + 10,
+                Map.of("tool", "execute"),
+                Map.of(
+                        "agentName", "t_agent",
+                        "agentSessionId", "sub-1",
+                        "toolCallId", "call-1",
+                        "actionSummary", "执行命令：mvn test",
+                        "key", true));
+        registry.endStage(run, stage, 20L, Map.of("state", "SUCCESS"), null);
+
+        client.get().uri("/api/traces/{runId}/events", run.getRunId())
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.events[1].type").isEqualTo("tool.started")
+                .jsonPath("$.events[1].context.agentName").isEqualTo("t_agent")
+                .jsonPath("$.events[1].context.agentSessionId").isEqualTo("sub-1")
+                .jsonPath("$.events[1].context.toolCallId").isEqualTo("call-1")
+                .jsonPath("$.events[1].context.actionSummary").isEqualTo("执行命令：mvn test")
+                .jsonPath("$.events[1].context.key").isEqualTo(true);
+    }
+
+    @Test
     void eventsAreContiguousPathAddressedAndVocabularyClean() {
         AgentTraceRun run = registry.start("t_agent", AgentTraceRun.AGENT_KIND_REACT, "s1", "u1", Map.of());
         // 按真实发生顺序写事件：推理先开始 → 工具跑起来 → 工具先结束 → 推理后结束。
@@ -237,6 +285,12 @@ class AgentTraceControllerTest {
                 .jsonPath("$.error").isEqualTo("run 不存在: no-such-run");
 
         client.get().uri("/api/traces/{runId}/events", "no-such-run")
+                .exchange()
+                .expectStatus().isNotFound()
+                .expectBody()
+                .jsonPath("$.error").isEqualTo("run 不存在: no-such-run");
+
+        client.get().uri("/api/traces/{runId}/children", "no-such-run")
                 .exchange()
                 .expectStatus().isNotFound()
                 .expectBody()

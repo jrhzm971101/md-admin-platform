@@ -79,15 +79,6 @@ public final class AnalyticsRows {
         private long lastUsedAtMs;
     }
 
-    /** 单条 run 内按 Agent / 工具聚合的真实调用次数，供执行链路实时补齐工具数。 */
-    @Getter
-    @Setter
-    public static class RunToolRow {
-        private String agentName;
-        private String toolName;
-        private long calls;
-    }
-
     @Getter
     @Setter
     public static class AuditRow {
