@@ -83,6 +83,17 @@ public class EnvironmentCatalog {
                            Map<String, Map<String, Set<String>>> bindingsByEnv) {
     }
 
+    /** 只读的环境实例发现结果：只包含选择实例所需的元数据，不携带任何连接地址或凭据。 */
+    public record BoundInstanceView(
+            String environment,
+            String environmentDisplayName,
+            String group,
+            String groupDisplayName,
+            String instance,
+            String instanceDisplayName,
+            boolean defaultInstance) {
+    }
+
     private static final Snapshot EMPTY = new Snapshot(
             Map.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of());
 
@@ -322,6 +333,86 @@ public class EnvironmentCatalog {
                         item.getSortOrder() == null ? 0 : item.getSortOrder())
                 .thenComparing(item -> item.getInstanceCode() == null ? "" : item.getInstanceCode()));
         return result;
+    }
+
+    /**
+     * 列出环境实际绑定的分组实例，供 Agent 在调用环境工具前选择 instance。
+     *
+     * <p>只返回编码/展示名/默认标记，不返回 url、用户名、密码、token 等任何敏感配置。
+     * environment 与 group 均为可选过滤条件；environment 不存在时直接报错并列出可用环境。
+     */
+    public List<BoundInstanceView> listBoundInstances(String environmentFilter, String groupFilter) {
+        Snapshot snapshot = current();
+        String envFilter = environmentFilter == null || environmentFilter.isBlank()
+                ? null : environmentFilter.trim();
+        String groupFilterValue = groupFilter == null || groupFilter.isBlank()
+                ? null : groupFilter.trim();
+        if (envFilter != null) {
+            requireEnvironment(envFilter);
+        }
+        Map<String, EnvGroupEntity> groupsByCode = new LinkedHashMap<>();
+        for (EnvGroupEntity group : snapshot.groups()) {
+            groupsByCode.put(group.getGroupCode(), group);
+        }
+        if (groupFilterValue != null && !groupsByCode.containsKey(groupFilterValue)) {
+            throw new IllegalArgumentException("分组不存在: " + groupFilterValue
+                    + "，可用分组: " + groupsByCode.keySet());
+        }
+        List<BoundInstanceView> result = new ArrayList<>();
+        for (EnvData env : snapshot.environments().values()) {
+            EnvironmentEntity meta = env.meta();
+            String envCode = meta.getEnvCode();
+            if (envFilter != null && !envFilter.equals(envCode)) {
+                continue;
+            }
+            Map<String, Set<String>> boundByGroup = snapshot.bindingsByEnv().get(envCode);
+            if (boundByGroup == null || boundByGroup.isEmpty()) {
+                continue;
+            }
+            for (EnvGroupEntity group : snapshot.groups()) {
+                String groupCode = group.getGroupCode();
+                if (groupFilterValue != null && !groupFilterValue.equals(groupCode)) {
+                    continue;
+                }
+                Set<String> bound = boundByGroup.get(groupCode);
+                if (bound == null || bound.isEmpty()) {
+                    continue;
+                }
+                Map<String, String> displayNames = new LinkedHashMap<>();
+                for (EnvGroupInstanceEntity instance : instancesOf(groupCode)) {
+                    displayNames.put(instance.getInstanceCode(), instance.getDisplayName());
+                }
+                List<String> ordered = new ArrayList<>(bound);
+                ordered.sort(Comparator
+                        .comparingInt((String code) -> instanceSortOrder(groupCode, code))
+                        .thenComparing(Comparator.naturalOrder()));
+                for (String code : ordered) {
+                    String displayName = displayNames.get(code);
+                    result.add(new BoundInstanceView(
+                            envCode,
+                            firstNonBlank(meta.getDisplayName(), envCode),
+                            groupCode,
+                            firstNonBlank(group.getDisplayName(), groupCode),
+                            code,
+                            firstNonBlank(displayName, code),
+                            DEFAULT_INSTANCE.equals(code)));
+                }
+            }
+        }
+        return result;
+    }
+
+    private int instanceSortOrder(String groupCode, String instanceCode) {
+        for (EnvGroupInstanceEntity instance : instancesOf(groupCode)) {
+            if (instanceCode.equals(instance.getInstanceCode())) {
+                return instance.getSortOrder() == null ? 0 : instance.getSortOrder();
+            }
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    private static String firstNonBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     /**

@@ -63,6 +63,7 @@ public class GetPodLogs {
     )
     public String getPodLogs(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "pod", description = "Pod 名称（必填），如 lms-backend-65784cd69-8dtll") String pod,
             @ToolParam(name = "container", description = "容器名（选填，多容器 Pod 必填），如 lms-backend") String container,
             @ToolParam(name = "tailLines", description = "返回日志尾部行数（选填，默认 300）") String tailLines,

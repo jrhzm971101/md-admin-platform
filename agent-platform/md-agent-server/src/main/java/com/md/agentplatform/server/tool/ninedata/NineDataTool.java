@@ -73,7 +73,7 @@ public class NineDataTool {
 
                     参数说明：
                     - environment: 环境名（如 cameroon-uat，必填），地址与 AK/SK 只从该环境配置读取
-                    - ninedataInstance: NineData 实例标识；省略时优先 default，没有 default 且只有一个实例时自动使用它；多实例且无 default 则必须指定
+                    - instance: NineData 分组实例编码；省略时优先 default，没有 default 且只有一个实例时自动使用它；多实例且无 default 则必须指定
                     - datasourceType: 数据源类型，如 MySQL / PostgreSQL / SQLServer / Oracle；省略则不过滤
                     - keyword: 数据源名称关键字，支持模糊匹配
                     - current: 页码，默认 1
@@ -86,23 +86,22 @@ public class NineDataTool {
     public String listDatasource(
             @ToolParam(name = "environment", required = true,
                     description = "环境名（必填），如 cameroon-uat；地址与 AK/SK 只从该环境配置读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "datasourceType", required = false,
                     description = "数据源类型，如 MySQL / PostgreSQL / SQLServer / Oracle；省略则不过滤") String datasourceType,
             @ToolParam(name = "keyword", required = false,
                     description = "数据源名称关键字，支持模糊匹配") String keyword,
             @ToolParam(name = "current", required = false, description = "页码，默认 1") Integer current,
             @ToolParam(name = "pageSize", required = false,
-                    description = "每页条数，默认取服务配置（通常 50）") Integer pageSize,
-            @ToolParam(name = "ninedataInstance", required = false,
-                    description = "NineData 实例标识；省略时优先 default，其次唯一实例；多实例且无 default 时必须指定") String ninedataInstance
+                    description = "每页条数，默认取服务配置（通常 50）") Integer pageSize
     ) {
         long startedAt = System.currentTimeMillis();
         logger.info("ninedata-list-datasource called, environment:{}, instance:{}, datasourceType:{}, keyword:{}, current:{}, pageSize:{}",
-                environment, ninedataInstance, datasourceType, keyword, current, pageSize);
+                environment, instance, datasourceType, keyword, current, pageSize);
 
         Context context;
         try {
-            context = resolveContext(environment, ninedataInstance);
+            context = resolveContext(environment, instance);
         } catch (IllegalArgumentException e) {
             return error("环境解析失败: " + e.getMessage());
         }
@@ -129,7 +128,7 @@ public class NineDataTool {
     /** 兼容旧调用：不指定实例时由环境目录解析 default / 唯一实例。 */
     public String listDatasource(String environment, String datasourceType, String keyword,
                                  Integer current, Integer pageSize) {
-        return listDatasource(environment, datasourceType, keyword, current, pageSize, null);
+        return listDatasource(environment, null, datasourceType, keyword, current, pageSize);
     }
 
     @Tool(
@@ -142,7 +141,7 @@ public class NineDataTool {
 
                     参数说明：
                     - environment: 环境名（如 cameroon-uat，必填），地址与 AK/SK 只从该环境配置读取
-                    - ninedataInstance: NineData 实例标识；省略时优先 default，没有 default 且只有一个实例时自动使用它；多实例且无 default 则必须指定
+                    - instance: NineData 分组实例编码；省略时优先 default，没有 default 且只有一个实例时自动使用它；多实例且无 default 则必须指定
                     - sql: 只读 SQL（必填）
                     - datasourceId: NineData 数据源 ID（必填，不提供默认值；缺失时直接报错）
                     - databaseName: 库名；省略时取该环境的 defaultDbName，环境未配置则留空
@@ -162,6 +161,7 @@ public class NineDataTool {
     public String sqlExecute(
             @ToolParam(name = "environment", required = true,
                     description = "环境名（必填），如 cameroon-uat；地址与 AK/SK 只从该环境配置读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "sql", required = true,
                     description = "只读 SQL；仅允许 SELECT / WITH ... SELECT / SHOW / DESCRIBE / DESC / EXPLAIN") String sql,
             @ToolParam(name = "datasourceId", required = true,
@@ -178,9 +178,7 @@ public class NineDataTool {
             @ToolParam(name = "pageSize", required = false,
                     description = "结果预览条数，默认取服务配置（通常 50）") Integer pageSize,
             @ToolParam(name = "useSessionPersistence", required = false,
-                    description = "是否保持 SQL 会话状态，默认 false") Boolean useSessionPersistence,
-            @ToolParam(name = "ninedataInstance", required = false,
-                    description = "NineData 实例标识；省略时优先 default，其次唯一实例；多实例且无 default 时必须指定") String ninedataInstance
+                    description = "是否保持 SQL 会话状态，默认 false") Boolean useSessionPersistence
     ) {
         long startedAt = System.currentTimeMillis();
         String trimmedSql = trimToNull(sql);
@@ -189,7 +187,7 @@ public class NineDataTool {
 
         Context context;
         try {
-            context = resolveContext(environment, ninedataInstance);
+            context = resolveContext(environment, instance);
         } catch (IllegalArgumentException e) {
             return error("环境解析失败: " + e.getMessage());
         }
@@ -202,7 +200,7 @@ public class NineDataTool {
         String resolvedSchemaName = firstNonBlank(schemaName, context.envConfig().getDefaultSchemaName());
 
         logger.info("ninedata-sql-execute called, environment:{}, instance:{}, datasourceId:{}, databaseName:{}, schemaName:{}, sql:{}",
-                environment, ninedataInstance, resolvedDsId, resolvedDbName, resolvedSchemaName,
+                environment, instance, resolvedDsId, resolvedDbName, resolvedSchemaName,
                 abbreviate(trimmedSql));
 
         if (trimmedSql == null) {
@@ -250,8 +248,8 @@ public class NineDataTool {
     public String sqlExecute(String environment, String sql, String datasourceId, String databaseName,
                              String schemaName, String clusterName, String reason, Integer current,
                              Integer pageSize, Boolean useSessionPersistence) {
-        return sqlExecute(environment, sql, datasourceId, databaseName, schemaName, clusterName,
-                reason, current, pageSize, useSessionPersistence, null);
+        return sqlExecute(environment, null, sql, datasourceId, databaseName, schemaName, clusterName,
+                reason, current, pageSize, useSessionPersistence);
     }
 
     /** 一次调用的解析结果；environment 与 envConfig 必然来自同一个环境，不存在全局回落。 */
@@ -259,7 +257,7 @@ public class NineDataTool {
                            String environment, String instance) {
     }
 
-    private Context resolveContext(String environment, String ninedataInstance) {
+    private Context resolveContext(String environment, String instance) {
         String env = trimToNull(environment);
         if (env == null) {
             throw new IllegalArgumentException("environment 必填；地址与 AK/SK 只能从指定环境读取");
@@ -267,13 +265,13 @@ public class NineDataTool {
         if (environmentRegistry == null) {
             throw new IllegalArgumentException("当前运行环境未启用环境目录，无法使用 environment 参数");
         }
-        String instance = trimToNull(ninedataInstance);
-        EnvironmentProperties.NineData config = instance == null
+        String resolvedInstance = trimToNull(instance);
+        EnvironmentProperties.NineData config = resolvedInstance == null
                 ? environmentRegistry.ninedata(env)
-                : environmentRegistry.ninedata(env, instance);
+                : environmentRegistry.ninedata(env, resolvedInstance);
         NineDataTarget target = new NineDataTarget(
                 config.getEndpoint(), config.getAccessKeyId(), config.getAccessKeySecret());
-        return new Context(target, config, env, instance);
+        return new Context(target, config, env, resolvedInstance);
     }
 
     /** 调用目标配置检查；缺失时返回给模型看的提示，齐全返回 null。 */

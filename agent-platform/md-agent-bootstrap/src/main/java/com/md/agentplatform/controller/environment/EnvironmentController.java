@@ -37,6 +37,7 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>GET    /api/environments                        列表（每个分组的状态 + 完整度，不含量）</li>
  *   <li>GET    /api/environments/{envCode}              详情（只含环境主表字段与已绑定实例，不含配置值）</li>
+ *   <li>GET    /api/environment-instances              环境实际绑定的实例清单（只含选择元数据，不含凭据）</li>
  *   <li>POST   /api/environments                        新建（env_code 重名 409）</li>
  *   <li>PUT    /api/environments/{envCode}              保存（不存在 404；分组 → 实例绑定<b>整体替换</b>）</li>
  *   <li>DELETE /api/environments/{envCode}              删除（被 agent 引用时 409 + 引用方清单）</li>
@@ -79,10 +80,13 @@ public class EnvironmentController {
 
     private final EnvironmentAdminService admin;
     private final EnvironmentStore store;
+    private final EnvironmentCatalog environmentCatalog;
 
-    public EnvironmentController(EnvironmentAdminService admin, EnvironmentStore store) {
+    public EnvironmentController(EnvironmentAdminService admin, EnvironmentStore store,
+                                 EnvironmentCatalog environmentCatalog) {
         this.admin = admin;
         this.store = store;
+        this.environmentCatalog = environmentCatalog;
     }
 
     // ==================================================================================
@@ -106,6 +110,14 @@ public class EnvironmentController {
             }
             return ResponseEntity.ok(admin.detail(envCode));
         });
+    }
+
+    /** 环境实际绑定的分组实例清单（只读、无连接地址与凭据），供 Agent 和外部调用方选择 instance。 */
+    @GetMapping("/environment-instances")
+    public Mono<List<EnvironmentCatalog.BoundInstanceView>> boundInstances(
+            @RequestParam(required = false) String environment,
+            @RequestParam(required = false) String group) {
+        return blocking(() -> environmentCatalog.listBoundInstances(environment, group));
     }
 
     @PostMapping("/environments")

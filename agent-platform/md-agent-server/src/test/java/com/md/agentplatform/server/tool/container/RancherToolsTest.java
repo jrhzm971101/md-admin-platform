@@ -102,10 +102,10 @@ class RancherToolsTest {
         RancherGetComponentPods pods = new RancherGetComponentPods(client);
         RancherGetPodLogs logs = new RancherGetPodLogs(client);
 
-        String listText = list.listComputeComponents(ENV, null, null);
-        String detailText = detail.getComponentDetail(ENV, "risk-web", "deployment");
-        String podsText = pods.listPodsByComponent(ENV, "risk-web", null);
-        String logsText = logs.getPodLogs(ENV, "risk-web-7d9f", "api", "50", "true");
+        String listText = list.listComputeComponents(ENV, null, null, null);
+        String detailText = detail.getComponentDetail(ENV, null, "risk-web", "deployment");
+        String podsText = pods.listPodsByComponent(ENV, null, "risk-web", null);
+        String logsText = logs.getPodLogs(ENV, null, "risk-web-7d9f", "api", "50", "true");
 
         assertTrue(listText.contains("[rancher-get-compute-component-list] 共 1 个 Deployment"));
         assertTrue(listText.contains("api: harbor.example.com/mtn/risk-web:135"));
@@ -141,7 +141,7 @@ class RancherToolsTest {
                 "{\"kind\":\"Status\",\"message\":\"Unauthorized\"}", "application/json");
 
         String result = new RancherGetComputeComponentList(client)
-                .listComputeComponents(ENV, "pod", "1");
+                .listComputeComponents(ENV, null, "pod", "1");
 
         assertTrue(result.contains("Rancher 鉴权失败（HTTP 401）"), result);
         assertTrue(result.contains("rancher.token"), result);
@@ -270,7 +270,7 @@ class RancherToolsTest {
                         "registry.example.com/cicd/risk-web:136", true, "rv-1"));
 
         JsonNode result = JSON.readTree(new RancherUpdateComponentImage(image).update(
-                ENV, "risk-web", "registry.example.com/cicd/risk-web:136", null, null));
+                ENV, null, "risk-web", "registry.example.com/cicd/risk-web:136", null, null));
 
         assertTrue(result.path("success").asBoolean(), result.toString());
         assertEquals("rancher", result.path("provider").asText());
@@ -286,7 +286,7 @@ class RancherToolsTest {
                 "not-a-full-image"))
                 .thenThrow(new ImageToolException("image 必须包含 tag 或 sha256 digest"));
         JsonNode failed = JSON.readTree(new RancherUpdateComponentImage(image).update(
-                ENV, "risk-web", "not-a-full-image", null, null));
+                ENV, null, "risk-web", "not-a-full-image", null, null));
         assertFalse(failed.path("success").asBoolean());
         assertTrue(failed.path("error").asText().contains("tag 或 sha256 digest"),
                 failed.path("error").asText());

@@ -59,6 +59,7 @@ public class GitPush extends AbstractGitlabTool {
     )
     public String push(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "工作区别名、仓库分支目录或绝对路径（必填），如 lms 或 lms/master") String repoDir,
             @ToolParam(name = "message", description = "提交信息（必填），说明本次改动目的") String message,
             @ToolParam(name = "branch", description = "目标分支（选填）；默认且必须与工作区绑定分支一致") String branch,

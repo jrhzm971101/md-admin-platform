@@ -42,6 +42,7 @@ public class LogAggregateTool {
     )
     public String aggregate(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "stream", description = "日志流名称，必填，如 risk_open_api、lms_backend") String stream,
             @ToolParam(name = "interval", description = "分桶时间粒度，必填，如 30 seconds、1 minute、1 hour、1 days") String interval,
             @ToolParam(name = "keyword", description = "日志过滤关键字，选填，如 NullPointerException") String keyword,

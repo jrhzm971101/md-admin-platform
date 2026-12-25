@@ -48,6 +48,7 @@ public class GitPull extends AbstractGitTool {
     )
     public String pull(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "基准目录/分支快照目录/别名（必填），如 lms 或 lms/MTN-Feature-Cameroon") String repoDir,
             @ToolParam(name = "branch", description = "要拉取的分支（选填），默认沿用目录当前分支") String branch,
             RuntimeContext runtimeContext

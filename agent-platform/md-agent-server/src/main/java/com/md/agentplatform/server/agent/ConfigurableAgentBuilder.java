@@ -32,8 +32,11 @@ import io.agentscope.core.skill.repository.AgentSkillRepository;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.ConflictPolicy;
 import io.agentscope.core.tool.Toolkit;
+import io.agentscope.core.tool.ToolkitConfig;
 import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.mcp.McpClientWrapper;
+import com.md.agentplatform.server.environment.EnvironmentInstanceToolInterceptor;
+import com.md.agentplatform.server.tool.environment.ListEnvironmentInstances;
 import io.agentscope.extensions.mysql.state.MysqlAgentStateStore;
 import io.agentscope.extensions.sandbox.kubernetes.KubernetesFilesystemSpec;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -144,6 +147,14 @@ public class ConfigurableAgentBuilder {
     /** 工具目录：把工具组成员从 Spring bean 名映射成模型侧 @Tool 名。 */
     @Autowired
     private ToolCatalog toolCatalog;
+
+    /** 统一把工具调用的可选 instance 参数透传给 EnvironmentRegistry。 */
+    @Autowired(required = false)
+    private EnvironmentInstanceToolInterceptor environmentInstanceToolInterceptor;
+
+    /** 多实例发现工具：每个 Agent 都可读取安全的环境/实例清单。 */
+    @Autowired(required = false)
+    private ListEnvironmentInstances listEnvironmentInstances;
 
     @Autowired
     private WorkspaceConfigService workspaceConfigService;
@@ -1070,7 +1081,11 @@ public class ConfigurableAgentBuilder {
 
     /** 工具集 = Spring 工具 bean + MCP 远端工具（MCP 名与 skills 同源，按名解析）。 */
     Toolkit buildToolkit(AgentDefinition def, CompiledAgentPermission permission) {
-        Toolkit toolkit = new Toolkit();
+        Toolkit toolkit = environmentInstanceToolInterceptor == null
+                ? new Toolkit()
+                : new Toolkit(ToolkitConfig.builder()
+                        .interceptor(environmentInstanceToolInterceptor)
+                        .build());
         Toolkit discovered = new Toolkit();
         Map<String, List<ToolMeta>> toolsByBean = toolCatalog.groupedByBeanName();
         List<String> effectiveTools = effectiveTools(def);
@@ -1090,6 +1105,10 @@ public class ConfigurableAgentBuilder {
                         ? delegate
                         : new PermissionAwareTool(delegate));
             }
+        }
+        if (listEnvironmentInstances != null
+                && !toolkit.getToolNames().contains("list-environment-instances")) {
+            toolkit.registerTool(listEnvironmentInstances);
         }
         Set<String> localToolNames = new LinkedHashSet<>(toolkit.getToolNames());
         List<McpServerBinding> mcpBindings = resolveMcpBindings(def);

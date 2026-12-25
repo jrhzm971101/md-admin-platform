@@ -19,6 +19,7 @@
 - [Channels and gateway](../changelog/agent/2026-09-22_channel-and-gateway-control-plane.md)
 - [Models and overview](../changelog/agent/2026-09-23_control-plane-model-and-overview.md)
 - [Environment catalog](../changelog/agent/2026-09-23_environment-catalog.md)
+- [Environment instance selection](../changelog/agent/2026-12-25_environment-instance-selection.md)
 - [Workflow design](../changelog/agent/2026-09-23_workflow-design.md)
 
 ## Runtime and Reliability

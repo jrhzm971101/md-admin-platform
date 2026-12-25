@@ -54,7 +54,7 @@ public class MySqlTool {
                     参数：
                     - environment: 环境名（必填），如 cameroon-test；连接信息只从该环境的 mysql 分组读取
                     - includeSystem: 是否包含 information_schema/mysql/performance_schema/sys，默认 false
-                    - mysqlInstance: MySQL 实例标识；省略时优先 default，其次唯一实例
+                    - instance: MySQL 分组实例编码；省略时优先 default，其次唯一实例
 
                     返回：{ success, environment, databases, count }。
                     """
@@ -62,12 +62,11 @@ public class MySqlTool {
     public String listDatabases(
             @ToolParam(name = "environment", required = true,
                     description = "环境名（必填），如 cameroon-test；直连信息只从该环境的 mysql 分组读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "includeSystem", required = false,
-                    description = "是否包含系统库，默认 false") Boolean includeSystem,
-            @ToolParam(name = "mysqlInstance", required = false,
-                    description = "MySQL 实例标识；省略时优先 default，其次唯一实例") String mysqlInstance) {
+                    description = "是否包含系统库，默认 false") Boolean includeSystem) {
         try {
-            Context context = resolveContext(environment, mysqlInstance);
+            Context context = resolveContext(environment, instance);
             String configError = checkTarget(context);
             if (configError != null) {
                 return error(configError, environment, "FAILED");
@@ -100,7 +99,7 @@ public class MySqlTool {
                     - database: 库名；省略时取该环境 mysql.defaultDatabase
                     - keyword: 表名关键字，模糊匹配
                     - maxRows: 最多返回多少张表，默认取环境配置（通常 200）
-                    - mysqlInstance: MySQL 实例标识
+                    - instance: MySQL 分组实例编码
 
                     返回：{ success, environment, database, tables, count, truncated }。
                     tables 每项包含 tableName / tableType / engine / estimatedRows / tableComment /
@@ -110,16 +109,15 @@ public class MySqlTool {
     public String listTables(
             @ToolParam(name = "environment", required = true,
                     description = "环境名（必填），如 cameroon-test") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "database", required = false,
                     description = "库名；省略时取该环境的 defaultDatabase") String database,
             @ToolParam(name = "keyword", required = false,
                     description = "表名关键字，模糊匹配") String keyword,
             @ToolParam(name = "maxRows", required = false,
-                    description = "最多返回多少张表；默认取环境配置，硬上限 5000") Integer maxRows,
-            @ToolParam(name = "mysqlInstance", required = false,
-                    description = "MySQL 实例标识；省略时优先 default，其次唯一实例") String mysqlInstance) {
+                    description = "最多返回多少张表；默认取环境配置，硬上限 5000") Integer maxRows) {
         try {
-            Context context = resolveContext(environment, mysqlInstance);
+            Context context = resolveContext(environment, instance);
             String configError = checkTarget(context);
             if (configError != null) {
                 return error(configError, environment, "FAILED");
@@ -174,7 +172,7 @@ public class MySqlTool {
                     - environment: 环境名（必填），如 cameroon-test
                     - database: 库名；省略时取该环境 mysql.defaultDatabase
                     - table: 表名（必填）
-                    - mysqlInstance: MySQL 实例标识
+                    - instance: MySQL 分组实例编码
 
                     返回：{ success, environment, database, table, columns, indexes, ddl }。
                     写 SQL 前应先用本工具确认字段名与类型，禁止凭猜测编造字段。
@@ -183,14 +181,13 @@ public class MySqlTool {
     public String describeTable(
             @ToolParam(name = "environment", required = true,
                     description = "环境名（必填），如 cameroon-test") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "database", required = false,
                     description = "库名；省略时取该环境的 defaultDatabase") String database,
             @ToolParam(name = "table", required = true,
-                    description = "表名（必填）") String table,
-            @ToolParam(name = "mysqlInstance", required = false,
-                    description = "MySQL 实例标识；省略时优先 default，其次唯一实例") String mysqlInstance) {
+                    description = "表名（必填）") String table) {
         try {
-            Context context = resolveContext(environment, mysqlInstance);
+            Context context = resolveContext(environment, instance);
             String configError = checkTarget(context);
             if (configError != null) {
                 return error(configError, environment, "FAILED");
@@ -268,7 +265,7 @@ public class MySqlTool {
                     - maxRows: SELECT 最大返回行数；默认取环境配置（通常 200），硬上限 5000
                     - timeoutSeconds: SQL 执行超时秒数；默认取环境配置（通常 30），硬上限 300
                     - reason: 执行原因，写入日志便于审计
-                    - mysqlInstance: MySQL 实例标识
+                    - instance: MySQL 分组实例编码
 
                     安全限制：
                     - allowWrite=false 时只允许 SELECT / WITH ... SELECT / SHOW / DESCRIBE / EXPLAIN
@@ -283,6 +280,7 @@ public class MySqlTool {
     public String execute(
             @ToolParam(name = "environment", required = true,
                     description = "环境名（必填），如 cameroon-test") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "sql", required = true,
                     description = "单条 SQL；allowWrite=false 时仅允许只读查询") String sql,
             @ToolParam(name = "database", required = false,
@@ -292,12 +290,10 @@ public class MySqlTool {
             @ToolParam(name = "timeoutSeconds", required = false,
                     description = "SQL 执行超时秒数，默认取环境配置，硬上限 300") Integer timeoutSeconds,
             @ToolParam(name = "reason", required = false,
-                    description = "执行原因，写入日志便于审计") String reason,
-            @ToolParam(name = "mysqlInstance", required = false,
-                    description = "MySQL 实例标识；省略时优先 default，其次唯一实例") String mysqlInstance) {
+                    description = "执行原因，写入日志便于审计") String reason) {
         String trimmedSql = trimToNull(sql);
         try {
-            Context context = resolveContext(environment, mysqlInstance);
+            Context context = resolveContext(environment, instance);
             String configError = checkTarget(context);
             if (configError != null) {
                 return error(configError, environment, "FAILED");
@@ -323,7 +319,7 @@ public class MySqlTool {
             int limit = resolveLimit(maxRows, context.target());
             int timeout = resolveTimeout(timeoutSeconds, context.target());
             logger.info("mysql-execute called, environment:{}, instance:{}, database:{}, readOnly:{}, reason:{}, sql:{}",
-                    environment, mysqlInstance, resolvedDatabase, readOnly, reason, abbreviate(trimmedSql));
+                    environment, context.instance(), resolvedDatabase, readOnly, reason, abbreviate(trimmedSql));
 
             MySqlClient.ExecutionResult execution = client.execute(
                     context.target(), resolvedDatabase, trimmedSql, limit, timeout);
@@ -358,21 +354,21 @@ public class MySqlTool {
         }
     }
 
-    private Context resolveContext(String environment, String mysqlInstance) {
+    private Context resolveContext(String environment, String instance) {
         String env = trimToNull(environment);
         if (env == null) {
             throw new IllegalArgumentException("environment 必填，可用环境请从环境目录查询");
         }
-        EnvironmentProperties.Mysql config = (mysqlInstance == null || mysqlInstance.isBlank())
+        EnvironmentProperties.Mysql config = (instance == null || instance.isBlank())
                 ? environmentRegistry.mysql(env)
-                : environmentRegistry.mysql(env, mysqlInstance);
+                : environmentRegistry.mysql(env, instance);
         int maxRows = normalizeLimit(config.getMaxRows());
         int timeout = normalizeTimeout(config.getQueryTimeoutSeconds());
         MySqlTarget target = new MySqlTarget(
                 config.getUrl(), config.getUsername(), config.getPassword(),
                 config.getDefaultDatabase(), Boolean.TRUE.equals(config.getAllowWrite()),
                 maxRows, timeout);
-        return new Context(target, env);
+        return new Context(target, env, trimToNull(instance));
     }
 
     private String checkTarget(Context context) {
@@ -427,6 +423,9 @@ public class MySqlTool {
         result.put("success", true);
         result.put("tool", tool);
         result.put("environment", context.environment());
+        if (context.instance() != null) {
+            result.put("instance", context.instance());
+        }
         return result;
     }
 
@@ -492,6 +491,6 @@ public class MySqlTool {
         return JsonUtil.stringify(node);
     }
 
-    private record Context(MySqlTarget target, String environment) {
+    private record Context(MySqlTarget target, String environment, String instance) {
     }
 }

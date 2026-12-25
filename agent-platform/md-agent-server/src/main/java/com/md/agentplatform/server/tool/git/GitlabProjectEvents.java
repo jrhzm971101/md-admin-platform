@@ -91,6 +91,7 @@ public class GitlabProjectEvents extends AbstractGitlabTool {
     )
     public String events(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "projectId", description = "项目 ID 或路径（必填），如 1367 或 mtn/lms") String projectId,
             @ToolParam(name = "date", description = "只查某一天（选填），格式 yyyy-MM-dd，按服务器时区整天") String date,
             @ToolParam(name = "since", description = "起始时间（选填），格式 yyyy-MM-dd 或 yyyy-MM-dd HH:mm:ss") String since,

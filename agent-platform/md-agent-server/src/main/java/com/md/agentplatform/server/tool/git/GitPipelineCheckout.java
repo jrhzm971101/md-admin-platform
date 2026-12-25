@@ -61,6 +61,7 @@ public class GitPipelineCheckout extends AbstractGitlabTool {
     )
     public String checkout(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "仓库别名/仓库目录/项目路径/ID（必填），如 lms") String repoDir,
             @ToolParam(name = "pipelineId", description = "流水线 ID 或 URL（选填），如 109478") String pipelineId,
             @ToolParam(name = "image", description = "镜像名（选填），如 harbor.example.com/mtn/lms:109478") String image,

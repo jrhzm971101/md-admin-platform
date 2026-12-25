@@ -96,6 +96,7 @@ public class SkyWalkingTraceTool {
     )
     public String queryTrace(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "traceId", description = "链路 ID（必填），如 ac2ba5a7...37823.17942762637690061") String traceId,
             @ToolParam(name = "startTime", description = "查询起始时间（必填），如 2026-11-10 01:46") String startTime,
             @ToolParam(name = "endTime", description = "查询结束时间（必填），如 2026-11-10 02:16") String endTime,

@@ -48,6 +48,7 @@ public class GitCheckout extends AbstractGitTool {
     )
     public String checkout(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "已 git-clone 的别名/目录（必填），如 lms") String repoDir,
             @ToolParam(name = "branch", description = "分支/标签/commit SHA（必填），如 main、develop") String branch,
             RuntimeContext runtimeContext

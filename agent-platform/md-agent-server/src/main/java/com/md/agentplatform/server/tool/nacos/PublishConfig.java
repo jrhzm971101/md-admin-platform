@@ -40,6 +40,7 @@ public class PublishConfig extends AbstractNacosTool {
     )
     public String publish(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "dataId", description = "配置 Data ID（必填），如 agent-test") String dataId,
             @ToolParam(name = "content", description = "配置内容（必填），完整的配置文本") String content,
             @ToolParam(name = "group", description = "配置分组（选填，默认 DEFAULT_GROUP）") String group,

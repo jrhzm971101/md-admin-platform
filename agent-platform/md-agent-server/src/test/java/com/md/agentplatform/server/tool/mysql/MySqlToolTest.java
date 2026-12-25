@@ -39,7 +39,7 @@ class MySqlToolTest {
 
     @Test
     void missingEnvironmentIsRejectedBeforeCallingDatabase() {
-        JsonNode result = JsonUtil.parse(tool.execute(null, "select 1", null, null, null, null, null));
+        JsonNode result = JsonUtil.parse(tool.execute(null, null, "select 1", null, null, null, null));
 
         assertFalse(result.path("success").asBoolean());
         assertTrue(result.path("error").asText().contains("environment 必填"));
@@ -68,7 +68,7 @@ class MySqlToolTest {
 
     @Test
     void listDatabasesUsesEnvironmentTarget() {
-        JsonNode result = JsonUtil.parse(tool.listDatabases(ENV, true, null));
+        JsonNode result = JsonUtil.parse(tool.listDatabases(ENV, null, true));
 
         assertTrue(result.path("success").asBoolean());
         assertEquals(2, result.path("count").asInt());
@@ -80,7 +80,7 @@ class MySqlToolTest {
 
     @Test
     void listTablesUsesDefaultDatabaseAndRequestedLimit() {
-        JsonNode result = JsonUtil.parse(tool.listTables(ENV, null, "customer", 10, null));
+        JsonNode result = JsonUtil.parse(tool.listTables(ENV, null, null, "customer", 10));
 
         assertTrue(result.path("success").asBoolean());
         assertEquals("lms", result.path("database").asText());
@@ -103,7 +103,7 @@ class MySqlToolTest {
 
     @Test
     void describeTableReturnsColumnsIndexesAndDdl() {
-        JsonNode result = JsonUtil.parse(tool.describeTable(ENV, null, "b_customer", null));
+        JsonNode result = JsonUtil.parse(tool.describeTable(ENV, null, null, "b_customer"));
 
         assertTrue(result.path("success").asBoolean());
         assertEquals("b_customer", result.path("table").asText());
@@ -115,7 +115,7 @@ class MySqlToolTest {
 
     @Test
     void describeTableRequiresTableName() {
-        JsonNode result = JsonUtil.parse(tool.describeTable(ENV, null, "  ", null));
+        JsonNode result = JsonUtil.parse(tool.describeTable(ENV, null, null, "  "));
 
         assertFalse(result.path("success").asBoolean());
         assertTrue(result.path("error").asText().contains("table"));
@@ -124,8 +124,8 @@ class MySqlToolTest {
 
     @Test
     void readOnlySqlIsAllowedWhenWriteDisabled() {
-        JsonNode result = JsonUtil.parse(tool.execute(ENV, "select * from b_customer", null,
-                null, null, "check", null));
+        JsonNode result = JsonUtil.parse(tool.execute(ENV, null, "select * from b_customer", null,
+                null, null, "check"));
 
         assertTrue(result.path("success").asBoolean());
         assertEquals("EXECUTED", result.path("decision").asText());
@@ -135,8 +135,8 @@ class MySqlToolTest {
 
     @Test
     void writeSqlIsRejectedWhenAllowWriteIsFalse() {
-        JsonNode result = JsonUtil.parse(tool.execute(ENV, "update b_customer set name = 'x'", null,
-                null, null, "test", null));
+        JsonNode result = JsonUtil.parse(tool.execute(ENV, null, "update b_customer set name = 'x'", null,
+                null, null, "test"));
 
         assertFalse(result.path("success").asBoolean());
         assertEquals("REJECTED", result.path("decision").asText());
@@ -148,8 +148,8 @@ class MySqlToolTest {
     void writeSqlIsAllowedWhenAllowWriteIsTrue() {
         config.setAllowWrite(true);
 
-        JsonNode result = JsonUtil.parse(tool.execute(ENV, "update b_customer set name = 'x'", null,
-                null, null, "test", null));
+        JsonNode result = JsonUtil.parse(tool.execute(ENV, null, "update b_customer set name = 'x'", null,
+                null, null, "test"));
 
         assertTrue(result.path("success").asBoolean());
         assertEquals("EXECUTED", result.path("decision").asText());
@@ -161,8 +161,8 @@ class MySqlToolTest {
     void multipleStatementsAreRejectedEvenWhenWriteIsAllowed() {
         config.setAllowWrite(true);
 
-        JsonNode result = JsonUtil.parse(tool.execute(ENV, "delete from b_customer; drop table b_customer",
-                null, null, null, "test", null));
+        JsonNode result = JsonUtil.parse(tool.execute(ENV, null, "delete from b_customer; drop table b_customer",
+                null, null, null, "test"));
 
         assertFalse(result.path("success").asBoolean());
         assertEquals("REJECTED", result.path("decision").asText());
@@ -174,8 +174,8 @@ class MySqlToolTest {
     void administrativeSqlIsRejectedEvenWhenWriteIsAllowed() {
         config.setAllowWrite(true);
 
-        JsonNode result = JsonUtil.parse(tool.execute(ENV, "grant all on *.* to demo", null,
-                null, null, "test", null));
+        JsonNode result = JsonUtil.parse(tool.execute(ENV, null, "grant all on *.* to demo", null,
+                null, null, "test"));
 
         assertFalse(result.path("success").asBoolean());
         assertEquals("REJECTED", result.path("decision").asText());
@@ -185,7 +185,7 @@ class MySqlToolTest {
 
     @Test
     void maxRowsAndTimeoutAreCapped() {
-        tool.execute(ENV, "select 1", null, 9999, 9999, null, null);
+        tool.execute(ENV, null, "select 1", null, 9999, 9999, null);
 
         assertEquals(5000, client.lastMaxRows);
         assertEquals(300, client.lastTimeout);
@@ -195,8 +195,8 @@ class MySqlToolTest {
     void mysqlExceptionIsReturnedWithSqlStateAndErrorCode() {
         client.failure = new MySqlException("access denied", "28000", 1045, null);
 
-        JsonNode result = JsonUtil.parse(tool.execute(ENV, "select 1", null,
-                null, null, null, null));
+        JsonNode result = JsonUtil.parse(tool.execute(ENV, null, "select 1", null,
+                null, null, null));
 
         assertFalse(result.path("success").asBoolean());
         assertEquals("FAILED", result.path("decision").asText());

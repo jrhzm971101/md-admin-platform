@@ -73,7 +73,7 @@ class ImageToolsTest {
                         "harbor.example.com/mtn/mindigital-risk-web:135", true, "rv-1"));
 
         JsonNode result = JSON.readTree(update.update(
-                "cameroon-uat", "risk-web", "mtn", "mindigital-risk-web", "135", null, null));
+                "cameroon-uat", null, "risk-web", "mtn", "mindigital-risk-web", "135", null, null));
 
         assertTrue(result.path("success").asBoolean());
         assertTrue(result.path("artifactValidated").asBoolean());
@@ -89,7 +89,7 @@ class ImageToolsTest {
                 .thenThrow(new ImageToolException("仓库 mtn/mindigital-risk-web 中不存在制品 tag=bad"));
 
         JsonNode result = JSON.readTree(update.update(
-                "cameroon-uat", "risk-web", "mtn", "mindigital-risk-web", "bad", null, null));
+                "cameroon-uat", null, "risk-web", "mtn", "mindigital-risk-web", "bad", null, null));
 
         assertFalse(result.path("success").asBoolean());
         assertTrue(result.path("error").asText().contains("不存在制品"));

@@ -37,6 +37,7 @@ public class GitWorktreeAdd extends AbstractWorktreeTool {
     )
     public String add(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "仓库别名/基准目录/项目路径/ID（必填），如 lms") String repoDir,
             @ToolParam(name = "branch", description = "要获取的分支/标签/SHA（必填）") String branch,
             @ToolParam(name = "path", description = "工作区目录名（选填），默认 <branch>") String path,

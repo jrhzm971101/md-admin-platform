@@ -121,6 +121,7 @@ public class SkyWalkingMetadataTool {
     )
     public String queryServices(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "layer", description = "服务层（选填），默认 GENERAL；传 \"-\" 表示不过滤层") String layer,
             @ToolParam(name = "keyword", description = "按服务名/分组过滤（选填），不区分大小写") String keyword
     ) {
@@ -217,6 +218,7 @@ public class SkyWalkingMetadataTool {
     )
     public String queryInstances(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "serviceId", description = "服务 ID（选填），默认 prod::open-api") String serviceId,
             @ToolParam(name = "startTime", description = "起始时间（选填），如 2026-11-10 01:46") String startTime,
             @ToolParam(name = "endTime", description = "结束时间（选填），如 2026-11-10 02:16") String endTime,
@@ -324,6 +326,7 @@ public class SkyWalkingMetadataTool {
     )
     public String queryEndpoints(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "serviceId", description = "服务 ID（选填），默认 prod::open-api") String serviceId,
             @ToolParam(name = "keyword", description = "端点关键字（选填），如 customers、/orders") String keyword,
             @ToolParam(name = "limit", description = "返回条数，默认 50，上限 200") String limit,

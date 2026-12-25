@@ -71,6 +71,7 @@ public class GetComputeComponentList {
     )
     public String listComputeComponents(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "resource", description = "计算组件名称（选填，默认 deployment），可选: deployment / statefulset / daemonset / replicaset / pod / job / cronjob / replicationcontroller") String resource,
             @ToolParam(name = "limit", description = "返回条数上限（选填，默认 20）") String limit
     ) {

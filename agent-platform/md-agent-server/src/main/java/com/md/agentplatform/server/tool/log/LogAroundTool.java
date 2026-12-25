@@ -39,6 +39,7 @@ public class LogAroundTool {
     )
     public String around(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "stream", description = "日志流名称，必填，与 log-search 保持一致") String stream,
             @ToolParam(name = "_timestamp", description = "目标日志的微秒时间戳，必填，从 log-search 返回结果中获取") String timestamp,
             @ToolParam(name = "size", description = "返回的上下文日志总条数，选填，默认 10") String size

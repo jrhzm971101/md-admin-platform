@@ -84,6 +84,7 @@ public class GitlabPipelineImages extends AbstractGitlabTool {
     )
     public String images(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-test") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "projectId", description = "GitLab 项目 ID / 路径 / 别名（必填），如 1367、mtn/lms") String projectId,
             @ToolParam(name = "pipelineId", description = "流水线 ID 或 URL（必填），如 109478") String pipelineId,
             @ToolParam(name = "maxJobs", description = "最多扫描多少个 Job 的日志（选填，默认 20，最大 50）") String maxJobs) {

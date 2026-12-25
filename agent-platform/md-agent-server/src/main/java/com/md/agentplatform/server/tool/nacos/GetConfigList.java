@@ -40,6 +40,7 @@ public class GetConfigList extends AbstractNacosTool {
     )
     public String list(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "dataId", description = "Data ID 过滤（选填，支持模糊匹配）") String dataId,
             @ToolParam(name = "group", description = "分组过滤（选填，支持模糊匹配）") String group,
             @ToolParam(name = "timeoutMs", description = "查询超时毫秒数（选填，默认值由平台配置）") String timeoutMs

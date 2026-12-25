@@ -32,6 +32,7 @@ public class GetImageProjects {
     public String list(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat", required = true)
             String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "page", description = "页码，从 1 开始，默认 1", required = false) String page) {
         String tool = "get-image-projects";
         try {

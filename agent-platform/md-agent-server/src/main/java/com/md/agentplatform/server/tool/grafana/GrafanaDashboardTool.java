@@ -68,6 +68,7 @@ public class GrafanaDashboardTool {
     )
     public String queryDashboards(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "action", description = "list | get | folders | tags，默认 list") String action,
             @ToolParam(name = "uid", description = "看板 UID，action=get 时必填") String uid,
             @ToolParam(name = "query", description = "看板标题关键字（选填）") String query,

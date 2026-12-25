@@ -38,6 +38,7 @@ public class AddExchange extends AbstractRabbitMqTool {
     )
     public String addExchange(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "exchangeName", description = "交换机名称（必填），如 my.direct.exchange") String exchangeName,
             @ToolParam(name = "type", description = "交换机类型（选填，默认 direct），可选 direct / topic / fanout / headers") String type,
             @ToolParam(name = "durable", description = "是否持久化（选填，默认 true）") String durable

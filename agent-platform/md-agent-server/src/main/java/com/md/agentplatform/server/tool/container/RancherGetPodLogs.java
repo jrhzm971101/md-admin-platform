@@ -38,6 +38,7 @@ public class RancherGetPodLogs {
     public String getPodLogs(
             @ToolParam(name = "environment", description = "Rancher 环境名（必填），如 cameroon-test", required = true)
             String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "pod", description = "Pod 名称（必填）", required = true)
             String pod,
             @ToolParam(name = "container", description = "容器名；多容器 Pod 必填", required = false)

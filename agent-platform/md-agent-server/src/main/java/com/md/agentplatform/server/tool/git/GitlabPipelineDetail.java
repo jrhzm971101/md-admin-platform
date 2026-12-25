@@ -56,6 +56,7 @@ public class GitlabPipelineDetail extends AbstractGitlabTool {
     )
     public String detail(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "projectId", description = "GitLab 项目 ID / 路径 / 别名（必填），如 1367、mtn/lms、lms") String projectId,
             @ToolParam(name = "pipelineId", description = "流水线 ID 或流水线 URL（选填），如 109478") String pipelineId,
             @ToolParam(name = "image", description = "镜像名（选填），如 harbor.example.com/mtn/lms:109478") String image

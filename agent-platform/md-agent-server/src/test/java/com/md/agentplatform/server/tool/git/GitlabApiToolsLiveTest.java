@@ -84,7 +84,7 @@ class GitlabApiToolsLiveTest {
     @Test
     void allGitToolsWorkThroughGitLabApi() throws Exception {
         GitClone clone = configured(new GitClone());
-        String cloneResult = clone.clone(ENV, PROJECT, "lms", "master", "1",
+        String cloneResult = clone.clone(ENV, null, PROJECT, "lms", "master", "1",
                 RuntimeContext.empty());
         assertTrue(cloneResult.contains("已创建 API 快照"), cloneResult);
         Path repoRoot = baseRoot.resolve("lms");
@@ -93,13 +93,13 @@ class GitlabApiToolsLiveTest {
                 masterDir.toString());
 
         GitFetch fetch = configured(new GitFetch());
-        String fetchResult = fetch.fetch(ENV, "lms", "origin", "true", null, "true", null);
+        String fetchResult = fetch.fetch(ENV, null, "lms", "origin", "true", null, "true", null);
         JsonNode fetchJson = JsonUtil.parse(fetchResult);
         assertTrue(fetchJson.path("success").asBoolean(), fetchResult);
         assertTrue(fetchJson.path("branchCount").asInt() > 0, fetchResult);
 
         GitLog log = configured(new GitLog());
-        String logResult = log.log(ENV, "lms", "master", null, null, null,
+        String logResult = log.log(ENV, null, "lms", "master", null, null, null,
                 null, null, "5", "0", "false");
         JsonNode logJson = JsonUtil.parse(logResult);
         assertTrue(logJson.path("success").asBoolean(), logResult);
@@ -107,18 +107,18 @@ class GitlabApiToolsLiveTest {
         String commitId = logJson.path("commits").get(0).path("commitId").asText();
 
         GitShowCommit showCommit = configured(new GitShowCommit());
-        String showResult = showCommit.show(ENV, "lms", commitId, null, "20", "true");
+        String showResult = showCommit.show(ENV, null, "lms", commitId, null, "20", "true");
         JsonNode showJson = JsonUtil.parse(showResult);
         assertTrue(showJson.path("success").asBoolean(), showResult);
         assertTrue(showJson.path("files").size() > 0, showResult);
 
         GitShowDiff showDiff = configured(new GitShowDiff());
-        String diffResult = showDiff.diff(ENV, "lms", commitId, null, null, "3", "true", "200000");
+        String diffResult = showDiff.diff(ENV, null, "lms", commitId, null, null, "3", "true", "200000");
         assertTrue(diffResult.startsWith("diff --git "), diffResult.substring(0, Math.min(200, diffResult.length())));
 
         // 镜像 tag -> pipeline -> ref/sha -> 精确代码目录
         GitlabPipelineDetail pipelineDetail = configured(new GitlabPipelineDetail());
-        String pipelineJson = pipelineDetail.detail(ENV, "1367", "109478", null);
+        String pipelineJson = pipelineDetail.detail(ENV, null, "1367", "109478", null);
         JsonNode pipeline = JsonUtil.parse(pipelineJson);
         assertTrue(pipeline.path("success").asBoolean(), pipelineJson);
         assertEquals("mtn-main/cameroon-airtime", pipeline.path("ref").asText());
@@ -126,14 +126,14 @@ class GitlabApiToolsLiveTest {
         assertEquals("failed", pipeline.path("status").asText());
 
         GitlabPipelines pipelines = configured(new GitlabPipelines());
-        String pipelinesJson = pipelines.list(ENV, "1367", "mtn-main/cameroon-airtime",
+        String pipelinesJson = pipelines.list(ENV, null, "1367", "mtn-main/cameroon-airtime",
                 null, null, null, "5");
         JsonNode pipelineList = JsonUtil.parse(pipelinesJson);
         assertTrue(pipelineList.path("success").asBoolean(), pipelinesJson);
         assertTrue(pipelineList.path("count").asInt() >= 1, pipelinesJson);
 
         GitPipelineCheckout pipelineCheckout = configured(new GitPipelineCheckout());
-        String pipelineCheckoutResult = pipelineCheckout.checkout(ENV, "lms",
+        String pipelineCheckoutResult = pipelineCheckout.checkout(ENV, null, "lms",
                 null, "harbor.example.com/mtn/lms:109478", null, RuntimeContext.empty());
         assertTrue(pipelineCheckoutResult.contains("已按流水线物化代码"), pipelineCheckoutResult);
         Path pipelineDir = repoRoot.resolve("pipeline-109478");
@@ -149,10 +149,10 @@ class GitlabApiToolsLiveTest {
         GitWorktreeAdd addCongo = configured(new GitWorktreeAdd());
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            Future<String> first = pool.submit(() -> addCameroon.add(ENV,
+            Future<String> first = pool.submit(() -> addCameroon.add(ENV, null,
                     "lms", "MTN-Feature/Cameroon", null, "false", "true", "true",
                     RuntimeContext.empty()));
-            Future<String> second = pool.submit(() -> addCongo.add(ENV,
+            Future<String> second = pool.submit(() -> addCongo.add(ENV, null,
                     "lms", "MTN-Feature/CongoB", null, "false", "true", "true",
                     RuntimeContext.empty()));
             String r1 = first.get();
@@ -172,27 +172,27 @@ class GitlabApiToolsLiveTest {
         assertNotEquals(cameroon, congo);
 
         GitCheckout checkout = configured(new GitCheckout());
-        String checkoutResult = checkout.checkout(ENV, "lms", "MTN-Feature/Cameroon",
+        String checkoutResult = checkout.checkout(ENV, null, "lms", "MTN-Feature/Cameroon",
                 RuntimeContext.empty());
         assertTrue(checkoutResult.contains("分支快照已就绪"), checkoutResult);
 
         GitWorktreeList list = configured(new GitWorktreeList());
-        String listResult = list.list(ENV, "lms", RuntimeContext.empty());
+        String listResult = list.list(ENV, null, "lms", RuntimeContext.empty());
         assertTrue(listResult.contains("MTN-Feature/Cameroon"), listResult);
         assertTrue(listResult.contains("MTN-Feature/CongoB"), listResult);
 
         GitPull pull = configured(new GitPull());
-        String pullResult = pull.pull(ENV, cameroon.toString(), null, RuntimeContext.empty());
+        String pullResult = pull.pull(ENV, null, cameroon.toString(), null, RuntimeContext.empty());
         assertTrue(pullResult.contains("已是最新") || pullResult.contains("重新物化"), pullResult);
 
         GitWorktreeRemove remove = configured(new GitWorktreeRemove());
-        String removeResult = remove.remove(ENV, "lms", congo.toString(), "true",
+        String removeResult = remove.remove(ENV, null, "lms", congo.toString(), "true",
                 RuntimeContext.empty());
         assertTrue(removeResult.contains("已删除工作区"), removeResult);
         assertFalse(Files.exists(congo));
 
         GitWorktreePrune prune = configured(new GitWorktreePrune());
-        String pruneResult = prune.prune(ENV, "lms", "true", RuntimeContext.empty());
+        String pruneResult = prune.prune(ENV, null, "lms", "true", RuntimeContext.empty());
         assertTrue(pruneResult.contains("git-worktree-prune"), pruneResult);
     }
 

@@ -32,6 +32,7 @@ public class GetImageArtifacts {
     public String list(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat", required = true)
             String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "project", description = "CMR 项目名（必填），如 mtn", required = true)
             String project,
             @ToolParam(name = "repository", description = "镜像仓库名（必填），如 mindigital-risk-web", required = true)

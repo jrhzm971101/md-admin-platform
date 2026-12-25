@@ -91,6 +91,7 @@ public class GitlabMergeRequests extends AbstractGitlabTool {
     )
     public String mergeRequests(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "scope", description = "查询范围（选填）: project / group / all，不传按入参推断") String scope,
             @ToolParam(name = "projectId", description = "项目 ID 或路径（scope=project 必填），如 1367 或 mtn/lms") String projectId,
             @ToolParam(name = "group", description = "组 ID 或路径（scope=group 必填），如 mtn") String group,

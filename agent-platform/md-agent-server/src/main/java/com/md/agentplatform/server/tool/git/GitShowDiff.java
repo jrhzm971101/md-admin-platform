@@ -54,6 +54,7 @@ public class GitShowDiff extends AbstractGitlabTool {
     )
     public String diff(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "仓库别名/工作区目录/项目路径/ID（必填）") String repoDir,
             @ToolParam(name = "commitId", description = "提交 SHA/分支/标签（必填），支持 HEAD、HEAD~1") String commitId,
             @ToolParam(name = "baseCommitId", description = "对比基准提交（选填），默认相对第一个父提交") String baseCommitId,

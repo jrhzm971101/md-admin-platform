@@ -205,7 +205,7 @@ class NacosHttpClientTest {
         GetSingleConfig tool = new GetSingleConfig();
         injectRegistry(tool, "env", "env-ns");
 
-        String result = tool.get("env", "demo-data", "DEFAULT_GROUP", "3000");
+        String result = tool.get("env", null, "demo-data", "DEFAULT_GROUP", "3000");
 
         assertTrue(result.contains("server:"));
         assertEquals("env-ns", query(getRequest.get().uri()).get("tenant"));
@@ -244,7 +244,7 @@ class NacosHttpClientTest {
         GetConfigList tool = new GetConfigList();
         injectRegistry(tool, "env", "env-ns");
 
-        String result = tool.list("env", null, null, "3000");
+        String result = tool.list("env", null, null, null, "3000");
 
         assertTrue(result.contains("共 3 个配置"));
         assertTrue(result.contains("- a  [DEFAULT_GROUP]  type=yaml  app=app-a"));

@@ -48,6 +48,7 @@ public class LogSearchTool {
     )
     public String search(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "stream", description = "日志流名称，必填，如 lms_backend、risk_open_api") String stream,
             @ToolParam(name = "keyword", description = "搜索关键字，必填，如 NullPointerException。关键字内部单引号需转义") String keyword,
             @ToolParam(name = "startTime", description = "查询起始时间，必填，格式 yyyy-MM-dd HH:mm:ss") String startTime,

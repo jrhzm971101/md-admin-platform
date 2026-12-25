@@ -1,6 +1,7 @@
 package com.md.agentplatform.server.environment;
 
 import com.md.agentplatform.server.environment.store.EnvironmentStore;
+import com.md.agentplatform.model.environment.entity.EnvGroupEntity;
 import com.md.agentplatform.model.environment.entity.EnvGroupInstanceEntity;
 import com.md.agentplatform.model.environment.entity.EnvInstanceBindingEntity;
 import com.md.agentplatform.model.environment.entity.EnvInstanceConfigEntity;
@@ -83,6 +84,27 @@ class EnvironmentCatalogInstanceTest {
     }
 
     @Test
+    void boundInstanceViewExposesOnlySafeSelectionMetadata() {
+        EnvGroupInstanceEntity report = instance("report");
+        report.setSortOrder(1);
+        EnvGroupInstanceEntity archive = instance("archive");
+        archive.setSortOrder(2);
+        EnvironmentCatalog catalog = catalog(
+                List.of(archive, report),
+                List.of(config("report", "report-secret"), config("archive", "archive-secret")));
+
+        List<EnvironmentCatalog.BoundInstanceView> rows =
+                catalog.listBoundInstances(ENV, GROUP);
+
+        assertEquals(List.of("report", "archive"),
+                rows.stream().map(EnvironmentCatalog.BoundInstanceView::instance).toList());
+        assertEquals("UAT", rows.get(0).environmentDisplayName());
+        assertEquals("NineData", rows.get(0).groupDisplayName());
+        assertTrue(rows.stream().noneMatch(EnvironmentCatalog.BoundInstanceView::defaultInstance));
+        assertTrue(rows.stream().noneMatch(row -> row.toString().contains("secret")));
+    }
+
+    @Test
     void databaseFailureIsReportedInsteadOfFallingBackToYml() {
         EnvironmentStore store = mock(EnvironmentStore.class);
         when(store.listEnvironments()).thenThrow(new IllegalStateException("db down"));
@@ -106,6 +128,11 @@ class EnvironmentCatalogInstanceTest {
         environment.setSortOrder(0);
 
         when(store.listEnvironments()).thenReturn(List.of(environment));
+        EnvGroupEntity group = new EnvGroupEntity();
+        group.setGroupCode(GROUP);
+        group.setDisplayName("NineData");
+        group.setSortOrder(0);
+        when(store.listGroups()).thenReturn(List.of(group));
         when(store.listGroupInstances()).thenReturn(instances);
         when(store.listInstanceConfigs()).thenReturn(configs);
         when(store.listInstanceBindings()).thenReturn(instances.stream()

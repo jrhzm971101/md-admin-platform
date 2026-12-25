@@ -52,6 +52,7 @@ public class GitFetch extends AbstractGitlabTool {
     )
     public String fetch(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat；GitLab 地址和鉴权信息从环境目录读取") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "repoDir", description = "仓库别名/项目路径/项目 ID（必填），如 lms、mtn/lms、1367") String repoDir,
             @ToolParam(name = "remote", description = "兼容旧参数，默认 origin") String remote,
             @ToolParam(name = "allBranches", description = "是否查询所有分支（选填，默认 true）") String allBranches,

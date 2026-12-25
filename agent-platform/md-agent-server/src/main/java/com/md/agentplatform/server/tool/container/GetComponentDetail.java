@@ -63,6 +63,7 @@ public class GetComponentDetail {
     )
     public String getComponentDetail(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "name", description = "组件名（必填），即资源的 metadata.name，如 digiops-backend") String name,
             @ToolParam(name = "resource", description = "计算组件类型（选填，默认 deployment），可选: deployment / statefulset / daemonset / replicaset / pod / job / cronjob / replicationcontroller") String resource
     ) {

@@ -101,6 +101,7 @@ public class GrafanaQueryTool {
     )
     public String query(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "action", description = "query | metric_names | labels | label_values | series，默认 query") String action,
             @ToolParam(name = "expr", description = "PromQL 或 series 选择器；多条查询用换行分隔，最多 5 条") String expr,
             @ToolParam(name = "mode", description = "range | instant，默认 range") String mode,

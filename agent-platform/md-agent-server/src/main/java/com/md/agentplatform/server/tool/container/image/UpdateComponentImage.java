@@ -42,6 +42,7 @@ public class UpdateComponentImage {
     public String update(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat", required = true)
             String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "component", description = "工作负载名（必填），如 risk-web", required = true)
             String component,
             @ToolParam(name = "registryProject", description = "CMR 项目名（必填），如 mtn", required = true)

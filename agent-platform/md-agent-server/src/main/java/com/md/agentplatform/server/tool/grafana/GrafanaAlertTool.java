@@ -79,6 +79,7 @@ public class GrafanaAlertTool {
     )
     public String queryAlerts(
             @ToolParam(name = "environment", description = "环境名（必填），如 cameroon-uat，连接信息从环境目录解析") String environment,
+            @ToolParam(name = "instance", required = false, description = "环境分组实例编码（选填；该环境的分组绑定多个实例时必填，可先调用 list-environment-instances 查询）") String instance,
             @ToolParam(name = "action", description = "summary | active | rules | silences | grafana，默认 summary") String action,
             @ToolParam(name = "keyword", description = "匹配告警名/标签/注解/规则（选填）") String keyword,
             @ToolParam(name = "severity", description = "严重级别精确匹配（选填），如 Critical / High / P1") String severity,
