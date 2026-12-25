@@ -21,6 +21,7 @@ import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.agent.ExecutionIdentity;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.ConfirmResult;
@@ -364,6 +365,55 @@ public class ChatStreamService {
     }
 
     /**
+     * 当前登录用户的全局确认收件箱：包含父 Agent 和子 Agent 发起的待确认工单。
+     * 前端全局壳轮询该列表，因此用户不在对话页时也能收到并处理确认。
+     */
+    public List<ToolApprovalView> pendingInboxForUser(String userId) {
+        String owner = userId == null ? "" : userId.trim();
+        if (owner.isEmpty()) {
+            return List.of();
+        }
+        return confirmationStore.list().stream()
+                .filter(pending -> owner.equals(pending.userId()))
+                .map(this::toApprovalView)
+                .toList();
+    }
+
+    /**
+     * 全局确认弹窗提交当前用户的自助确认（SELF），由后台任务恢复目标 Agent。
+     * 管理员工单（ADMIN）继续走审批中心的 {@link #submitApprovalDecision}。
+     */
+    public ToolApprovalDecisionResult submitSelfConfirmation(
+            String confirmationId,
+            List<ToolConfirmationDecision> decisions,
+            String actor) {
+        PendingConfirmation current = confirmationStore.get(confirmationId);
+        String owner = actor == null ? "" : actor.trim();
+        if (owner.isEmpty() || !current.userId().equals(owner)) {
+            throw new IllegalArgumentException("确认请求不属于当前用户");
+        }
+        if (!current.approvalMode().allowsSelf()) {
+            throw ApprovalAuthorizationException.adminRequired();
+        }
+        ResumePlan plan = prepareResume(current, decisions, true, owner);
+        PendingConfirmation pending = confirmationStore.take(
+                confirmationId,
+                current.agentId(),
+                current.sessionId(),
+                owner,
+                decisions,
+                owner,
+                null);
+        dispatchResume(pending, plan);
+        return new ToolApprovalDecisionResult(
+                pending.confirmationId(),
+                "ACCEPTED",
+                pending.decision(),
+                pending.resumeStatus(),
+                "确认已提交，Agent 将在后台继续执行");
+    }
+
+    /**
      * 审批历史。默认返回最近 100 条，包含待审批、已批准、已拒绝和已过期工单。
      *
      * <p>列表只保留需要管理员审批的工单；申请人自助确认的请求仍在聊天链路中处理，
@@ -470,12 +520,15 @@ public class ChatStreamService {
                 .textContent("用户已处理待确认的工具调用。")
                 .metadata(metadata)
                 .build();
+        boolean subagentTarget = pending.hasSubagentTarget();
+        String resumeAgent = subagentTarget ? pending.targetAgentName() : pending.agentId();
+        String resumeSession = subagentTarget ? pending.targetSessionId() : pending.sessionId();
         return executeDetached(
-                pending.agentId(),
+                resumeAgent,
                 List.of(resume),
-                pending.sessionId(),
+                resumeSession,
                 pending.userId(),
-                AgentTraceRun.SOURCE_CONSOLE,
+                subagentTarget ? "subagent" : AgentTraceRun.SOURCE_CONSOLE,
                 pending.turnId(),
                 observer,
                 List.of());
@@ -604,6 +657,8 @@ public class ChatStreamService {
                 pending.agentId(),
                 pending.sessionId(),
                 pending.userId(),
+                pending.targetAgentName(),
+                pending.targetSessionId(),
                 pending.approvalMode(),
                 pending.runId(),
                 pending.replyId(),
@@ -831,6 +886,36 @@ public class ChatStreamService {
                              * 子 Agent 的确认限制仍由父 Agent 作为工具失败感知并写入最终结论。
                              */
                             if (forwardedSubagent) {
+                                SubagentTarget target = resolveSubagentTarget(confirm);
+                                if (target == null) {
+                                    log.warn("[Chat] 无法识别子 Agent 确认目标，忽略 run={} source={}",
+                                            runId, confirm.getSource());
+                                    return Flux.empty();
+                                }
+                                ApprovalMode childMode = approvalPolicyResolver == null
+                                        ? ApprovalMode.SELF
+                                        : approvalPolicyResolver.resolve(
+                                                target.agentId(), confirm.getToolCalls());
+                                PendingConfirmation childPending = confirmationStore.create(
+                                        agentId,
+                                        sessionId,
+                                        userId,
+                                        childMode,
+                                        turnId,
+                                        runId,
+                                        confirm.getReplyId(),
+                                        confirm.getToolCalls(),
+                                        target.agentId(),
+                                        target.sessionId());
+                                log.info("[Chat] 子 Agent 工具确认已入队 parentRun={} parentAgent={} "
+                                                + "childAgent={} childSession={} confirmation={} approvalMode={}",
+                                        runId, agentId, target.agentId(), target.sessionId(),
+                                        childPending.confirmationId(), childPending.approvalMode());
+                                /*
+                                 * 子 Agent 是后台异步任务，父 run 不会因它暂停；因此不向父 SSE
+                                 * 发 confirm 帧、也不把父 run 置为 WAITING。确认工单由全局确认
+                                 * 收件箱弹窗展示，确认后直接恢复子 Agent 会话。
+                                 */
                                 return Flux.empty();
                             }
                             ApprovalMode approvalMode = approvalPolicyResolver == null
@@ -1122,6 +1207,40 @@ public class ChatStreamService {
      */
     private static boolean isForwardedSubagentEvent(AgentEvent event) {
         return event != null && event.getSource() != null && !event.getSource().isBlank();
+    }
+
+    /**
+     * 解析被转发事件所属的子 Agent 与会话。优先用框架给出的 ExecutionIdentity，
+     * 老版本或缺失时回落解析 Harness 的 source 路径：{@code parentSession/agentId/childSession}。
+     */
+    private SubagentTarget resolveSubagentTarget(AgentEvent event) {
+        ExecutionIdentity execution = event == null ? null : event.getExecution();
+        if (execution != null
+                && execution.agentId() != null && !execution.agentId().isBlank()
+                && execution.sessionId() != null && execution.sessionId().startsWith("sub-")
+                && hasAgent(execution.agentId())) {
+            return new SubagentTarget(execution.agentId(), execution.sessionId());
+        }
+        String source = event == null ? null : event.getSource();
+        if (source == null || source.isBlank()) {
+            return null;
+        }
+        String[] parts = source.split("/");
+        if (parts.length < 3) {
+            return null;
+        }
+        String childAgent = parts[parts.length - 2] == null ? "" : parts[parts.length - 2].trim();
+        String childSession = parts[parts.length - 1] == null ? "" : parts[parts.length - 1].trim();
+        if (childAgent.isEmpty() || childSession.isEmpty()
+                || "remote".equalsIgnoreCase(childAgent)
+                || !childSession.startsWith("sub-")
+                || !hasAgent(childAgent)) {
+            return null;
+        }
+        return new SubagentTarget(childAgent, childSession);
+    }
+
+    private record SubagentTarget(String agentId, String sessionId) {
     }
 
     private static String toolKind(String toolName) {

@@ -495,24 +495,35 @@ class ChatStreamServiceTest {
     }
 
     /**
-     * 子 Agent 的确认事件会被 Harness 转发进父事件流；/confirm 无法恢复子 Agent 会话，
-     * 因此不能把它当成主 Agent 的等待确认弹窗，更不能把整轮锁死在 WAITING。
+     * 子 Agent 的确认事件会被 Harness 转发进父事件流。应创建带子 Agent 目标的工单，
+     * 但不能把仍在运行的父 run 置为 WAITING，也不能把子 Agent 的正文透传给父页面。
      */
     @Test
-    void forwardedSubagentConfirmationDoesNotPauseParentOrCreateWorkOrder() {
+    void forwardedSubagentConfirmationCreatesWorkOrderWithoutPausingParent() {
         ToolUseBlock toolCall = new ToolUseBlock(
                 "child-call", "ninedata-list-datasource", Map.of("env", "uat"));
         AgentEvent childConfirm = new RequireUserConfirmEvent(
                 "child-reply", List.of(toolCall))
-                .withSource("console-5bcefc90/e2_teroubleshooting_agent/sub-1");
+                .withSource("console-5bcefc90/nine_data_agent/sub-child");
         AgentEvent childResult = new AgentResultEvent(msg("子 Agent 最终回答"))
-                .withSource("console-5bcefc90/e2_teroubleshooting_agent/sub-1");
+                .withSource("console-5bcefc90/nine_data_agent/sub-child");
         PendingConfirmationStore store = PendingConfirmationStore.inMemory();
-        ChatStreamService service = new ChatStreamService(
-                stubManager(Flux.just(
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name) || "nine_data_agent".equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                return Flux.just(
                         childConfirm,
                         childResult,
-                        new AgentResultEvent(msg("主 Agent 最终回答")))),
+                        new AgentResultEvent(msg("主 Agent 最终回答")));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(
+                manager,
                 store);
 
         List<ChatStreamEvent> frames = service.chat(AGENT, "hi", "s-1", null)
@@ -523,8 +534,72 @@ class ChatStreamServiceTest {
                 "子 Agent 的确认事件不应弹出父会话确认框或泄露子结果");
         assertEquals("主 Agent 最终回答", frames.get(1).data().get("text"));
         assertEquals(ChatStreamEvent.STATUS_DONE, frames.get(2).data().get("status"));
-        assertTrue(store.listHistory(10).isEmpty(),
-                "无法被 /confirm 恢复的子 Agent 确认不应生成主 Agent 工单");
+        assertEquals(1, store.list().size(), "子 Agent 的确认必须进入全局确认收件箱");
+        PendingConfirmation pending = store.list().get(0);
+        assertEquals(AGENT, pending.agentId());
+        assertEquals("nine_data_agent", pending.targetAgentName());
+        assertEquals("sub-child", pending.targetSessionId());
+        assertEquals("child-reply", pending.replyId());
+        assertEquals("child-call", pending.toolCalls().get(0).getId());
+    }
+
+    @Test
+    void confirmingSubagentWorkOrderResumesChildSession() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "child-call", "ninedata-list-datasource", Map.of("env", "uat"));
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        PendingConfirmation pending = store.create(
+                AGENT, "s-parent", "admin", ApprovalMode.SELF,
+                "turn-parent", "run-parent", "child-reply", List.of(toolCall),
+                "nine_data_agent", "sub-child");
+        AtomicReference<String> resumedAgent = new AtomicReference<>();
+        AtomicReference<String> resumedSession = new AtomicReference<>();
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name) || "nine_data_agent".equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                resumedAgent.set(name);
+                resumedSession.set(ctx.getSessionId());
+                return Flux.just(new AgentResultEvent(msg("子 Agent 已继续完成")));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager, store);
+
+        List<ChatStreamEvent> frames = service.confirm(
+                        AGENT,
+                        pending.confirmationId(),
+                        "s-parent",
+                        "admin",
+                        List.of(new ToolConfirmationDecision("child-call", true, false)))
+                .collectList()
+                .block();
+
+        assertEquals("nine_data_agent", resumedAgent.get());
+        assertEquals("sub-child", resumedSession.get());
+        assertTrue(types(frames).contains("final"));
+        assertEquals("CONSUMED", store.listHistory(10).get(0).status());
+        assertEquals(PendingConfirmation.RESUME_COMPLETED,
+                store.listHistory(10).get(0).resumeStatus());
+    }
+
+    @Test
+    void pendingInboxOnlyReturnsCurrentUsersConfirmations() {
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        ToolUseBlock toolCall = new ToolUseBlock("c1", "ninedata-list-datasource", Map.of());
+        store.create(AGENT, "s-1", "alice", ApprovalMode.SELF, "t-1", "r-1",
+                "reply-1", List.of(toolCall));
+        store.create(AGENT, "s-2", "bob", ApprovalMode.SELF, "t-2", "r-2",
+                "reply-2", List.of(toolCall));
+        ChatStreamService service = new ChatStreamService(
+                stubManager(Flux.empty()), store);
+
+        assertEquals(1, service.pendingInboxForUser("alice").size());
+        assertEquals("r-1", service.pendingInboxForUser("alice").get(0).runId());
+        assertTrue(service.pendingInboxForUser(null).isEmpty());
     }
 
     @Test

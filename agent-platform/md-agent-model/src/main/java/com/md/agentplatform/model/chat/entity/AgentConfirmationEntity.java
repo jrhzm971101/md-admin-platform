@@ -22,6 +22,9 @@ public class AgentConfirmationEntity {
     private String agentName;
     private String userId;
     private String sessionId;
+    /** 非空时表示这是子 Agent 的确认，恢复目标是子 Agent 会话而不是父会话。 */
+    private String targetAgentName;
+    private String targetSessionId;
     private String replyId;
     private String approvalMode;
     private String toolCallsJson;

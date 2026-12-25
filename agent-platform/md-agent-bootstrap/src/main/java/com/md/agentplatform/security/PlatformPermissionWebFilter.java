@@ -64,6 +64,9 @@ public class PlatformPermissionWebFilter implements WebFilter {
     }
 
     private static String requiredPermission(String path, HttpMethod method) {
+        if (path.startsWith("/api/chat-confirmations")) {
+            return "agent:use";
+        }
         if (path.startsWith("/api/tool-approvals")) {
             return "approval:review";
         }

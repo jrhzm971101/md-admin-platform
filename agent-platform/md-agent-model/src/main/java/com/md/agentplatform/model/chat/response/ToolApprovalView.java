@@ -16,6 +16,8 @@ public record ToolApprovalView(
         String agentId,
         String sessionId,
         String userId,
+        String targetAgentName,
+        String targetSessionId,
         ApprovalMode approvalMode,
         String runId,
         String replyId,

@@ -30,6 +30,19 @@ public interface PendingConfirmationStore {
                 "turn-" + runId, runId, replyId, toolCalls);
     }
 
+    default PendingConfirmation create(
+            String agentId,
+            String sessionId,
+            String userId,
+            ApprovalMode approvalMode,
+            String turnId,
+            String runId,
+            String replyId,
+            List<ToolUseBlock> toolCalls) {
+        return create(agentId, sessionId, userId, approvalMode, turnId, runId,
+                replyId, toolCalls, null, null);
+    }
+
     PendingConfirmation create(
             String agentId,
             String sessionId,
@@ -38,7 +51,9 @@ public interface PendingConfirmationStore {
             String turnId,
             String runId,
             String replyId,
-            List<ToolUseBlock> toolCalls);
+            List<ToolUseBlock> toolCalls,
+            String targetAgentName,
+            String targetSessionId);
 
     /** 当前未过期的待处理工单，供运行时和待办数量使用。 */
     List<PendingConfirmation> list();
@@ -113,7 +128,9 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
             String turnId,
             String runId,
             String replyId,
-            List<ToolUseBlock> toolCalls) {
+            List<ToolUseBlock> toolCalls,
+            String targetAgentName,
+            String targetSessionId) {
         expirePastDue();
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
@@ -132,7 +149,9 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
                 PendingConfirmation.RESUME_NOT_STARTED,
                 null,
                 null,
-                null);
+                null,
+                targetAgentName,
+                targetSessionId);
         records.put(id, confirmation);
         return confirmation;
     }
@@ -247,7 +266,8 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
         for (var entry : records.entrySet()) {
             PendingConfirmation item = entry.getValue();
             if (PendingConfirmation.STATUS_PENDING.equals(item.status())
-                    && runId.equals(item.runId())) {
+                    && runId.equals(item.runId())
+                    && !item.hasSubagentTarget()) {
                 if (records.replace(entry.getKey(), item,
                         withStatus(item, PendingConfirmation.STATUS_EXPIRED))) {
                     count += 1;
@@ -305,7 +325,8 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
                 item.createdAtMs(), item.expiresAtMs(), status, item.decision(),
                 item.decisions(), item.consumedAtMs(), item.consumedBy(), item.consumeMode(),
                 item.decisionNote(), item.resumeStatus(), item.resumeError(),
-                item.resumeStartedAtMs(), item.resumeCompletedAtMs());
+                item.resumeStartedAtMs(), item.resumeCompletedAtMs(),
+                item.targetAgentName(), item.targetSessionId());
     }
 
     private static PendingConfirmation withDecision(
@@ -322,7 +343,8 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
                 item.approvalMode(), item.runId(), item.turnId(), item.replyId(), item.toolCalls(),
                 item.createdAtMs(), item.expiresAtMs(), PendingConfirmation.STATUS_CONSUMED,
                 decisionOf(snapshot), snapshot, now, consumedBy, mode, note,
-                PendingConfirmation.RESUME_SCHEDULED, null, null, null);
+                PendingConfirmation.RESUME_SCHEDULED, null, null, null,
+                item.targetAgentName(), item.targetSessionId());
     }
 
     private static PendingConfirmation withResume(
@@ -337,7 +359,8 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
                 item.createdAtMs(), item.expiresAtMs(), item.status(), item.decision(),
                 item.decisions(), item.consumedAtMs(), item.consumedBy(), item.consumeMode(),
                 item.decisionNote(), resumeStatus, resumeError,
-                startedAtMs, completedAtMs);
+                startedAtMs, completedAtMs,
+                item.targetAgentName(), item.targetSessionId());
     }
 
     private static String decisionOf(List<ToolConfirmationDecision> decisions) {

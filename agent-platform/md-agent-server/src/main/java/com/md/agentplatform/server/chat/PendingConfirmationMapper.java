@@ -37,6 +37,7 @@ public interface PendingConfirmationMapper extends BaseMapper<AgentConfirmationE
                    version = version + 1
              WHERE run_id = #{runId}
                AND status = 'PENDING'
+               AND target_agent_name IS NULL
             """)
     int expirePendingByRun(@Param("runId") String runId);
 

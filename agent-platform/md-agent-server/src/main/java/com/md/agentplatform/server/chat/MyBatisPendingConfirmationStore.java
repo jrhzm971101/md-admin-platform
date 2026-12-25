@@ -65,12 +65,16 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
             String turnId,
             String runId,
             String replyId,
-            List<ToolUseBlock> toolCalls) {
+            List<ToolUseBlock> toolCalls,
+            String targetAgentName,
+            String targetSessionId) {
         String id = "cfm-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         long now = System.currentTimeMillis();
         AgentConfirmationEntity entity = new AgentConfirmationEntity();
         entity.setConfirmationId(id);
         entity.setAgentName(agentId);
+        entity.setTargetAgentName(blank(targetAgentName) ? null : targetAgentName.trim());
+        entity.setTargetSessionId(blank(targetSessionId) ? null : targetSessionId.trim());
         entity.setUserId(userId);
         entity.setApprovalMode(approvalMode.name());
         entity.setSessionId(sessionId);
@@ -254,7 +258,9 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
                         ? PendingConfirmation.RESUME_NOT_STARTED : entity.getResumeStatus(),
                 entity.getResumeError(),
                 entity.getResumeStartedAtMs(),
-                entity.getResumeCompletedAtMs());
+                entity.getResumeCompletedAtMs(),
+                entity.getTargetAgentName(),
+                entity.getTargetSessionId());
     }
 
     private static String decisionOf(List<ToolConfirmationDecision> decisions) {
@@ -274,5 +280,9 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
         }
         String normalized = value.replaceAll("[\\r\\n]+", " ").trim();
         return normalized.length() <= max ? normalized : normalized.substring(0, max);
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
     }
 }

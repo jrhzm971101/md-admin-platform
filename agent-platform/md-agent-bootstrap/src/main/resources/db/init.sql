@@ -926,6 +926,8 @@ CREATE TABLE IF NOT EXISTS `md_agent_confirmation`
     `agent_name`      VARCHAR(255) NOT NULL COMMENT 'Agent',
     `user_id`         VARCHAR(255) NOT NULL COMMENT '原申请人',
     `session_id`      VARCHAR(255) NOT NULL COMMENT '原会话',
+    `target_agent_name` VARCHAR(255) DEFAULT NULL COMMENT '子 Agent 确认时的真实目标 Agent',
+    `target_session_id` VARCHAR(255) DEFAULT NULL COMMENT '子 Agent 确认时的真实目标会话',
     `reply_id`        VARCHAR(128) NOT NULL COMMENT '框架 reply id',
     `approval_mode`   VARCHAR(32)  NOT NULL DEFAULT 'SELF' COMMENT '工单固化审批人范围',
     `tool_calls_json` JSON         NOT NULL COMMENT 'ToolUseBlock 原始参数快照',

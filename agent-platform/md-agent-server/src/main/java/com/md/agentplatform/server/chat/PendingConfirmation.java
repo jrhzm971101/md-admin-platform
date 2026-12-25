@@ -28,7 +28,9 @@ public record PendingConfirmation(
         String resumeStatus,
         String resumeError,
         Long resumeStartedAtMs,
-        Long resumeCompletedAtMs) {
+        Long resumeCompletedAtMs,
+        String targetAgentName,
+        String targetSessionId) {
 
     public static final String STATUS_PENDING = "PENDING";
     public static final String STATUS_CONSUMED = "CONSUMED";
@@ -45,4 +47,9 @@ public record PendingConfirmation(
     public static final String RESUME_WAITING_APPROVAL = "WAITING_APPROVAL";
     public static final String RESUME_FAILED = "FAILED";
     public static final String RESUME_CANCELLED = "CANCELLED";
+
+    public boolean hasSubagentTarget() {
+        return targetAgentName != null && !targetAgentName.isBlank()
+                && targetSessionId != null && !targetSessionId.isBlank();
+    }
 }
