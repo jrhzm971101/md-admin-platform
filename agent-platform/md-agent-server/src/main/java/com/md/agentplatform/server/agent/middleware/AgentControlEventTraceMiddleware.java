@@ -1,8 +1,6 @@
 package com.md.agentplatform.server.agent.middleware;
 
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
-import com.md.agentplatform.server.config.PlatformRuntimeProperties;
-import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
@@ -40,11 +38,6 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
 
     public AgentControlEventTraceMiddleware(AgentTraceRuntime runtime) {
         this.runtime = runtime;
-    }
-
-    /** 单测兼容：不装配运营事实采集。 */
-    AgentControlEventTraceMiddleware(AgentTraceRegistry registry) {
-        this(new AgentTraceRuntime(registry, new PlatformRuntimeProperties()));
     }
 
     @Override

@@ -2,6 +2,7 @@ package com.md.agentplatform.server.agent.middleware;
 
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.model.trace.model.AgentTraceEvent;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -31,7 +32,8 @@ class AgentControlEventTraceMiddlewareTest {
         Agent agent = mock(Agent.class);
         when(agent.getName()).thenReturn("t_agent");
         AgentControlEventTraceMiddleware middleware =
-                new AgentControlEventTraceMiddleware(registry);
+                new AgentControlEventTraceMiddleware(
+                        new AgentTraceRuntime(registry, new PlatformRuntimeProperties()));
         ToolUseBlock call = new ToolUseBlock(
                 "call-confirm", "ninedata-list-datasource", Map.of("environment", "cameroon-uat"));
 
