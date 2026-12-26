@@ -242,6 +242,9 @@ class AgentRunEventTranslatorTest {
         output.put("contextMessagesDropped", 4);
         output.put("contextTruncated", true);
         output.put("contextOverflowRetried", false);
+        output.put("contextCountingMethod", "heuristic");
+        output.put("contextExact", false);
+        output.put("contextTransforms", List.of("history_compaction"));
         stage(run, AgentTraceEvent.PHASE_REASONING, "第 1 轮推理 · t_agent", 5, 1000,
                 Map.of("iteration", 1), output);
 
@@ -255,7 +258,10 @@ class AgentRunEventTranslatorTest {
                 .containsEntry("contextTokensAfter", 15_000)
                 .containsEntry("contextMemoryFlushMode", "THROTTLED")
                 .containsEntry("contextMemoryFlushIntervalMs", 600_000)
-                .containsEntry("contextMessagesDropped", 4);
+                .containsEntry("contextMessagesDropped", 4)
+                .containsEntry("contextCountingMethod", "heuristic")
+                .containsEntry("contextExact", false)
+                .containsEntry("contextTransforms", "history_compaction");
     }
 
     @Test

@@ -530,6 +530,13 @@ public final class AgentRunEventTranslator {
                     metrics.put(key, value);
                 }
             }
+            putIfPresent(metrics, "contextCountingMethod",
+                    textOf(output, "contextCountingMethod"));
+            Object contextExact = output.get("contextExact");
+            if (contextExact instanceof Boolean value) {
+                metrics.put("contextExact", value);
+            }
+            putJoined(metrics, "contextTransforms", output.get("contextTransforms"));
             if (AgentTraceEvent.PHASE_SUBAGENT.equals(node.stage.phase())) {
                 putIfPresent(metrics, "dispatchStatus", textOf(output, "dispatchStatus"));
                 putIfPresent(metrics, "taskId", textOf(output, "taskId"));

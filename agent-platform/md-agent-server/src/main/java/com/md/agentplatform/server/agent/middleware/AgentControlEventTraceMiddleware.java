@@ -5,6 +5,7 @@ import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AllToolsDeniedEvent;
+import io.agentscope.core.event.CustomEvent;
 import io.agentscope.core.event.ExceedMaxItersEvent;
 import io.agentscope.core.event.ExternalExecutionResultEvent;
 import io.agentscope.core.event.HintBlockEvent;
@@ -15,6 +16,7 @@ import io.agentscope.core.event.SubagentExposedEvent;
 import io.agentscope.core.event.UserConfirmResultEvent;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.MiddlewareBase;
+import io.agentscope.harness.agent.context.ContextManifest;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -151,6 +153,26 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
             input.put("hintSource", hint.getHintSource());
             input.put("hint", runtime.payloadFormatter().digestText(hint.getHint()));
             output.put("state", "HINT");
+        } else if (event instanceof CustomEvent custom
+                && "context_build".equals(custom.getName())) {
+            ContextManifest manifest = contextManifest(custom.getValue());
+            if (manifest == null || manifest.transforms() == null
+                    || !manifest.transforms().contains("history_compaction")) {
+                return null;
+            }
+            title = "HARNESS 上下文压缩";
+            toolName = "context_build";
+            input.put("modelCallId", text(custom.getValue().get("model_call_id")));
+            input.put("purpose", text(custom.getValue().get("purpose")));
+            input.put("model", manifest.model());
+            input.put("transforms", manifest.transforms());
+            output.put("state", "COMPACTED");
+            output.put("contextSource", "harness_compaction");
+            output.put("contextBudgetTokens", manifest.inputLimit());
+            output.put("contextTokensAfter", manifest.estimatedInputTokens());
+            output.put("contextCountingMethod", manifest.countingMethod());
+            output.put("contextExact", manifest.exact());
+            output.put("contextTransforms", manifest.transforms());
         } else {
             return null;
         }
@@ -180,6 +202,15 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
                 .map(ToolUseBlock::getName)
                 .findFirst()
                 .orElse(fallback);
+    }
+
+    private static ContextManifest contextManifest(Map<String, Object> value) {
+        Object manifest = value == null ? null : value.get("context_manifest");
+        return manifest instanceof ContextManifest typed ? typed : null;
+    }
+
+    private static String text(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private static String toolNames(List<ToolUseBlock> tools) {
