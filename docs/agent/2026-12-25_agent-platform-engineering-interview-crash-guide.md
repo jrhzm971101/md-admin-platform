@@ -1196,7 +1196,8 @@ LLM Judge：
 - 一期一次 Run 串行执行，控制成本和复杂度。
 - 每个 Case 使用独立 session，防上下文污染。
 - Run 保存 Agent/Prompt/Model/Tool/Skill/MCP 版本快照。
-- 当前线上仅 1 个 TOOL Case，覆盖远不够，是面试前最值得补的数据/证据。
+- 当前线上已导入 104 个 Case、10 个评测集，其中包含 82 个工具覆盖案例；
+  但只实际执行了 1 条新导入案例，仍有“数据量够、执行证据不够”的缺口。
 
 ---
 
@@ -1339,10 +1340,10 @@ published revision snapshot
 | 外部渠道少 | 企微、飞书真实 run 很少 | 渠道能力没有足够线上流量验证 |
 | 测试污染 | 仍有已删除 Agent、验证 run 和测试命名残留 | Trace / 会话列表直观印象差 |
 | 状态表残留 | 历史 Agent 改名/删除曾留下无对应定义的状态表 | 研发环境治理仍不完整 |
-| 命名 Demo 化 | `yanshi_agent/演示agent`、`yanshi_test`、`*_test`、`*_e2e` | 评审直观印象差 |
+| 内部标识残留 | 评测数据和展示文案已生产化，但仍有 `yanshi_agent`、`yanshi_test`、`tes-skill` 等历史内部键 | 为兼容已有会话未直接改名，后续可做存量迁移 |
 | 治理未运行 | 1 个数据角色、1 个成员、1 条权限规则、0 模型配额 | 可说设计，缺少运行证据 |
 | 审计缺失 | `md_audit_log=0` | 不能声称有生产审计闭环 |
-| 评测少 | 1 个 Case、3 次 Run、名称“第一次测试/第二次测试/test v1” | 无法证明质量稳定 |
+| 评测覆盖 | 104 个 Case、10 个评测集、4 次 Run；新增案例只实跑 1 条 | 已有案例资产，但持续回归证据仍偏少 |
 | 调度/工作流空 | 0 个定义；4 条旧 workflow run | 能力未被真实使用 |
 | RAG 稳定性 | 历史上出现过 PARSING 卡住和失败任务 | 暴露内存任务队列缺少 reclaim |
 | 运行终态一致性 | 历史上出现过 stale RUNNING / ORPHANED，现有租约回收和终态 reconcile 兜底 | 仍需持续巡检与告警证明可靠性 |
@@ -1647,7 +1648,7 @@ requestId 是一次请求链路；traceId 是 OTel 分布式 span 树；runId �
 
 1. RAG、评测、工作流、Schedule。
 2. OTel Collector 采样与 ES。
-3. 34 个问题抽背。
+3. 高频题 + 第 20 节二面深挖题库抽背，每题按“结论 → 机制 → 证据 → 边界”复述。
 4. 做一次 30 分钟模拟面试，录音检查是否说过头。
 
 ### 周一下午前
@@ -1702,7 +1703,7 @@ RAG：
 
 真实数据（2026-12-27）：
   390 runs / 149 sessions / 5747 model calls / 8221 tool calls
-  但 admin/console 高度集中，测试残留多，评测只有1个Case/3次Run，调度/工作流为0
+  但 admin/console 高度集中；104 个 Case/10 个评测集已入库，实际只跑过 4 次 Run，调度/工作流为 0
 
 收尾：
   诚实定位为“从PoC进入试点”，用真实运行和明确生产化计划证明工程能力。
@@ -1736,4 +1737,544 @@ RAG：
 | 数据库迁移 | `deploy/ops/db-migrate.sh`、`md-agent-bootstrap/src/main/resources/db/migrations/` |
 | 前端 Chat | `useChat.ts`、`chatPersistence.ts`、`chatExecutionSteps.ts`、`useChatAttachments.ts`、`useChatConfirmation.ts`、`useChatScroll.ts`、`ChatPage.vue` |
 | 前端共享核心 | `frontend-core/src/session.ts`、`http.ts`、`url.ts`、`tokens.css` |
+
+---
+
+## 20. 二面实战深挖题库
+
+> 二面不要只背定义。每题按四步回答：
+>
+> **结论 → 机制 → 代码/数据证据 → 边界与下一步**
+>
+> 面试官追问“实际效果”时，优先说真实 run、表状态、链路事件和失败案例，不把设计稿讲成已上线能力。
+
+### 20.1 A 组：运行时任务稳定性
+
+#### 二面 A1：怎么保证同一个会话不会同时跑两个任务？
+
+**结论**：不靠 JVM 锁，靠 MySQL 唯一约束和 owner 租约做分布式串行。
+
+**落地机制**：
+
+```text
+session_hash = SHA-256(agentName + userId + sessionId)
+active_session_key = 活跃时 = session_hash，终态 = NULL
+UNIQUE KEY uk_active_session(active_session_key)
+```
+
+`AgentRunCoordinator.execute()` 先插入 `md_agent_run_execution`。插入成功说明抢到会话；
+遇到 `DuplicateKeyException` 就查当前 active：未过期直接拒绝，已过期则条件回收旧记录后再插入。
+执行期间按 owner 续租，终态更新带 owner 条件，旧 owner 的迟到收尾覆盖不了新 owner。
+
+**实际效果**：同一 JVM 多线程、服务重启、未来多副本竞争，最终都服从数据库同一约束。
+边界是它保证“运行控制状态串行”，不是保证外部写操作端到端 exactly-once；写工具仍需权限、审批和幂等键。
+
+#### 二面 A2：为什么用 MySQL 唯一索引，不再加一个 Redis 分布式锁？
+
+**结论**：执行状态本身必须持久化，把锁放 Redis 会制造两个真相源。
+
+Redis 的 TTL 和执行表租约可能不一致：Redis 锁过期但旧进程仍在跑，或进程崩溃后 Redis 已释放、
+数据库仍是 RUNNING，都需要额外对账。MySQL 的 `active_session_key` 同时承担“互斥约束 + 状态机 +
+过期回收”。终态把键置 NULL，唯一索引允许多个 NULL，所以历史记录可以无限保留。
+
+**边界**：高频心跳会增加数据库写压力。规模扩大后可缓存查询，但最终 fencing 仍应落 MySQL，
+或引入带单调 fencing token 的协调服务。
+
+#### 二面 A3：Pod 在任务执行中突然被杀，会发生什么？
+
+**结论**：任务会停在旧 owner 下，租约到期后由下一次启动或回收逻辑判定为孤儿。
+
+1. 旧进程不再续租，`lease_expires_at_ms` 约 30 秒后过期。
+2. 同一会话再次启动时，`acquire()` 查到已过期 active：
+
+```text
+普通 RUNNING          -> ORPHANED
+CANCEL_REQUESTED      -> CANCELLED
+```
+
+3. 条件更新成功后插入新 execution；旧 owner 即使复活，也因 owner 条件更新失败而无法覆盖新状态。
+4. 页面侧的单 Pod replay buffer 会丢，用户只能通过 Trace、最终消息归档和执行状态恢复事实。
+
+**要主动承认的边界**：当前只持久化最终回答归档，半截 SSE 不保证跨 Pod 重放；
+若要求“重启后仍可接续半截流”，需要共享事件总线或持久化流式事件。
+
+#### 二面 A4：心跳有一次数据库异常，会立刻中断 Agent 吗？
+
+**不会**。`renewLease()` 对数据库异常只记录告警，下一周期继续续租；只有续租 SQL 明确返回
+`false`，说明 owner 已变化或记录已终态，才触发 `leaseLost` 中断本地执行。
+
+这是有意的取舍：偶发 DB 抖动不能立即误杀长任务；但若超过租约时间仍无法续租，
+另一个实例可以接管，旧 owner 最终必须停止。它是软 fencing，不自动撤销已经发到外部的副作用。
+
+#### 二面 A5：为什么用 `Flux.usingWhen`，不用 `doFinally` 释放锁？
+
+`doFinally` 不能等待异步清理完成。若流先向下游发出 `onComplete`，清理还在另一线程执行，
+Workflow 下一节点可能立刻启动并竞争同一会话，出现“上一节点已结束但锁还没释放”的竞态。
+
+`usingWhen` 把 `cleanupDone / cleanupFailed / cleanupCancelled` 放在终止信号传播前，
+保证“流结束”与“租约收口完成”具有先后时序。清理失败只记告警，由租约过期继续兜底，
+不把已经完成的业务结果改写成失败。
+
+#### 二面 A6：用户点“停止”之后，为什么状态先变成 `CANCEL_REQUESTED`？
+
+“用户提出停止”与“执行方确认停止”是两个事实。接口先条件更新为 `CANCEL_REQUESTED`，
+owner 每秒内轮询到后触发中断；执行流退出时再由 `cleanupDone/cleanupFailed` 写成 `CANCELLED`。
+如果 owner 已失联，租约过期回收时也会把 `CANCEL_REQUESTED` 收口为 `CANCELLED`，不会误记为普通失败。
+
+页面侧同时停止 SSE 展示、移除“处理中”状态并刷新链路终态，避免后端已取消但页面仍转圈。
+
+#### 二面 A7：浏览器断开 SSE 为什么不取消任务，刷新后怎么接回来？
+
+`ChatStreamService` 创建独立后台订阅，把真实 Agent 事件写进 `DetachedChatRunRegistry`
+的 replay sink；HTTP SSE 只是观察者。浏览器断开只取消观察者，不取消源执行。
+
+页面拿首帧 `runId` 调 attach 接口重新订阅，服务校验 agentId 和 userId 一致；
+replay 只在当前 Pod 内存保留约 2 分钟。Pod 重启或超过保留时间后，只能回放 Trace 与消息归档，
+不能恢复完整流式过程；多 Pod 生产化要换成共享事件通道。
+
+#### 二面 A8：怎么防止任务无限运行或无限重试？
+
+每一层负责自己的边界，不用一个“大超时”解决所有问题：
+
+| 层次 | 机制 |
+| --- | --- |
+| 单次顶层执行 | 默认最长 1 小时，配置为 0 可显式关闭 |
+| Agent 推理循环 | `maxIters` 限制最大轮数 |
+| 模型失败 | `maxRetries`、可选备用模型；不无限重试 |
+| 执行所有者 | 租约 + 心跳，owner 失联可回收 |
+| 人工确认 | 确认工单有 TTL，过期失效 |
+| RAG 生成 | 单次生成超时 2 分钟 |
+
+面试表达：总时长是业务 SLA，`maxIters` 防模型循环，租约是容灾接管，三者不是同一件事。
+
+### 20.2 B 组：上下文管理
+
+#### 二面 B1：为什么 ReAct 和 Harness 不共用一套上下文策略？
+
+ReAct 面向短链路工具调用，目标是**有界且可预测**：不生成摘要、不写长期记忆，只做本地裁剪，
+保证下一轮请求不爆模型窗口。Harness 面向长任务、文件和跨会话经验，需要 Eviction、Prune、
+Compaction、Memory Flush、Consolidation 五个机制协作。强行把 Harness 的记忆体系塞进 ReAct，
+会把简单问答变成高成本副作用；反过来让 Harness 只做硬裁剪，会丢失长任务积累的事实。
+
+#### 二面 B2：ReAct 的上下文预算是怎么计算和裁剪的？
+
+预算优先级：
+
+```text
+Agent 显式 maxContextTokens
+> 模型声明窗口 × 80%
+> 回退预算 80,000 tokens
+```
+
+超预算后依次：
+
+1. 保留最近 3 个工具结果，其余超长 `ToolResult` 缩成首尾预览；
+2. 保留最近消息，并从 `USER` 边界删除最旧完整轮次；
+3. 截断单条超长文本；
+4. 仍超限则紧急裁剪，只留极少消息和短预览；
+5. 把裁剪结果同时写回本轮输入和 `AgentState.contextMutable()`。
+
+**关键点**：只改本轮输入会让下一轮旧上下文反弹；只改 State 又救不了当前请求，所以两者必须同步。
+
+#### 二面 B3：为什么裁剪时特别强调“工具调用配对”和“最新用户消息”？
+
+模型协议要求 `tool_use` 与 `tool_result` 成对出现。切断中间会留下孤立的工具调用或结果，
+部分模型直接报 400，部分模型会产生“工具结果没有来源”的错误推理。
+最新用户消息代表本轮目标，删掉会让 Agent 忘记当前要解决的问题。
+
+所以平台按 USER 边界删除完整轮次；Harness 的 cutoff 还必须前移到安全位置，
+压缩前再做 `validate tool pairs`。这是上下文治理中最硬的不变量。
+
+#### 二面 B4：Harness 一次压缩具体做什么？
+
+```text
+消息数或 token 达阈值
+ -> truncateArgs（缩旧工具参数）
+ -> pruneToolResults（有损缩旧结果，保护最近结果）
+ -> 如果已不超限，结束，不调用摘要模型
+ -> 选择不切断工具配对的安全 cutoff，并保留最新 USER
+ -> flushBeforeCompact：先尝试把将被替换的 prefix 写入 daily ledger
+ -> 辅助模型生成摘要
+ -> 校验摘要非空、未被输出长度截断、没有夹带工具调用
+ -> 校验 summary + tail 确实比原上下文短
+ -> 写回 AgentState：__compaction_summary__ + tail
+```
+
+这里有两层保护：先做便宜的局部裁剪，只有仍超限才花模型调用做摘要；摘要失败或没有变短，
+不能拿一份更差的上下文覆盖原 State。
+
+#### 二面 B5：本地估算了 token，但供应商仍返回 context overflow，怎么处理？
+
+`ReactContextGuardMiddleware` 会识别
+`context_length_exceeded / maximum context / token limit / too many tokens` 等错误，
+执行一次 emergency trim：清掉旧的工具结果、只保留极少消息、文本截到短预算，更新 State 后重试一次。
+只重试一次，避免“越裁越调用、越调用越失败”的死循环；仍失败则以明确的上下文溢出错误收口。
+
+这也解释了为什么预算不是卡 100%，而是默认只用模型窗口的 80%：本地 token 估算不是供应商 tokenizer，
+必须给消息协议、工具 schema 和估算误差留余量。
+
+#### 二面 B6：怎么向面试官证明上下文管理真的在线上生效，而不是只写了代码？
+
+分两层证据：
+
+- **ReAct**：推理节点记录 `contextSource=react_guard`、裁剪前后估算 token、
+  pruned tool results、dropped messages、truncated、overflow retried。
+- **Harness**：只白名单官方 `context_build`，且要求 `context_manifest.transforms` 包含
+  `history_compaction` 才写控制节点；节点带压缩后 token、预算、估算方法、transform 列表。
+
+真实证据是 `run-20261226t040724926z-lkqz5i`：一次请求从 50 条消息压成
+`1 summary + 22 tail`，链路出现开始/完成两条 `HARNESS 上下文压缩` 事件。
+同时要说明边界：当前指标是近似估算，压缩节点还没有记录摘要正文、摘要模型耗时和压缩前精确 token。
+
+### 20.3 C 组：排错方法
+
+#### 二面 C1：一个 run 卡在“运行中”，你的排查顺序是什么？
+
+不要先重启。先按事实层逐层定位：
+
+1. **执行事实** `md_agent_run_execution`：状态、owner、lease 到期时间、active_session_key；
+2. **链路事实** `md_agent_run/event`：最后事件停在哪一层，是模型、工具、子 Agent 还是审批；
+3. **状态事实** `md_agent_state`：context 是否过大、是否等待工具结果、任务状态是否残留；
+4. **资源事实**：Sandbox claim/PVC、TOS、MCP 或外部接口是否超时；
+5. **日志关联**：用同一 requestId/traceId/runId 串前后端与模型调用日志。
+
+判断是哪份事实没有推进，再决定回收租约、取消、修复工具或仅刷新页面，避免盲目重启把证据清掉。
+
+#### 二面 C2：为什么出现过 Trace 已成功，但 SSE 不收口、会话仍是处理中？
+
+历史原因是把“主 Agent 事件流”和“长期不结束的进度流”直接 `merge`。主流程虽然已经完成，
+辅助流还开着，整个 Flux 就不会 complete，后面的 done 和执行收口永远执行不到。
+
+修复后以主 Agent 流作为唯一完成信号：
+
+```text
+主 Agent onComplete
+ -> archive 提交最终回答
+ -> ChatExecutionReconciler 幂等收口 execution
+ -> progress broker complete
+ -> 发送 done
+ -> Flux complete
+```
+
+辅助进度只转发，不参与终止条件。排查时对比 Trace 完成时间、execution 终态时间、
+SSE done 时间和 archive 提交时间，就能一眼看出卡在哪段收口。
+
+#### 二面 C3：页面刷新后过程消失，但会话和 run 还在，怎么解释？
+
+流式过程主要来自当前 Pod 的 replay buffer；刷新先尝试 attach，保留窗口只有约 2 分钟。
+Pod 重启或超过窗口后 replay 不可用，页面只能回放会话归档和 Trace。
+
+会话归档只保存用户输入和最终回答，Trade-off 是体积小、稳定，不能承诺保存每个临时 token。
+如果产品要求跨 Pod 恢复完整流式过程，必须把 SSE 帧存 Redis Stream/Kafka 或事件表，而不是继续加大内存 replay。
+
+#### 二面 C4：模型总是调用错误的 K8s/Nacos 实例，你怎么查？
+
+按数据流查六件事：
+
+1. Agent 是否绑定对应工具 bean，工具组绑定是否被覆盖或未激活；
+2. ReAct 是否真的 load 了激活 Skill，Harness 工具组是否直接进入 schema；
+3. 环境里是否绑了多个实例，是否有 default，模型是否传了 `instance`；
+4. 是否先调用 `list-environment-instances` 获取候选；
+5. Trace 中的实际参数是否与工具结果一致，检查 `EnvironmentInstanceToolInterceptor` 的线程上下文；
+6. 权限规则是否把这次调用转成 ASK/DENY，或 MCP enable/disable 把它过滤掉。
+
+最后把失败输入固化成评测 Case，用 `TOOL_REQUIRED`、参数和结果检查回归，而不是只在 Prompt 里加一句“不要选错”。
+
+#### 二面 C5：RAG 文档一直停在 `PARSING`，根因是什么？
+
+先看任务表和 worker 日志，再看 staging 文件。当前 ingestion executor 是单 JVM 线程池，
+输入文件先落本机 staging，没有数据库 lease、心跳和过期重领。
+应用在处理中重启后，数据库记录仍是 PARSING，但内存线程已经不存在，没有 worker 会再次领取。
+
+正确修复不是简单加一个重试按钮，而是：
+
+```text
+输入文件先持久化 TOS
+任务表增加 worker_id + lease_expires_at
+worker 原子领取、心跳续租
+过期 PARSING 标记 ORPHANED 并按 maxAttempts 重排
+每个 stage 幂等，利用 syncRunId 避免重复索引
+```
+
+这是当前项目最明确的生产化缺口之一，面试时可以直接用真实卡住任务说明故障模型。
+
+#### 二面 C6：模型接口偶发 DNS/SSE 断流，怎么处理不把平台拖死？
+
+先分类：DNS/连接超时是基础设施瞬态错误，401/403 是配置错误，context overflow 是预算错误，
+429 是配额/限流，业务校验错误不应重试。模型层可配置 `maxRetries` 和备用模型，
+但重试必须有上限；超过阈值后由 Chat 层统一映射为用户可理解的错误并收口 run。
+
+排查不是看一句“模型调用失败”，而是用 requestId 找请求入口，用 traceId 找 OTel 调用，
+用 runId 找业务执行和模型/工具事实表，确认是 DNS 解析、provider 流协议、网络还是配额。
+本次实际遇到过 `Failed to resolve api.deepseek.com` 的瞬态 DNS 错误，这类问题必须依赖重试和
+告警，不应通过重启业务 Pod 掩盖。
+
+#### 二面 C7：一次线上故障怎么沉淀成可回归的评测 Case？
+
+把故障四元组固化：
+
+```text
+输入：用户原始问题或最小复现消息
+目标：当时使用的 Agent/Prompt/Model/Tool/Skill 版本
+预期：应调用什么工具、不能做什么、答案必须包含/不包含什么
+检查：TOOL_REQUIRED / TOOL_SEQUENCE / ANSWER_CONTAINS / MAX_STEPS 等确定性规则
+```
+
+然后用评测页跑同一个真实执行链，保留 `traceRunId`、答案、证据、耗时和 token。
+新模型或 Prompt 发布前先跑回归集，比较通过率和耗时 delta；LLM Judge 只做影子分，
+未校准前不直接卡门禁。
+
+### 20.4 D 组：模型与工具调用准确性
+
+#### 二面 D1：为什么不能把所有工具一次性暴露给模型？
+
+三个代价：工具 schema 本身占 token；候选越多，模型越容易在相似名称、相似描述之间误选；
+工具全暴露也扩大了未授权调用的攻击面。
+
+平台的做法是“有效工具最小集”：
+
+- Agent 只注册直接绑定工具；
+- ReAct 的领域工具组先 inactive，加载 Skill 后才进入后续模型 schema；
+- Harness 绑定的工具组直接生效，避免框架工具组激活链不一致；
+- MCP 有 enable/disable 过滤，Agent 还要经过权限规则裁剪。
+
+#### 二面 D2：工具组为什么 ReAct 要等 Skill 激活，Harness 却直接 active？
+
+ReAct 的 `load_skill` 链会触发 `SkillToolGroup` 激活，所以把领域工具组设为 inactive，
+模型先决定“要不要进入这个领域”，再拿到工具，减少无关工具。
+
+Harness 当前 AgentScope 的工具组激活并不完全走 ReAct 的 `load_skill` 链；
+若仍设 inactive，日志看起来注册了工具，但模型 schema 看不到，调用会直接失败。
+因此平台把 Harness 工具组视为显式授权，成员直接 active。这是基于框架真实事件行为做的适配，
+不是凭感觉写两套逻辑。
+
+#### 二面 D3：怎么保证模型传的工具参数和实例是对的？
+
+四层约束：
+
+1. `@Tool / @ToolParam` 生成名称、描述、类型和参数说明；RuntimeContext/AgentState 等注入参数
+   不会暴露给模型；
+2. 同一领域多个实例时，工具使用指南要求模型先调用 `list-environment-instances` 查候选；
+3. 多实例无 default 时 `instance` 必填，未传时工具层拒绝并列出当前可用实例；
+4. `EnvironmentInstanceToolInterceptor` 在工具执行线程压入实例上下文，工具方法从统一上下文读取，
+   返回后恢复，避免并行调用串实例。
+
+服务端仍要对工具参数做运行时校验，不能把“模型看到了 schema”当作信任边界。
+
+#### 二面 D4：模型幻觉调用不存在的工具，或偷偷执行写操作，怎么防？
+
+模型只能从已注册的 Toolkit schema 选择工具，不存在的工具不会进入可执行集合；
+即使模型输出了工具名，也要经过运行时权限和规则匹配。
+
+写操作保护链：
+
+```text
+平台/数据角色权限
+ -> 工具 ALLOW / ASK / DENY 规则
+ -> PermissionAwareTool 参数级匹配
+ -> ASK 时服务端保存原始 ToolUse 快照
+ -> 用户确认后才恢复执行
+ -> PENDING -> CONSUMED 条件更新防重复消费
+```
+
+Prompt 只负责引导，真正防越权的是服务端权限与确认快照；确认参数也不能相信前端回传。
+
+#### 二面 D5：线上说“工具调用错了”，你具体看哪些证据？
+
+按顺序看：`ToolCall` 的名称、参数、调用前后消息；对应 `ToolResult` 是否成功；
+该工具是否在 Agent 的 effective tools；ReAct 是否激活了正确的 SkillToolGroup；
+MCP 是否被过滤；环境/实例选择是否符合 catalog；权限结果是否为 ASK/DENY；
+上下文是否因为裁剪丢掉了约束；最后再看模型是否受同名工具描述干扰。
+
+排错结论要能落到一个可复现 Case，例如“同一输入在多实例环境缺少 instance 时应先列出实例并追问”，
+而不是只说“模型不稳定”。
+
+#### 二面 D6：怎么量化模型工具调用准确率？
+
+评测 Case 的 `target` 明确 Agent/模型/工具版本，`checks` 可使用：
+
+```text
+TOOL_REQUIRED       是否调用了必需工具
+TOOL_FORBIDDEN      是否调用了禁止工具
+TOOL_SEQUENCE       工具顺序是否正确
+MAX_STEPS           是否出现无效循环
+MAX_ELAPSED_MS      是否超时
+```
+
+再结合工具事实表中的调用次数、错误率、每轮工具数，以及 Trace 的父子链路和参数摘要。
+当前已准备 82 个工具覆盖 Case，其中 31 个有外部副作用的工具默认停用并配置 `TOOL_FORBIDDEN`；
+但实际只验证了基础案例，面试时要区分“覆盖资产已准备”和“全量回归已持续运行”。
+
+#### 二面 D7：工具执行失败时怎么办，能不能自动重放？
+
+工具失败会作为结果返回给模型，模型可在 `maxIters` 内决定换参数、查询更多信息或解释失败；
+平台不会对所有异常做盲目重放，尤其不会自动重放发送消息、改镜像、执行 SQL 等有副作用的操作。
+写操作必须经过权限/审批，重试需要工具自身幂等键或明确的补偿策略。
+
+这也是“任务稳定性”和“工具正确性”的边界：运行协调器负责不并发、可取消、可收口，
+不等于替业务工具承诺 exactly-once。
+
+### 20.5 E 组：RAG 底层原理
+
+#### 二面 E1：一份文档从上传到可以被检索，完整链路是什么？
+
+```text
+上传文件
+ -> staging 落盘 + 任务表 QUEUED
+ -> 后台线程池解析
+ -> PDF/Word/图片/视频提取正文与资源
+ -> 资源上传 TOS，视觉模型生成 caption/OCR
+ -> 统一 RagChunk（清洗、去重、过滤低质量/TOC）
+ -> 摘要生成 summarySparse；每个 chunk 生成 contentDense
+ -> 一批写入 ES doc_vector（带 syncRunId）
+ -> 写成功后删除同 parentDocId 的旧 syncRunId chunk
+```
+
+解析、资源存储、清洗、向量化、索引各阶段独立，目的是让文本和图片走同一套 chunk 与检索口径，
+而不是一个模态一套规则。
+
+#### 二面 E2：chunk 为什么不是随便按字数切？当前参数是什么？
+
+默认 `chunkSize=1200`、`overlap=200`，按段落、换行、中文句号、英文句点、分号、逗号递归切，
+最后才硬切。重叠保留跨 chunk 的上下文，避免定义在前一段、例子在后一段时被切断。
+
+进入索引前还会：
+
+- 保护代码块，避免符号比例误杀 SQL/JSON；
+- 过滤目录点线样式的 TOC；
+- 用 punctuation/meaningful ratio 过滤低信息片段；
+- 用 SHA-256 去重；
+- 每篇文档最多保留 5000 个 chunk，防止异常大文件打爆索引。
+
+#### 二面 E3：BM25、稀疏向量、稠密向量分别解决什么问题？
+
+| 通道 | 原理 | 强项 |
+| --- | --- | --- |
+| BM25 | 词频、逆文档频率、字段权重；当前 `title^2` | 专有名词、工具名、错误码、精确词 |
+| sparse vector | 文档摘要生成的稀疏主题向量，匹配词项分布 | 主题相关、词项扩展 |
+| dense kNN | 文本 embedding 在语义空间的近邻 | 同义改写、口语问法和书面资料之间 |
+
+三路不是互相替代，而是降低单一检索器的偏置：精确接口名靠 BM25，概念相似靠 dense，
+主题召回靠 sparse。当前摘要 sparse 是整个文档共享的一份，所以还要限制同一父文档最多返回 2 个 chunk，
+防止长文档霸榜。
+
+#### 二面 E4：RRF 公式是什么，为什么不用直接加权分数？
+
+每路按排名累加：
+
+```text
+rrfScore(chunk) = Σ 1 / (k + rank_i)
+k 默认 60
+```
+
+例如同一 chunk 在 BM25 排第 1、dense 排第 3，得分就是 `1/61 + 1/63`。
+RRF 只看排名，不要求 BM25 分数、sparse 分数、cosine 分数处在同一量纲，
+所以不需要凭经验把三路权重调到同一尺度，更容易解释和稳定。
+
+#### 二面 E5：Embedding 或某一路检索失败，系统怎么降级？
+
+查询 embedding 整体失败：记录日志并降级为纯 BM25，不让知识问答直接 500。
+向量化生成阶段：摘要 sparse 失败只告警，dense 仍继续；单个 chunk dense 失败则跳过该 chunk；
+如果全部 chunk 都没有 dense，才判入库失败。三路检索中某一路失败，该路返回空，其他两路继续参与融合。
+降级的原则是“能给出可解释的部分结果，但不能假装失败通道的成功”。
+
+#### 二面 E6：为什么新 chunk 写入后还要清理旧 chunk？
+
+每次同步生成不同 `syncRunId`，新批次先写 ES，全部成功后删除同一 `parentDocId` 中
+`syncRunId != 当前批次` 的旧 chunk。这样新批次失败不会先把旧索引删掉；
+清理失败只告警，不能把已成功的新索引反向判失败，但需要后台补偿清理。
+这相当于索引版本的“先写后切换”，代价是短时间内可能有新旧 chunk 并存，
+查询时需结合版本/批次策略或尽快完成清理。
+
+#### 二面 E7：RAG 怎么减少幻觉？为什么当前还不能叫完整 Agentic RAG？
+
+回答服务固定先检索一次，把命中内容按 `[1] [2]` 编号拼接，每个来源最多 1800 字，
+system prompt 明确“只能依据资料、关键结论标注引用、资料不足要说明没有足够信息”。
+同时记录 query、sources、retrieval/generation 耗时和 token，方便复盘和评测。
+
+但当前 AGENT 模式只是“服务端检索一次 → 交给 Agent 生成”，不是 Agent 自主规划多轮检索、
+判断证据不足再改 query 的完整 Agentic RAG；`RAG_AGENTIC` 是预留维度。
+此外当前检索的 `readFilter()` 对已认证用户是全量共享，没有文档级 ACL，这是明确的安全边界。
+
+### 20.6 F 组：框架记忆机制底层原理
+
+#### 二面 F1：这个系统里“记忆”到底分几层？
+
+| 层 | 载体 | 生命周期 | 用途 |
+| --- | --- | --- | --- |
+| 短期上下文 | `AgentState.context` | 当前会话快照 | 模型下一轮真正看到的 messages |
+| 压缩摘要 | `__compaction_summary__` | 当前会话，随上下文保存 | 替代被压缩的旧 prefix |
+| 运行任务状态 | AgentState task/tool context | 会话/run | 计划、待办、工具状态 |
+| 每日原始记忆 | `memory/YYYY-MM-DD.md` | 跨会话、按天追加 | 自动 Flush 的候选事实 |
+| 长期 curated memory | `MEMORY.md` | 跨会话、跨天 | Consolidation 后供下一次请求注入 |
+| 用户可见归档 | `ChatMessageArchive` | 长期 | 页面回放用户输入和最终回答 |
+| 执行控制事实 | `md_agent_run_execution` | 运行治理 | 谁在跑、是否取消/可接管 |
+
+核心区别：**上下文压缩不等于长期记忆，页面归档也不等于模型上下文。**
+
+#### 二面 F2：`AgentState` 是怎么持久化的？
+
+平台用 `MysqlAgentStateStore`，数据库单独用 `md_agent_state`（不与业务控制面混在一起），
+按 agent 选表、按 `(userId, sessionId)` 生成槽位，保存 AgentState 快照。
+表名有严格标识符校验，防止拼接 SQL 注入；状态库单独拆出，是因为状态槽行数少但 JSON 很大，
+备份和容量特性与控制面不同。
+
+Harness 框架自带 Thread Journal 仍是 beta，且当前 SandboxBackedFilesystem 不提供 durable
+session storage，所以平台显式 `journalEnabled(false)`，统一走 MySQL AgentStateStore。
+
+#### 二面 F3：为什么聊天归档和 AgentState 要分开？
+
+AgentState 会被压缩、裁剪，甚至因上下文策略变化而丢掉旧消息；页面历史不能因此消失。
+`md_chat_archive_message` 只追加用户输入和最终回答，既不保存每次临时思考 token，也不参与模型上下文，
+所以刷新页面能稳定回放。
+
+归档提交先于 final/done，失败时整轮不能假装成功：否则用户会看到“页面成功但刷新后没有回答”的双真相。
+代价是归档只有最终结果，不能恢复半截流式过程。
+
+#### 二面 F4：Compaction、Memory Flush、Memory Consolidation 到底有什么区别？
+
+| 机制 | 输入 | 输出 | 是否跨会话 |
+| --- | --- | --- | --- |
+| Compaction | 当前 `AgentState.context` | `__compaction_summary__ + tail` | 否，仅当前 State |
+| Memory Flush | 当前 run 或即将被压缩的 prefix | append `memory/YYYY-MM-DD.md` | 是，workspace |
+| Memory Consolidation | daily ledger 新条目 + 现有 MEMORY.md | 更新后 `MEMORY.md` | 是，供后续注入 |
+
+一句话：Compaction 让当前会话不爆；Flush 把事实先保存下来；Consolidation 再把候选事实整理成长期记忆。
+
+#### 二面 F5：为什么 Flush 只写 daily ledger，不直接改 MEMORY.md？
+
+同一 workspace 上多个 run 可能并发完成，直接改 curated `MEMORY.md` 会互相覆盖，
+也难以做质量控制和增量审计。daily ledger 是追加式原始层，先保存事实；
+Consolidation 再按 watermark 增量读取、去重合并、校验后写回 curated memory。
+
+压缩前 `flushBeforeCompact` 默认开启，先对即将被摘要替换的 prefix 尝试 Flush，
+尽量把“不适合进入摘要但有长期价值”的事实留在 daily ledger；Flush 失败只告警，不阻断压缩。
+摘要本身过滤 `__compaction_summary__` 等合成消息，不会把摘要当成新事实无限回灌。
+
+#### 二面 F6：Consolidation 如何防止并发覆盖和重复合并？
+
+它依赖 `memory/.consolidation_state` watermark：只读取上次 watermark 之后修改过的 daily ledger，
+把“当前 MEMORY.md + 新 daily entries”交给记忆模型生成完整新版本，并校验输出完整性、
+长度/格式以及 read-back 是否一致；校验不通过不推进 watermark，下一次还可以重做。
+另有最小合并间隔和 daily retention 控制频率与磁盘。
+
+`MEMORY.md` 下一次请求通过 WorkspaceContext 注入，但它是 reference material，不是 system/developer
+指令；超过预算时截断并保留 memory_search 提示，避免记忆内容劫持系统约束。
+
+#### 二面 F7：这套记忆机制当前有哪些边界，面试怎么诚实讲？
+
+- 已落地的是 MySQL AgentState + Harness Compaction/Flush/Consolidation 的文件式记忆框架；
+  `run-20261226t040724926z-lkqz5i` 已证明一次真实压缩发生。
+- Flush/Consolidation 还没形成像压缩那样的完整线上验收证据，需要抽查 daily ledger、
+  watermark 和下一次请求的 MEMORY.md 注入结果。
+- Flush 是后台/旁路行为，进程在异步任务执行前退出可能丢这一轮候选记忆；
+  生产化需要持久化队列、重试和指标。
+- 当前 memory 在单 Pod 工作区/PVC 文件体系里，没有用分布式 BaseStore；
+  多 Pod 共享需换共享 PVC 或分布式存储。
+- 记忆质量仍依赖记忆模型和 Prompt，当前没有独立向量记忆库；`memory_search` 是文件检索工具，
+  不是另一个 RAG 索引。
+
+**验证方法**：固定一个长会话跨过压缩阈值，检查 `history_compaction` 事件、
+`AgentState` 的 summary+tail、daily ledger 新增事实、consolidation watermark 与下一轮 MEMORY.md 注入，
+同时确认 `ChatMessageArchive` 的用户历史完整保留。这样既能证明机制，也能识别“压缩成功但记忆没沉淀”的缺口。
 
