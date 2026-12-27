@@ -178,6 +178,7 @@ public class AuditWebFilter implements WebFilter {
         if (lower.endsWith("/reload")) return "RELOAD";
         if (lower.endsWith("/cancel")) return "CANCEL";
         if (lower.endsWith("/decision")) return "DECIDE";
+        if (lower.endsWith("/titles/regenerate")) return "REGENERATE";
         if (lower.endsWith("/archive")) return "ARCHIVE";
         if (lower.endsWith("/unarchive")) return "UNARCHIVE";
         if (lower.contains("/quotas/")) return "UPDATE_QUOTA";

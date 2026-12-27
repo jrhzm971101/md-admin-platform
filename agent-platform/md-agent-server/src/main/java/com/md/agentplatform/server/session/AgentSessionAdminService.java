@@ -224,6 +224,43 @@ public class AgentSessionAdminService {
         return titles.rename(userId, sessionId, title);
     }
 
+    /**
+     * 批量修复无意义标题：仅处理 AUTO 且为空、FAILED、“新会话”或过短的历史会话；
+     * 人工标题（例如“跑批二阶段开发”）保持不变。返回异步投递数量，页面随后自动刷新标题。
+     */
+    public Map<String, Object> regenerateMeaninglessTitles() {
+        if (titles == null) {
+            throw new IllegalStateException("会话标题服务尚未初始化");
+        }
+        int scheduled = 0;
+        int preserved = 0;
+        int noMessage = 0;
+        for (SessionAggregateRow row : mapper.aggregateSessions()) {
+            ChatSessionTitleService.Meta meta =
+                    titles.findMeta(row.getUserId(), row.getSessionId());
+            if (meta != null && ChatSessionTitleService.SOURCE_USER.equals(meta.titleSource())) {
+                preserved++;
+                continue;
+            }
+            if (ChatSessionTitleService.isMeaningfulTitle(meta)) {
+                preserved++;
+                continue;
+            }
+            String first = firstUserMessage(row, split(row.getAgents()));
+            if (first == null || first.isBlank()) {
+                noMessage++;
+                continue;
+            }
+            if (titles.regenerateAuto(row.getUserId(), row.getSessionId(), first)) {
+                scheduled++;
+            }
+        }
+        return Map.of(
+                "scheduled", scheduled,
+                "preserved", preserved,
+                "withoutUserMessage", noMessage);
+    }
+
     /** 历史对话只读追加式归档；模型上下文压缩不会改变这里。 */
     public List<AgentStateViews.Message> archivedMessages(
             String agentName,
@@ -235,6 +272,47 @@ public class AgentSessionAdminService {
             return List.of();
         }
         return messageArchive.messages(agentName, userId, sessionId, limit, beforeMessageId);
+    }
+
+    private String firstUserMessage(SessionAggregateRow row, List<String> agents) {
+        if (messageArchive != null) {
+            try {
+                String archived = messageArchive.firstUserMessage(
+                        row.getUserId(), row.getSessionId());
+                if (archived != null && !archived.isBlank()) {
+                    return archived;
+                }
+            } catch (RuntimeException error) {
+                log.warn("[SessionTitle] 读取归档首条消息失败 session={}: {}",
+                        row.getSessionId(), error.getMessage());
+            }
+        }
+        String slotId = AgentStateAdminService.slotId(row.getUserId(), row.getSessionId());
+        for (String agent : agents) {
+            try {
+                AgentStateViews.ResolvedTable table = stateService.resolveTable(agent);
+                if (table == null || table.tableName() == null || table.tableName().isBlank()) {
+                    continue;
+                }
+                List<AgentStateViews.Message> messages =
+                        stateService.messages(table.tableName(), slotId, 500);
+                String first = messages.stream()
+                        .filter(item -> "USER".equalsIgnoreCase(item.role()))
+                        .filter(item -> item.text() != null && !item.text().isBlank())
+                        .filter(item -> !"__compaction_summary__".equals(item.messageId()))
+                        .min(java.util.Comparator.comparing(
+                                item -> item.timestamp() == null ? "" : item.timestamp()))
+                        .map(AgentStateViews.Message::text)
+                        .orElse(null);
+                if (first != null && !first.isBlank()) {
+                    return first;
+                }
+            } catch (RuntimeException error) {
+                log.debug("[SessionTitle] 状态库取首条消息失败 agent={} session={}: {}",
+                        agent, row.getSessionId(), error.getMessage());
+            }
+        }
+        return null;
     }
 
     private record PreparedSession(

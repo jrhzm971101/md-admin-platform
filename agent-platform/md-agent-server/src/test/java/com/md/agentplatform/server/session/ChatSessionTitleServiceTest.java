@@ -87,8 +87,32 @@ class ChatSessionTitleServiceTest {
     void 模型标题清理引号前缀并限制长度() {
         assertEquals("Pod 重启原因排查", AsyncChatSessionTitleGenerator.sanitize(
                 "标题：\"Pod 重启原因排查\"。"));
+        assertThrows(IllegalArgumentException.class,
+                () -> AsyncChatSessionTitleGenerator.sanitize("新会话"));
         String longTitle = AsyncChatSessionTitleGenerator.sanitize("一".repeat(40));
         assertEquals(28, longTitle.codePointCount(0, longTitle.length()));
+        assertEquals("简短问候", AsyncChatSessionTitleGenerator.fallbackTitle("你好！"));
+        assertEquals("排查 Pod 重启原因", AsyncChatSessionTitleGenerator.fallbackTitle(
+                " 排查\nPod 重启原因。 "));
+    }
+
+    @Test
+    void 重建标题保留人工标题并重置自动标题() {
+        AsyncChatSessionTitleGenerator generator = mock(AsyncChatSessionTitleGenerator.class);
+        ReflectionTestUtils.setField(service, "generator", generator);
+
+        service.rename("u1", "manual", "跑批二阶段开发");
+        assertEquals(false, service.regenerateAuto("u1", "manual", "不应覆盖人工标题"));
+
+        service.ensureAutoTitle("u1", "auto", "排查发布失败");
+        assertEquals(true, service.regenerateAuto("u1", "auto", "重新分析发布失败原因"));
+        verify(generator).generate("u1", "auto", "重新分析发布失败原因");
+        assertEquals(false, ChatSessionTitleService.isMeaningfulTitle(
+                new ChatSessionTitleService.Meta("新会话", "AUTO", "READY")));
+        assertEquals(false, ChatSessionTitleService.isMeaningfulTitle(
+                new ChatSessionTitleService.Meta("喀麦隆", "AUTO", "READY")));
+        assertEquals(true, ChatSessionTitleService.isMeaningfulTitle(
+                new ChatSessionTitleService.Meta("排查 RabbitMQ 集群差异", "AUTO", "READY")));
     }
 
     @Test

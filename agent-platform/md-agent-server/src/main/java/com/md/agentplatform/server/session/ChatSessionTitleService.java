@@ -66,6 +66,61 @@ public class ChatSessionTitleService {
         }
     }
 
+    /**
+     * 重新生成自动标题。人工标题（title_source=USER）永不覆盖；先重置为 PENDING，
+     * 再复用首次命名的异步链路，避免维护两套生成逻辑。
+     */
+    public boolean regenerateAuto(String userId, String sessionId, String firstMessage) {
+        if (blank(sessionId) || firstMessage == null || firstMessage.isBlank()) {
+            return false;
+        }
+        Meta meta = findMeta(userId, sessionId);
+        if (meta != null && SOURCE_USER.equals(meta.titleSource())) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        jdbc.update(
+                "INSERT INTO md_chat_session_meta"
+                        + " (owner_id, session_id, title, title_source, title_status,"
+                        + " created_at_ms, updated_at_ms)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                        + " ON DUPLICATE KEY UPDATE title = VALUES(title),"
+                        + " title_source = VALUES(title_source), title_status = VALUES(title_status),"
+                        + " updated_at_ms = VALUES(updated_at_ms)",
+                ownerKey(userId), sessionId.trim(), PLACEHOLDER_TITLE,
+                SOURCE_AUTO, STATUS_PENDING, now, now);
+        if (generator != null) {
+            generator.generate(userId, sessionId.trim(), firstMessage);
+        }
+        return true;
+    }
+
+    public Meta findMeta(String userId, String sessionId) {
+        if (blank(sessionId)) {
+            return null;
+        }
+        List<Meta> rows = jdbc.query(
+                "SELECT title, title_source, title_status FROM md_chat_session_meta"
+                        + " WHERE owner_id = ? AND session_id = ?",
+                (rs, rowNum) -> new Meta(
+                        rs.getString("title"),
+                        rs.getString("title_source"),
+                        rs.getString("title_status")),
+                ownerKey(userId), sessionId.trim());
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public static boolean isMeaningfulTitle(Meta meta) {
+        if (meta == null || !STATUS_READY.equals(meta.titleStatus())) {
+            return false;
+        }
+        String title = meta.title() == null ? "" : meta.title().trim();
+        if (title.isEmpty() || PLACEHOLDER_TITLE.equals(title) || "未命名会话".equals(title)) {
+            return false;
+        }
+        return title.codePointCount(0, title.length()) >= 4;
+    }
+
     public String rename(String userId, String sessionId, String requestedTitle) {
         if (blank(sessionId)) {
             throw new IllegalArgumentException("sessionId 不能为空");
@@ -168,5 +223,8 @@ public class ChatSessionTitleService {
     }
 
     public record Key(String userId, String sessionId) {
+    }
+
+    public record Meta(String title, String titleSource, String titleStatus) {
     }
 }

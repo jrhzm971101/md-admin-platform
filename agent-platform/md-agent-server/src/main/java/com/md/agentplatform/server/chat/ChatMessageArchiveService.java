@@ -202,6 +202,20 @@ public class ChatMessageArchiveService {
                 .toList();
     }
 
+    /** 标题重建使用：读取会话最早的一条真实用户输入。 */
+    public String firstUserMessage(String ownerId, String sessionId) {
+        if (blank(sessionId)) {
+            return null;
+        }
+        List<String> rows = jdbc.query(
+                "SELECT content FROM md_chat_archive_message"
+                        + " WHERE owner_id = ? AND session_id = ? AND role = 'USER'"
+                        + " ORDER BY archive_id LIMIT 1",
+                (rs, rowNum) -> rs.getString(1),
+                owner(ownerId), sessionId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     private RawMessage rawMessage(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new RawMessage(
                 rs.getString("message_id"),

@@ -28,9 +28,11 @@ import java.util.concurrent.RejectedExecutionException;
 public class AsyncChatSessionTitleGenerator {
 
     private static final Logger log = LoggerFactory.getLogger(AsyncChatSessionTitleGenerator.class);
-    private static final Duration TITLE_TIMEOUT = Duration.ofSeconds(25);
+    private static final Duration TITLE_TIMEOUT = Duration.ofSeconds(20);
     private static final int MESSAGE_MAX_CHARS = 4_000;
     private static final int TITLE_MAX_CHARS = 28;
+    private static final int MODEL_MAX_TOKENS = 256;
+    private static final int MAX_ATTEMPTS = 2;
 
     private static final String SYSTEM_PROMPT = """
             你是会话命名器。根据首条用户消息生成一个简洁、具体的中文会话标题。
@@ -61,20 +63,50 @@ public class AsyncChatSessionTitleGenerator {
         try {
             executor.execute(() -> generateNow(userId, sessionId, firstMessage));
         } catch (RejectedExecutionException error) {
-            updateIfPending(userId, sessionId, null, ChatSessionTitleService.STATUS_FAILED);
-            log.warn("[SessionTitle] 标题队列已满，保留占位名称 session={}", sessionId);
+            String fallback = fallbackTitle(firstMessage);
+            updateIfPending(
+                    userId, sessionId, fallback, ChatSessionTitleService.STATUS_READY);
+            log.warn("[SessionTitle] 标题队列已满，使用确定性标题 session={} chars={}",
+                    sessionId, fallback.length());
         }
     }
 
     void generateNow(String userId, String sessionId, String firstMessage) {
+        String source = firstMessage == null || firstMessage.isBlank()
+                ? "用户发送了图片或文件，请助手协助处理"
+                : firstMessage.trim();
+        if (source.length() > MESSAGE_MAX_CHARS) {
+            source = source.substring(0, MESSAGE_MAX_CHARS);
+        }
+        Exception lastError = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                String title = generateOnce(source);
+                if (updateIfPending(
+                        userId, sessionId, title, ChatSessionTitleService.STATUS_READY) == 1) {
+                    log.info("[SessionTitle] generated session={} chars={} attempt={}",
+                            sessionId, title.length(), attempt);
+                }
+                return;
+            } catch (Exception error) {
+                lastError = error;
+                log.warn("[SessionTitle] attempt failed session={} attempt={} err={}",
+                        sessionId, attempt, error.getClass().getSimpleName());
+            }
+        }
+        // 模型稳定性不能决定标题可用性；两次失败后从首条消息生成确定性摘要。
+        String fallback = fallbackTitle(source);
+        if (updateIfPending(
+                userId, sessionId, fallback, ChatSessionTitleService.STATUS_READY) == 1) {
+            log.warn("[SessionTitle] fallback ready session={} chars={} cause={}",
+                    sessionId, fallback.length(),
+                    lastError == null ? "unknown" : lastError.getClass().getSimpleName());
+        }
+    }
+
+    private String generateOnce(String source) {
         try {
             Model model = modelFactory.resolve(modelRef);
-            String source = firstMessage == null || firstMessage.isBlank()
-                    ? "用户发送了图片或文件，请助手协助处理"
-                    : firstMessage.trim();
-            if (source.length() > MESSAGE_MAX_CHARS) {
-                source = source.substring(0, MESSAGE_MAX_CHARS);
-            }
             List<Msg> messages = List.of(
                     Msg.builder().role(MsgRole.SYSTEM).textContent(SYSTEM_PROMPT).build(),
                     Msg.builder().role(MsgRole.USER)
@@ -83,7 +115,10 @@ public class AsyncChatSessionTitleGenerator {
             model.stream(
                             messages,
                             List.of(),
-                            GenerateOptions.builder().temperature(0.2).maxTokens(80).build())
+                            GenerateOptions.builder()
+                                    .temperature(0.2)
+                                    .maxTokens(MODEL_MAX_TOKENS)
+                                    .build())
                     .timeout(TITLE_TIMEOUT)
                     .doOnNext(response -> {
                         if (response.getContent() != null) {
@@ -95,15 +130,11 @@ public class AsyncChatSessionTitleGenerator {
                         }
                     })
                     .blockLast(TITLE_TIMEOUT.plusSeconds(2));
-            String title = sanitize(answer.toString());
-            if (updateIfPending(
-                    userId, sessionId, title, ChatSessionTitleService.STATUS_READY) == 1) {
-                log.info("[SessionTitle] generated session={} chars={}", sessionId, title.length());
-            }
+            return sanitize(answer.toString());
+        } catch (RuntimeException error) {
+            throw error;
         } catch (Exception error) {
-            updateIfPending(userId, sessionId, null, ChatSessionTitleService.STATUS_FAILED);
-            log.warn("[SessionTitle] generation failed session={} err={}",
-                    sessionId, error.getClass().getSimpleName());
+            throw new IllegalStateException(error);
         }
     }
 
@@ -149,6 +180,32 @@ public class AsyncChatSessionTitleGenerator {
                 .trim();
         if (value.isEmpty()) {
             throw new IllegalArgumentException("标题模型返回空内容");
+        }
+        if (ChatSessionTitleService.PLACEHOLDER_TITLE.equals(value)
+                || "未命名会话".equals(value) || "标题".equals(value)) {
+            throw new IllegalArgumentException("标题模型返回占位内容");
+        }
+        int count = value.codePointCount(0, value.length());
+        if (count > TITLE_MAX_CHARS) {
+            value = value.substring(0, value.offsetByCodePoints(0, TITLE_MAX_CHARS)).stripTrailing();
+        }
+        return value;
+    }
+
+    static String fallbackTitle(String raw) {
+        String value = raw == null ? "" : raw
+                .replaceAll("```[\\s\\S]*?```", " ")
+                .replaceAll("https?://\\S+", " ")
+                .replaceAll("[\\r\\n]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim()
+                .replaceAll("^[\\s\"'“”‘’《》]+|[\\s\"'“”‘’《》。.!！?？]+$", "")
+                .trim();
+        if (value.matches("(?i)^(你好|您好|hi|hello|嗨)[\\s!！。.]*$")) {
+            return "简短问候";
+        }
+        if (value.isEmpty()) {
+            return "未命名对话";
         }
         int count = value.codePointCount(0, value.length());
         if (count > TITLE_MAX_CHARS) {

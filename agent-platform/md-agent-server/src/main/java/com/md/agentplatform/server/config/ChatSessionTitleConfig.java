@@ -15,9 +15,9 @@ public class ChatSessionTitleConfig {
     @Bean("chatTitleExecutor")
     public ThreadPoolTaskExecutor chatTitleExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(1);
-        executor.setMaxPoolSize(2);
-        executor.setQueueCapacity(100);
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(500);
         executor.setThreadNamePrefix("chat-title-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(5);

@@ -25,6 +25,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.function.Supplier;
+import java.util.Map;
 import java.util.List;
 
 /**
@@ -121,6 +122,13 @@ public class SessionController {
         }
         return blocking(() -> new SessionTitleView(service.renameSession(
                 request.userId(), request.sessionId(), request.title())));
+    }
+
+    /** 管理端批量修复无意义标题；只处理 AUTO 标题，人工标题不会覆盖。 */
+    @PostMapping("/titles/regenerate")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
+    public Mono<Map<String, Object>> regenerateTitles() {
+        return blocking(service::regenerateMeaninglessTitles);
     }
 
     /** 归档当前用户的会话：只从列表隐藏，不删除 run、记忆或消息。 */
