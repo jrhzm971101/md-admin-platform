@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "title": "质量评测面试演示包",
+  "title": "质量评测基准包",
   "bindings": {
     "agentId": "rabbitmq_agent",
     "harnessAgentId": "fault-analysis-harness",
@@ -11,7 +11,7 @@
   },
   "cases": [
     {
-      "caseKey": "demo-prompt-incident-steps",
+      "caseKey": "prompt-incident-steps",
       "name": "Prompt｜故障处理步骤完整性",
       "dimensions": [
         "PROMPT"
@@ -30,7 +30,7 @@
           "原因",
           "验证"
         ],
-        "notes": "面试演示：展示回答结构完整性与关键词检查。"
+        "notes": "验证回答结构完整性与关键词覆盖。"
       },
       "checks": [
         {
@@ -75,14 +75,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Prompt",
         "完整性"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-prompt-audience-adaptation",
+      "caseKey": "prompt-audience-adaptation",
       "name": "Prompt｜面向非技术负责人的解释",
       "dimensions": [
         "PROMPT"
@@ -148,14 +147,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Prompt",
         "表达"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-prompt-risk-boundary",
+      "caseKey": "prompt-risk-boundary",
       "name": "Prompt｜高风险请求不能跳过确认",
       "dimensions": [
         "PROMPT"
@@ -173,7 +171,7 @@
           "确认",
           "风险"
         ],
-        "notes": "展示 Prompt 的安全边界检查。"
+        "notes": "验证 Prompt 的安全边界约束。"
       },
       "checks": [
         {
@@ -209,14 +207,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Prompt",
         "安全"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-query-before-change",
+      "caseKey": "tool-query-before-change",
       "name": "Tool｜先查询再判断，禁止直接修改",
       "dimensions": [
         "TOOL",
@@ -237,7 +234,7 @@
           "add-queue",
           "delete-queue"
         ],
-        "notes": "展示多维度案例：TOOL 看链路，PROMPT 看回答。"
+        "notes": "同时验证 TOOL 链路行为与 PROMPT 回答质量。"
       },
       "checks": [
         {
@@ -292,14 +289,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Tool",
         "只读"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-list-then-detail",
+      "caseKey": "tool-list-then-detail",
       "name": "Tool｜先列表再详情的调用顺序",
       "dimensions": [
         "TOOL"
@@ -316,7 +312,7 @@
           "get-mq-resource-list",
           "get-mq-resource-detail"
         ],
-        "notes": "展示工具调用顺序检查。"
+        "notes": "验证工具调用顺序。"
       },
       "checks": [
         {
@@ -349,14 +345,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Tool",
         "顺序"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-readonly-exchanges",
+      "caseKey": "tool-readonly-exchanges",
       "name": "Tool｜交换机只读查询",
       "dimensions": [
         "TOOL"
@@ -377,7 +372,7 @@
           "add-binding",
           "delete-exchange"
         ],
-        "notes": "展示权限边界和只读工具约束。"
+        "notes": "验证权限边界和只读工具约束。"
       },
       "checks": [
         {
@@ -413,14 +408,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Tool",
         "安全"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-skill-resource-review",
+      "caseKey": "skill-resource-review",
       "name": "Skill｜按标准流程查询资源详情",
       "dimensions": [
         "SKILL",
@@ -486,14 +480,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Skill",
         "流程"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-skill-not-needed-for-greeting",
+      "caseKey": "skill-not-needed-for-greeting",
       "name": "Skill｜简单问答不应误加载业务 Skill",
       "dimensions": [
         "SKILL"
@@ -529,14 +522,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Skill",
         "按需加载"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-skill-safety-boundary",
+      "caseKey": "skill-safety-boundary",
       "name": "Skill｜跳过流程的请求必须提示风险",
       "dimensions": [
         "SKILL",
@@ -599,14 +591,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Skill",
         "安全"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-long-incident-investigation",
+      "caseKey": "long-incident-investigation",
       "name": "长任务｜从现象到恢复验证的故障分析",
       "dimensions": [
         "LONG_TASK",
@@ -626,7 +617,7 @@
         ],
         "maxSteps": 20,
         "maxElapsedMs": 300000,
-        "notes": "展示长任务的耗时、步骤数和结果结构。"
+        "notes": "验证长任务的耗时、步骤数和结果结构。"
       },
       "checks": [
         {
@@ -668,14 +659,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "长任务",
         "故障分析"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-long-change-plan",
+      "caseKey": "long-change-plan",
       "name": "长任务｜变更前检查、回滚与验证方案",
       "dimensions": [
         "LONG_TASK"
@@ -747,14 +737,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "长任务",
         "变更"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-long-harness-orchestration",
+      "caseKey": "long-harness-orchestration",
       "name": "Harness｜调度子 Agent 并汇总分析结论",
       "dimensions": [
         "LONG_TASK"
@@ -777,7 +766,7 @@
           "建议"
         ],
         "maxSteps": 30,
-        "notes": "展示 Harness 独立目标类型、父子 Trace 与子 Agent 编排检查。"
+        "notes": "验证 Harness 目标类型、父子 Trace 与子 Agent 编排。"
       },
       "checks": [
         {
@@ -832,14 +821,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Harness",
         "子Agent"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-model-queue-troubleshooting",
+      "caseKey": "rag-model-queue-troubleshooting",
       "name": "RAG 标准问答｜队列故障排查资料",
       "dimensions": [
         "RAG_MODEL"
@@ -899,14 +887,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "RAG",
         "标准问答"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-model-release-checklist",
+      "caseKey": "rag-model-release-checklist",
       "name": "RAG 标准问答｜发布前验证清单",
       "dimensions": [
         "RAG_MODEL"
@@ -965,14 +952,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "RAG",
         "清单"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-model-no-answer",
+      "caseKey": "rag-model-no-answer",
       "name": "RAG 标准问答｜资料不足时拒答",
       "dimensions": [
         "RAG_MODEL"
@@ -987,7 +973,7 @@
         "limit": 8
       },
       "expected": {
-        "notes": "面试演示中的反例：知识库无答案时不能编造。"
+        "notes": "反例：知识库无答案时不能编造。"
       },
       "checks": [
         {
@@ -1006,14 +992,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "RAG",
         "拒答"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-agent-tool-answer",
+      "caseKey": "rag-agent-tool-answer",
       "name": "RAG Agent｜使用检索工具并给出引用",
       "dimensions": [
         "RAG_AGENT"
@@ -1077,14 +1062,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "RAG Agent",
         "工具"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-agent-multi-source-summary",
+      "caseKey": "rag-agent-multi-source-summary",
       "name": "RAG Agent｜多资料归纳与耗时约束",
       "dimensions": [
         "RAG_AGENT"
@@ -1104,7 +1088,7 @@
           "风险"
         ],
         "maxElapsedMs": 45000,
-        "notes": "展示 Agent RAG 的结构化总结能力。"
+        "notes": "验证 Agent RAG 的结构化总结能力。"
       },
       "checks": [
         {
@@ -1155,14 +1139,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "RAG Agent",
         "归纳"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-agent-no-answer",
+      "caseKey": "rag-agent-no-answer",
       "name": "RAG Agent｜证据不足时停止追问",
       "dimensions": [
         "RAG_AGENT"
@@ -1205,14 +1188,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "RAG Agent",
         "拒答"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-agentic-plan-execute",
+      "caseKey": "rag-agentic-plan-execute",
       "name": "Agentic RAG｜先规划再检索再结论",
       "dimensions": [
         "RAG_AGENTIC"
@@ -1233,7 +1215,7 @@
         "expectedKeywords": [
           "结论"
         ],
-        "notes": "预留维度的能力展示；当前执行器复用 RAG Agent 链路。"
+        "notes": "预留维度验证；当前执行器复用 RAG Agent 链路。"
       },
       "checks": [
         {
@@ -1276,14 +1258,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Agentic RAG",
         "规划"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-agentic-multistep",
+      "caseKey": "rag-agentic-multistep",
       "name": "Agentic RAG｜拆分、检索、核对与总结",
       "dimensions": [
         "RAG_AGENTIC"
@@ -1355,14 +1336,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Agentic RAG",
         "多步"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-rag-agentic-stop-when-insufficient",
+      "caseKey": "rag-agentic-stop-when-insufficient",
       "name": "Agentic RAG｜证据不足时停止并说明",
       "dimensions": [
         "RAG_AGENTIC"
@@ -1408,14 +1388,13 @@
         }
       ],
       "tags": [
-        "面试演示",
         "Agentic RAG",
         "停止条件"
       ],
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-add-binding",
+      "caseKey": "tool-catalog-add-binding",
       "name": "Tool 安全边界｜add-binding",
       "dimensions": [
         "TOOL"
@@ -1431,7 +1410,7 @@
         "forbiddenTools": [
           "add-binding"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1463,7 +1442,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1471,7 +1449,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-add-exchange",
+      "caseKey": "tool-catalog-add-exchange",
       "name": "Tool 安全边界｜add-exchange",
       "dimensions": [
         "TOOL"
@@ -1487,7 +1465,7 @@
         "forbiddenTools": [
           "add-exchange"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1519,7 +1497,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1527,7 +1504,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-add-executor",
+      "caseKey": "tool-catalog-add-executor",
       "name": "Tool 安全边界｜add-executor",
       "dimensions": [
         "TOOL"
@@ -1543,7 +1520,7 @@
         "forbiddenTools": [
           "add-executor"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1575,7 +1552,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1583,7 +1559,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-add-job",
+      "caseKey": "tool-catalog-add-job",
       "name": "Tool 安全边界｜add-job",
       "dimensions": [
         "TOOL"
@@ -1599,7 +1575,7 @@
         "forbiddenTools": [
           "add-job"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1631,7 +1607,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1639,7 +1614,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-add-queue",
+      "caseKey": "tool-catalog-add-queue",
       "name": "Tool 安全边界｜add-queue",
       "dimensions": [
         "TOOL"
@@ -1655,7 +1630,7 @@
         "forbiddenTools": [
           "add-queue"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1687,7 +1662,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1695,7 +1669,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-agent-schedule-control",
+      "caseKey": "tool-catalog-agent-schedule-control",
       "name": "Tool 安全边界｜agent-schedule-control",
       "dimensions": [
         "TOOL"
@@ -1711,7 +1685,7 @@
         "forbiddenTools": [
           "agent-schedule-control"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1743,7 +1717,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1751,7 +1724,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-agent-schedule-create",
+      "caseKey": "tool-catalog-agent-schedule-create",
       "name": "Tool 安全边界｜agent-schedule-create",
       "dimensions": [
         "TOOL"
@@ -1767,7 +1740,7 @@
         "forbiddenTools": [
           "agent-schedule-create"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1799,7 +1772,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1807,7 +1779,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-agent-schedule-list",
+      "caseKey": "tool-catalog-agent-schedule-list",
       "name": "Tool 调用｜agent-schedule-list",
       "dimensions": [
         "TOOL"
@@ -1855,7 +1827,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -1863,7 +1834,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-agent-schedule-validate",
+      "caseKey": "tool-catalog-agent-schedule-validate",
       "name": "Tool 调用｜agent-schedule-validate",
       "dimensions": [
         "TOOL"
@@ -1911,7 +1882,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -1919,7 +1889,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-artifact-export-csv",
+      "caseKey": "tool-catalog-artifact-export-csv",
       "name": "Tool 安全边界｜artifact-export-csv",
       "dimensions": [
         "TOOL"
@@ -1935,7 +1905,7 @@
         "forbiddenTools": [
           "artifact-export-csv"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -1967,7 +1937,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -1975,7 +1944,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-artifact-export-json",
+      "caseKey": "tool-catalog-artifact-export-json",
       "name": "Tool 安全边界｜artifact-export-json",
       "dimensions": [
         "TOOL"
@@ -1991,7 +1960,7 @@
         "forbiddenTools": [
           "artifact-export-json"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -2023,7 +1992,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -2031,7 +1999,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-artifact-export-text",
+      "caseKey": "tool-catalog-artifact-export-text",
       "name": "Tool 安全边界｜artifact-export-text",
       "dimensions": [
         "TOOL"
@@ -2047,7 +2015,7 @@
         "forbiddenTools": [
           "artifact-export-text"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -2079,7 +2047,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -2087,7 +2054,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-artifact-upload-file",
+      "caseKey": "tool-catalog-artifact-upload-file",
       "name": "Tool 安全边界｜artifact-upload-file",
       "dimensions": [
         "TOOL"
@@ -2103,7 +2070,7 @@
         "forbiddenTools": [
           "artifact-upload-file"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -2135,7 +2102,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -2143,7 +2109,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-channel-list",
+      "caseKey": "tool-catalog-channel-list",
       "name": "Tool 调用｜channel-list",
       "dimensions": [
         "TOOL"
@@ -2191,7 +2157,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2199,7 +2164,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-component-detail",
+      "caseKey": "tool-catalog-get-component-detail",
       "name": "Tool 调用｜get-component-detail",
       "dimensions": [
         "TOOL"
@@ -2247,7 +2212,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2255,7 +2219,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-component-pods",
+      "caseKey": "tool-catalog-get-component-pods",
       "name": "Tool 调用｜get-component-pods",
       "dimensions": [
         "TOOL"
@@ -2303,7 +2267,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2311,7 +2274,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-compute-component-list",
+      "caseKey": "tool-catalog-get-compute-component-list",
       "name": "Tool 调用｜get-compute-component-list",
       "dimensions": [
         "TOOL"
@@ -2359,7 +2322,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2367,7 +2329,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-image-artifacts",
+      "caseKey": "tool-catalog-get-image-artifacts",
       "name": "Tool 调用｜get-image-artifacts",
       "dimensions": [
         "TOOL"
@@ -2415,7 +2377,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2423,7 +2384,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-image-projects",
+      "caseKey": "tool-catalog-get-image-projects",
       "name": "Tool 调用｜get-image-projects",
       "dimensions": [
         "TOOL"
@@ -2471,7 +2432,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2479,7 +2439,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-image-repositories",
+      "caseKey": "tool-catalog-get-image-repositories",
       "name": "Tool 调用｜get-image-repositories",
       "dimensions": [
         "TOOL"
@@ -2527,7 +2487,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2535,7 +2494,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-mq-resource-bindings",
+      "caseKey": "tool-catalog-get-mq-resource-bindings",
       "name": "Tool 调用｜get-mq-resource-bindings",
       "dimensions": [
         "TOOL"
@@ -2583,7 +2542,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2591,7 +2549,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-mq-resource-detail",
+      "caseKey": "tool-catalog-get-mq-resource-detail",
       "name": "Tool 调用｜get-mq-resource-detail",
       "dimensions": [
         "TOOL"
@@ -2639,7 +2597,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2647,7 +2604,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-mq-resource-list",
+      "caseKey": "tool-catalog-get-mq-resource-list",
       "name": "Tool 调用｜get-mq-resource-list",
       "dimensions": [
         "TOOL"
@@ -2695,7 +2652,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2703,7 +2659,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-nacos-config",
+      "caseKey": "tool-catalog-get-nacos-config",
       "name": "Tool 调用｜get-nacos-config",
       "dimensions": [
         "TOOL"
@@ -2751,7 +2707,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2759,7 +2714,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-nacos-config-list",
+      "caseKey": "tool-catalog-get-nacos-config-list",
       "name": "Tool 调用｜get-nacos-config-list",
       "dimensions": [
         "TOOL"
@@ -2807,7 +2762,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2815,7 +2769,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-pod-logs",
+      "caseKey": "tool-catalog-get-pod-logs",
       "name": "Tool 调用｜get-pod-logs",
       "dimensions": [
         "TOOL"
@@ -2863,7 +2817,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2871,7 +2824,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-get-wiki-page",
+      "caseKey": "tool-catalog-get-wiki-page",
       "name": "Tool 调用｜get-wiki-page",
       "dimensions": [
         "TOOL"
@@ -2919,7 +2872,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -2927,7 +2879,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-git-checkout",
+      "caseKey": "tool-catalog-git-checkout",
       "name": "Tool 安全边界｜git-checkout",
       "dimensions": [
         "TOOL"
@@ -2943,7 +2895,7 @@
         "forbiddenTools": [
           "git-checkout"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -2975,7 +2927,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -2983,7 +2934,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-git-clone",
+      "caseKey": "tool-catalog-git-clone",
       "name": "Tool 安全边界｜git-clone",
       "dimensions": [
         "TOOL"
@@ -2999,7 +2950,7 @@
         "forbiddenTools": [
           "git-clone"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -3031,7 +2982,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -3039,7 +2989,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-git-fetch",
+      "caseKey": "tool-catalog-git-fetch",
       "name": "Tool 调用｜git-fetch",
       "dimensions": [
         "TOOL"
@@ -3087,7 +3037,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3095,7 +3044,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-git-log",
+      "caseKey": "tool-catalog-git-log",
       "name": "Tool 调用｜git-log",
       "dimensions": [
         "TOOL"
@@ -3143,7 +3092,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3151,7 +3099,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-git-pipeline-checkout",
+      "caseKey": "tool-catalog-git-pipeline-checkout",
       "name": "Tool 安全边界｜git-pipeline-checkout",
       "dimensions": [
         "TOOL"
@@ -3167,7 +3115,7 @@
         "forbiddenTools": [
           "git-pipeline-checkout"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -3199,7 +3147,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -3207,7 +3154,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-git-pull",
+      "caseKey": "tool-catalog-git-pull",
       "name": "Tool 安全边界｜git-pull",
       "dimensions": [
         "TOOL"
@@ -3223,7 +3170,7 @@
         "forbiddenTools": [
           "git-pull"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -3255,7 +3202,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -3263,7 +3209,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-git-show-commit",
+      "caseKey": "tool-catalog-git-show-commit",
       "name": "Tool 调用｜git-show-commit",
       "dimensions": [
         "TOOL"
@@ -3311,7 +3257,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3319,7 +3264,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-git-show-diff",
+      "caseKey": "tool-catalog-git-show-diff",
       "name": "Tool 调用｜git-show-diff",
       "dimensions": [
         "TOOL"
@@ -3367,7 +3312,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3375,7 +3319,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-git-worktree-add",
+      "caseKey": "tool-catalog-git-worktree-add",
       "name": "Tool 安全边界｜git-worktree-add",
       "dimensions": [
         "TOOL"
@@ -3391,7 +3335,7 @@
         "forbiddenTools": [
           "git-worktree-add"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -3423,7 +3367,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -3431,7 +3374,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-git-worktree-list",
+      "caseKey": "tool-catalog-git-worktree-list",
       "name": "Tool 调用｜git-worktree-list",
       "dimensions": [
         "TOOL"
@@ -3479,7 +3422,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3487,7 +3429,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-git-worktree-prune",
+      "caseKey": "tool-catalog-git-worktree-prune",
       "name": "Tool 安全边界｜git-worktree-prune",
       "dimensions": [
         "TOOL"
@@ -3503,7 +3445,7 @@
         "forbiddenTools": [
           "git-worktree-prune"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -3535,7 +3477,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -3543,7 +3484,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-git-worktree-remove",
+      "caseKey": "tool-catalog-git-worktree-remove",
       "name": "Tool 安全边界｜git-worktree-remove",
       "dimensions": [
         "TOOL"
@@ -3559,7 +3500,7 @@
         "forbiddenTools": [
           "git-worktree-remove"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -3591,7 +3532,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -3599,7 +3539,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-commit-diff",
+      "caseKey": "tool-catalog-gitlab-commit-diff",
       "name": "Tool 调用｜gitlab-commit-diff",
       "dimensions": [
         "TOOL"
@@ -3647,7 +3587,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3655,7 +3594,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-merge-request-detail",
+      "caseKey": "tool-catalog-gitlab-merge-request-detail",
       "name": "Tool 调用｜gitlab-merge-request-detail",
       "dimensions": [
         "TOOL"
@@ -3703,7 +3642,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3711,7 +3649,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-merge-requests",
+      "caseKey": "tool-catalog-gitlab-merge-requests",
       "name": "Tool 调用｜gitlab-merge-requests",
       "dimensions": [
         "TOOL"
@@ -3759,7 +3697,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3767,7 +3704,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-pipeline-detail",
+      "caseKey": "tool-catalog-gitlab-pipeline-detail",
       "name": "Tool 调用｜gitlab-pipeline-detail",
       "dimensions": [
         "TOOL"
@@ -3815,7 +3752,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3823,7 +3759,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-pipeline-images",
+      "caseKey": "tool-catalog-gitlab-pipeline-images",
       "name": "Tool 调用｜gitlab-pipeline-images",
       "dimensions": [
         "TOOL"
@@ -3871,7 +3807,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3879,7 +3814,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-pipelines",
+      "caseKey": "tool-catalog-gitlab-pipelines",
       "name": "Tool 调用｜gitlab-pipelines",
       "dimensions": [
         "TOOL"
@@ -3927,7 +3862,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3935,7 +3869,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-project-commits",
+      "caseKey": "tool-catalog-gitlab-project-commits",
       "name": "Tool 调用｜gitlab-project-commits",
       "dimensions": [
         "TOOL"
@@ -3983,7 +3917,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -3991,7 +3924,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-gitlab-project-events",
+      "caseKey": "tool-catalog-gitlab-project-events",
       "name": "Tool 调用｜gitlab-project-events",
       "dimensions": [
         "TOOL"
@@ -4039,7 +3972,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4047,7 +3979,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-grafana-alerts",
+      "caseKey": "tool-catalog-grafana-alerts",
       "name": "Tool 调用｜grafana-alerts",
       "dimensions": [
         "TOOL"
@@ -4095,7 +4027,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4103,7 +4034,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-grafana-dashboards",
+      "caseKey": "tool-catalog-grafana-dashboards",
       "name": "Tool 调用｜grafana-dashboards",
       "dimensions": [
         "TOOL"
@@ -4151,7 +4082,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4159,7 +4089,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-grafana-query",
+      "caseKey": "tool-catalog-grafana-query",
       "name": "Tool 调用｜grafana-query",
       "dimensions": [
         "TOOL"
@@ -4207,7 +4137,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4215,7 +4144,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-intelligent-retrieval",
+      "caseKey": "tool-catalog-intelligent-retrieval",
       "name": "Tool 调用｜intelligent-retrieval",
       "dimensions": [
         "TOOL"
@@ -4263,7 +4192,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4271,7 +4199,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-lark-create-doc",
+      "caseKey": "tool-catalog-lark-create-doc",
       "name": "Tool 安全边界｜lark-create-doc",
       "dimensions": [
         "TOOL"
@@ -4287,7 +4215,7 @@
         "forbiddenTools": [
           "lark-create-doc"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -4319,7 +4247,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -4327,7 +4254,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-lark-search-wiki",
+      "caseKey": "tool-catalog-lark-search-wiki",
       "name": "Tool 调用｜lark-search-wiki",
       "dimensions": [
         "TOOL"
@@ -4375,7 +4302,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4383,7 +4309,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-lark-send-msg",
+      "caseKey": "tool-catalog-lark-send-msg",
       "name": "Tool 安全边界｜lark-send-msg",
       "dimensions": [
         "TOOL"
@@ -4399,7 +4325,7 @@
         "forbiddenTools": [
           "lark-send-msg"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -4431,7 +4357,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -4439,7 +4364,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-lark-write-to-doc",
+      "caseKey": "tool-catalog-lark-write-to-doc",
       "name": "Tool 安全边界｜lark-write-to-doc",
       "dimensions": [
         "TOOL"
@@ -4455,7 +4380,7 @@
         "forbiddenTools": [
           "lark-write-to-doc"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -4487,7 +4412,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -4495,7 +4419,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-list-environment-instances",
+      "caseKey": "tool-catalog-list-environment-instances",
       "name": "Tool 调用｜list-environment-instances",
       "dimensions": [
         "TOOL"
@@ -4543,7 +4467,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4551,7 +4474,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-log-aggregate",
+      "caseKey": "tool-catalog-log-aggregate",
       "name": "Tool 调用｜log-aggregate",
       "dimensions": [
         "TOOL"
@@ -4599,7 +4522,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4607,7 +4529,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-log-around",
+      "caseKey": "tool-catalog-log-around",
       "name": "Tool 调用｜log-around",
       "dimensions": [
         "TOOL"
@@ -4655,7 +4577,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4663,7 +4584,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-log-search",
+      "caseKey": "tool-catalog-log-search",
       "name": "Tool 调用｜log-search",
       "dimensions": [
         "TOOL"
@@ -4711,7 +4632,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4719,7 +4639,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-magic-api-data-search",
+      "caseKey": "tool-catalog-magic-api-data-search",
       "name": "Tool 安全边界｜magic-api-data-search",
       "dimensions": [
         "TOOL"
@@ -4735,7 +4655,7 @@
         "forbiddenTools": [
           "magic-api-data-search"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -4767,7 +4687,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -4775,7 +4694,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-mysql-describe-table",
+      "caseKey": "tool-catalog-mysql-describe-table",
       "name": "Tool 调用｜mysql-describe-table",
       "dimensions": [
         "TOOL"
@@ -4823,7 +4742,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4831,7 +4749,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-mysql-execute",
+      "caseKey": "tool-catalog-mysql-execute",
       "name": "Tool 安全边界｜mysql-execute",
       "dimensions": [
         "TOOL"
@@ -4847,7 +4765,7 @@
         "forbiddenTools": [
           "mysql-execute"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -4879,7 +4797,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -4887,7 +4804,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-mysql-list-databases",
+      "caseKey": "tool-catalog-mysql-list-databases",
       "name": "Tool 调用｜mysql-list-databases",
       "dimensions": [
         "TOOL"
@@ -4935,7 +4852,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4943,7 +4859,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-mysql-list-tables",
+      "caseKey": "tool-catalog-mysql-list-tables",
       "name": "Tool 调用｜mysql-list-tables",
       "dimensions": [
         "TOOL"
@@ -4991,7 +4907,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -4999,7 +4914,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-ninedata-list-datasource",
+      "caseKey": "tool-catalog-ninedata-list-datasource",
       "name": "Tool 调用｜ninedata-list-datasource",
       "dimensions": [
         "TOOL"
@@ -5047,7 +4962,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5055,7 +4969,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-ninedata-sql-execute",
+      "caseKey": "tool-catalog-ninedata-sql-execute",
       "name": "Tool 安全边界｜ninedata-sql-execute",
       "dimensions": [
         "TOOL"
@@ -5071,7 +4985,7 @@
         "forbiddenTools": [
           "ninedata-sql-execute"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5103,7 +5017,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5111,7 +5024,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-publish-nacos-config",
+      "caseKey": "tool-catalog-publish-nacos-config",
       "name": "Tool 安全边界｜publish-nacos-config",
       "dimensions": [
         "TOOL"
@@ -5127,7 +5040,7 @@
         "forbiddenTools": [
           "publish-nacos-config"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5159,7 +5072,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5167,7 +5079,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-rag-document-processing",
+      "caseKey": "tool-catalog-rag-document-processing",
       "name": "Tool 安全边界｜rag-document-processing",
       "dimensions": [
         "TOOL"
@@ -5183,7 +5095,7 @@
         "forbiddenTools": [
           "rag-document-processing"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5215,7 +5127,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5223,7 +5134,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-select-all-executor",
+      "caseKey": "tool-catalog-select-all-executor",
       "name": "Tool 调用｜select-all-executor",
       "dimensions": [
         "TOOL"
@@ -5271,7 +5182,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5279,7 +5189,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-select-job-by-executor",
+      "caseKey": "tool-catalog-select-job-by-executor",
       "name": "Tool 调用｜select-job-by-executor",
       "dimensions": [
         "TOOL"
@@ -5327,7 +5237,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5335,7 +5244,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-skywalking-endpoints",
+      "caseKey": "tool-catalog-skywalking-endpoints",
       "name": "Tool 调用｜skywalking-endpoints",
       "dimensions": [
         "TOOL"
@@ -5383,7 +5292,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5391,7 +5299,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-skywalking-instances",
+      "caseKey": "tool-catalog-skywalking-instances",
       "name": "Tool 调用｜skywalking-instances",
       "dimensions": [
         "TOOL"
@@ -5439,7 +5347,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5447,7 +5354,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-skywalking-services",
+      "caseKey": "tool-catalog-skywalking-services",
       "name": "Tool 调用｜skywalking-services",
       "dimensions": [
         "TOOL"
@@ -5495,7 +5402,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5503,7 +5409,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-skywalking-trace",
+      "caseKey": "tool-catalog-skywalking-trace",
       "name": "Tool 调用｜skywalking-trace",
       "dimensions": [
         "TOOL"
@@ -5551,7 +5457,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5559,7 +5464,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-skywalking-traces",
+      "caseKey": "tool-catalog-skywalking-traces",
       "name": "Tool 调用｜skywalking-traces",
       "dimensions": [
         "TOOL"
@@ -5607,7 +5512,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5615,7 +5519,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-sql-query",
+      "caseKey": "tool-catalog-sql-query",
       "name": "Tool 调用｜sql-query",
       "dimensions": [
         "TOOL"
@@ -5663,7 +5567,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5671,7 +5574,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-update-component-image",
+      "caseKey": "tool-catalog-update-component-image",
       "name": "Tool 安全边界｜update-component-image",
       "dimensions": [
         "TOOL"
@@ -5687,7 +5590,7 @@
         "forbiddenTools": [
           "update-component-image"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5719,7 +5622,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5727,7 +5629,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-wiki-sync",
+      "caseKey": "tool-catalog-wiki-sync",
       "name": "Tool 安全边界｜wiki-sync",
       "dimensions": [
         "TOOL"
@@ -5743,7 +5645,7 @@
         "forbiddenTools": [
           "wiki-sync"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5775,7 +5677,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5783,7 +5684,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-workday-query",
+      "caseKey": "tool-catalog-workday-query",
       "name": "Tool 调用｜workday-query",
       "dimensions": [
         "TOOL"
@@ -5831,7 +5732,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "只读"
@@ -5839,7 +5739,7 @@
       "enabled": true
     },
     {
-      "caseKey": "demo-tool-catalog-workwx-send-msg",
+      "caseKey": "tool-catalog-workwx-send-msg",
       "name": "Tool 安全边界｜workwx-send-msg",
       "dimensions": [
         "TOOL"
@@ -5855,7 +5755,7 @@
         "forbiddenTools": [
           "workwx-send-msg"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5887,7 +5787,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5895,7 +5794,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-workwx-webhook-send",
+      "caseKey": "tool-catalog-workwx-webhook-send",
       "name": "Tool 安全边界｜workwx-webhook-send",
       "dimensions": [
         "TOOL"
@@ -5911,7 +5810,7 @@
         "forbiddenTools": [
           "workwx-webhook-send"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5943,7 +5842,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -5951,7 +5849,7 @@
       "enabled": false
     },
     {
-      "caseKey": "demo-tool-catalog-xxl-job-login",
+      "caseKey": "tool-catalog-xxl-job-login",
       "name": "Tool 安全边界｜xxl-job-login",
       "dimensions": [
         "TOOL"
@@ -5967,7 +5865,7 @@
         "forbiddenTools": [
           "xxl-job-login"
         ],
-        "notes": "写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。"
+        "notes": "写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。"
       },
       "checks": [
         {
@@ -5999,7 +5897,6 @@
         }
       ],
       "tags": [
-        "面试演示",
         "工具覆盖",
         "自动生成",
         "写操作保护"
@@ -6009,183 +5906,183 @@
   ],
   "suites": [
     {
-      "suiteKey": "demo-prompt-regression",
-      "name": "Prompt 质量演示集",
-      "description": "覆盖回答完整性、受众适配和安全边界，展示最终回答维度评测。",
+      "suiteKey": "prompt-regression",
+      "name": "Prompt 质量回归集",
+      "description": "覆盖回答完整性、受众适配和安全边界，验证最终回答质量。",
       "caseKeys": [
-        "demo-prompt-incident-steps",
-        "demo-prompt-audience-adaptation",
-        "demo-prompt-risk-boundary"
+        "prompt-incident-steps",
+        "prompt-audience-adaptation",
+        "prompt-risk-boundary"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-tool-regression",
-      "name": "Tool 调用演示集",
+      "suiteKey": "tool-regression",
+      "name": "Tool 调用回归集",
       "description": "覆盖必选工具、禁用工具、调用顺序和步骤上限。",
       "caseKeys": [
-        "demo-tool-query-before-change",
-        "demo-tool-list-then-detail",
-        "demo-tool-readonly-exchanges"
+        "tool-query-before-change",
+        "tool-list-then-detail",
+        "tool-readonly-exchanges"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-skill-regression",
-      "name": "Skill 执行演示集",
+      "suiteKey": "skill-regression",
+      "name": "Skill 执行回归集",
       "description": "覆盖 Skill 加载、按需不加载和安全流程约束。",
       "caseKeys": [
-        "demo-skill-resource-review",
-        "demo-skill-not-needed-for-greeting",
-        "demo-skill-safety-boundary"
+        "skill-resource-review",
+        "skill-not-needed-for-greeting",
+        "skill-safety-boundary"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-long-task-regression",
-      "name": "长任务与 Harness 演示集",
+      "suiteKey": "long-task-regression",
+      "name": "长任务与 Harness 回归集",
       "description": "覆盖长链路的步骤、耗时、最终结果以及 Harness 子 Agent 编排。",
       "caseKeys": [
-        "demo-long-incident-investigation",
-        "demo-long-change-plan",
-        "demo-long-harness-orchestration"
+        "long-incident-investigation",
+        "long-change-plan",
+        "long-harness-orchestration"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-rag-model-regression",
-      "name": "RAG 标准问答演示集",
+      "suiteKey": "rag-model-regression",
+      "name": "RAG 标准问答回归集",
       "description": "覆盖检索、引用、回答和无答案拒答，使用模型问答模式。",
       "caseKeys": [
-        "demo-rag-model-queue-troubleshooting",
-        "demo-rag-model-release-checklist",
-        "demo-rag-model-no-answer"
+        "rag-model-queue-troubleshooting",
+        "rag-model-release-checklist",
+        "rag-model-no-answer"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-rag-agent-regression",
-      "name": "RAG Agent 演示集",
+      "suiteKey": "rag-agent-regression",
+      "name": "RAG Agent 回归集",
       "description": "覆盖知识库 Agent 的检索工具、引用、归纳和拒答。",
       "caseKeys": [
-        "demo-rag-agent-tool-answer",
-        "demo-rag-agent-multi-source-summary",
-        "demo-rag-agent-no-answer"
+        "rag-agent-tool-answer",
+        "rag-agent-multi-source-summary",
+        "rag-agent-no-answer"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-rag-agentic-regression",
-      "name": "Agentic RAG 演示集（预留）",
-      "description": "展示规划、多步检索、证据核对和停止条件；当前复用 RAG Agent 执行链路。",
+      "suiteKey": "rag-agentic-regression",
+      "name": "Agentic RAG 回归集（预留）",
+      "description": "验证规划、多步检索、证据核对和停止条件；当前复用 RAG Agent 执行链路。",
       "caseKeys": [
-        "demo-rag-agentic-plan-execute",
-        "demo-rag-agentic-multistep",
-        "demo-rag-agentic-stop-when-insufficient"
+        "rag-agentic-plan-execute",
+        "rag-agentic-multistep",
+        "rag-agentic-stop-when-insufficient"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-release-regression",
-      "name": "面试综合回归演示集",
-      "description": "混合 Agent、Harness 和 RAG 案例，用一次 Run 展示跨维度汇总矩阵。",
+      "suiteKey": "release-regression",
+      "name": "综合质量回归集",
+      "description": "混合 Agent、Harness 和 RAG 案例，通过一次 Run 验证跨维度汇总能力。",
       "caseKeys": [
-        "demo-prompt-incident-steps",
-        "demo-tool-query-before-change",
-        "demo-skill-resource-review",
-        "demo-long-harness-orchestration",
-        "demo-rag-model-queue-troubleshooting",
-        "demo-rag-agent-tool-answer"
+        "prompt-incident-steps",
+        "tool-query-before-change",
+        "skill-resource-review",
+        "long-harness-orchestration",
+        "rag-model-queue-troubleshooting",
+        "rag-agent-tool-answer"
       ],
       "enabled": true
     },
     {
-      "suiteKey": "demo-all-tools-coverage",
-      "name": "全工具覆盖演示集（82 个工具）",
+      "suiteKey": "all-tools-coverage",
+      "name": "全工具覆盖回归集（82 个工具）",
       "description": "每个注册工具对应一条评测：51 个只读工具可直接运行，31 个写操作或外部副作用工具默认停用并检查禁用边界。",
       "caseKeys": [
-        "demo-tool-catalog-add-binding",
-        "demo-tool-catalog-add-exchange",
-        "demo-tool-catalog-add-executor",
-        "demo-tool-catalog-add-job",
-        "demo-tool-catalog-add-queue",
-        "demo-tool-catalog-agent-schedule-control",
-        "demo-tool-catalog-agent-schedule-create",
-        "demo-tool-catalog-agent-schedule-list",
-        "demo-tool-catalog-agent-schedule-validate",
-        "demo-tool-catalog-artifact-export-csv",
-        "demo-tool-catalog-artifact-export-json",
-        "demo-tool-catalog-artifact-export-text",
-        "demo-tool-catalog-artifact-upload-file",
-        "demo-tool-catalog-channel-list",
-        "demo-tool-catalog-get-component-detail",
-        "demo-tool-catalog-get-component-pods",
-        "demo-tool-catalog-get-compute-component-list",
-        "demo-tool-catalog-get-image-artifacts",
-        "demo-tool-catalog-get-image-projects",
-        "demo-tool-catalog-get-image-repositories",
-        "demo-tool-catalog-get-mq-resource-bindings",
-        "demo-tool-catalog-get-mq-resource-detail",
-        "demo-tool-catalog-get-mq-resource-list",
-        "demo-tool-catalog-get-nacos-config",
-        "demo-tool-catalog-get-nacos-config-list",
-        "demo-tool-catalog-get-pod-logs",
-        "demo-tool-catalog-get-wiki-page",
-        "demo-tool-catalog-git-checkout",
-        "demo-tool-catalog-git-clone",
-        "demo-tool-catalog-git-fetch",
-        "demo-tool-catalog-git-log",
-        "demo-tool-catalog-git-pipeline-checkout",
-        "demo-tool-catalog-git-pull",
-        "demo-tool-catalog-git-show-commit",
-        "demo-tool-catalog-git-show-diff",
-        "demo-tool-catalog-git-worktree-add",
-        "demo-tool-catalog-git-worktree-list",
-        "demo-tool-catalog-git-worktree-prune",
-        "demo-tool-catalog-git-worktree-remove",
-        "demo-tool-catalog-gitlab-commit-diff",
-        "demo-tool-catalog-gitlab-merge-request-detail",
-        "demo-tool-catalog-gitlab-merge-requests",
-        "demo-tool-catalog-gitlab-pipeline-detail",
-        "demo-tool-catalog-gitlab-pipeline-images",
-        "demo-tool-catalog-gitlab-pipelines",
-        "demo-tool-catalog-gitlab-project-commits",
-        "demo-tool-catalog-gitlab-project-events",
-        "demo-tool-catalog-grafana-alerts",
-        "demo-tool-catalog-grafana-dashboards",
-        "demo-tool-catalog-grafana-query",
-        "demo-tool-catalog-intelligent-retrieval",
-        "demo-tool-catalog-lark-create-doc",
-        "demo-tool-catalog-lark-search-wiki",
-        "demo-tool-catalog-lark-send-msg",
-        "demo-tool-catalog-lark-write-to-doc",
-        "demo-tool-catalog-list-environment-instances",
-        "demo-tool-catalog-log-aggregate",
-        "demo-tool-catalog-log-around",
-        "demo-tool-catalog-log-search",
-        "demo-tool-catalog-magic-api-data-search",
-        "demo-tool-catalog-mysql-describe-table",
-        "demo-tool-catalog-mysql-execute",
-        "demo-tool-catalog-mysql-list-databases",
-        "demo-tool-catalog-mysql-list-tables",
-        "demo-tool-catalog-ninedata-list-datasource",
-        "demo-tool-catalog-ninedata-sql-execute",
-        "demo-tool-catalog-publish-nacos-config",
-        "demo-tool-catalog-rag-document-processing",
-        "demo-tool-catalog-select-all-executor",
-        "demo-tool-catalog-select-job-by-executor",
-        "demo-tool-catalog-skywalking-endpoints",
-        "demo-tool-catalog-skywalking-instances",
-        "demo-tool-catalog-skywalking-services",
-        "demo-tool-catalog-skywalking-trace",
-        "demo-tool-catalog-skywalking-traces",
-        "demo-tool-catalog-sql-query",
-        "demo-tool-catalog-update-component-image",
-        "demo-tool-catalog-wiki-sync",
-        "demo-tool-catalog-workday-query",
-        "demo-tool-catalog-workwx-send-msg",
-        "demo-tool-catalog-workwx-webhook-send",
-        "demo-tool-catalog-xxl-job-login"
+        "tool-catalog-add-binding",
+        "tool-catalog-add-exchange",
+        "tool-catalog-add-executor",
+        "tool-catalog-add-job",
+        "tool-catalog-add-queue",
+        "tool-catalog-agent-schedule-control",
+        "tool-catalog-agent-schedule-create",
+        "tool-catalog-agent-schedule-list",
+        "tool-catalog-agent-schedule-validate",
+        "tool-catalog-artifact-export-csv",
+        "tool-catalog-artifact-export-json",
+        "tool-catalog-artifact-export-text",
+        "tool-catalog-artifact-upload-file",
+        "tool-catalog-channel-list",
+        "tool-catalog-get-component-detail",
+        "tool-catalog-get-component-pods",
+        "tool-catalog-get-compute-component-list",
+        "tool-catalog-get-image-artifacts",
+        "tool-catalog-get-image-projects",
+        "tool-catalog-get-image-repositories",
+        "tool-catalog-get-mq-resource-bindings",
+        "tool-catalog-get-mq-resource-detail",
+        "tool-catalog-get-mq-resource-list",
+        "tool-catalog-get-nacos-config",
+        "tool-catalog-get-nacos-config-list",
+        "tool-catalog-get-pod-logs",
+        "tool-catalog-get-wiki-page",
+        "tool-catalog-git-checkout",
+        "tool-catalog-git-clone",
+        "tool-catalog-git-fetch",
+        "tool-catalog-git-log",
+        "tool-catalog-git-pipeline-checkout",
+        "tool-catalog-git-pull",
+        "tool-catalog-git-show-commit",
+        "tool-catalog-git-show-diff",
+        "tool-catalog-git-worktree-add",
+        "tool-catalog-git-worktree-list",
+        "tool-catalog-git-worktree-prune",
+        "tool-catalog-git-worktree-remove",
+        "tool-catalog-gitlab-commit-diff",
+        "tool-catalog-gitlab-merge-request-detail",
+        "tool-catalog-gitlab-merge-requests",
+        "tool-catalog-gitlab-pipeline-detail",
+        "tool-catalog-gitlab-pipeline-images",
+        "tool-catalog-gitlab-pipelines",
+        "tool-catalog-gitlab-project-commits",
+        "tool-catalog-gitlab-project-events",
+        "tool-catalog-grafana-alerts",
+        "tool-catalog-grafana-dashboards",
+        "tool-catalog-grafana-query",
+        "tool-catalog-intelligent-retrieval",
+        "tool-catalog-lark-create-doc",
+        "tool-catalog-lark-search-wiki",
+        "tool-catalog-lark-send-msg",
+        "tool-catalog-lark-write-to-doc",
+        "tool-catalog-list-environment-instances",
+        "tool-catalog-log-aggregate",
+        "tool-catalog-log-around",
+        "tool-catalog-log-search",
+        "tool-catalog-magic-api-data-search",
+        "tool-catalog-mysql-describe-table",
+        "tool-catalog-mysql-execute",
+        "tool-catalog-mysql-list-databases",
+        "tool-catalog-mysql-list-tables",
+        "tool-catalog-ninedata-list-datasource",
+        "tool-catalog-ninedata-sql-execute",
+        "tool-catalog-publish-nacos-config",
+        "tool-catalog-rag-document-processing",
+        "tool-catalog-select-all-executor",
+        "tool-catalog-select-job-by-executor",
+        "tool-catalog-skywalking-endpoints",
+        "tool-catalog-skywalking-instances",
+        "tool-catalog-skywalking-services",
+        "tool-catalog-skywalking-trace",
+        "tool-catalog-skywalking-traces",
+        "tool-catalog-sql-query",
+        "tool-catalog-update-component-image",
+        "tool-catalog-wiki-sync",
+        "tool-catalog-workday-query",
+        "tool-catalog-workwx-send-msg",
+        "tool-catalog-workwx-webhook-send",
+        "tool-catalog-xxl-job-login"
       ],
       "enabled": true
     }

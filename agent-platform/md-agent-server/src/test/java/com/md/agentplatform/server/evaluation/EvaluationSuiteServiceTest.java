@@ -214,8 +214,8 @@ class EvaluationSuiteServiceTest {
 
         var outcome = service.importFromPackage(
                 new EvaluationRequests.SuiteImport(
-                        "demo-prompt",
-                        "Prompt 演示集",
+                        "prompt-regression",
+                        "Prompt 回归集",
                         "按 caseKey 关联案例",
                         List.of("prompt-1", "prompt-2"),
                         true),
@@ -255,7 +255,7 @@ class EvaluationSuiteServiceTest {
         item.setPrimaryDimension("PROMPT");
         item.setDimensions(List.of("PROMPT"));
         item.setInput(new LinkedHashMap<>(Map.of("message", caseId)));
-        item.setTarget(new LinkedHashMap<>(Map.of("type", "AGENT", "agentId", "demo")));
+        item.setTarget(new LinkedHashMap<>(Map.of("type", "AGENT", "agentId", "ops_assistant")));
         item.setExpected(new LinkedHashMap<>(Map.of("answerContains", List.of("ok"))));
         item.setChecks(List.of());
         item.setTags(List.of());

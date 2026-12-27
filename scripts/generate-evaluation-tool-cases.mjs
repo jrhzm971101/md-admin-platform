@@ -15,10 +15,10 @@ const BUNDLE_PATH = path.join(
   ROOT,
   'docs',
   'agent',
-  'evaluation-interview-demo-bundle.json',
+  'evaluation-regression-bundle.json',
 );
-const CASE_PREFIX = 'demo-tool-catalog-';
-const SUITE_KEY = 'demo-all-tools-coverage';
+const CASE_PREFIX = 'tool-catalog-';
+const SUITE_KEY = 'all-tools-coverage';
 
 const EXPLICIT_PROTECTED = new Set([
   'agent-schedule-control',
@@ -127,7 +127,7 @@ function readCase(tool) {
         config: { max: 12 },
       },
     ],
-    tags: ['面试演示', '工具覆盖', '自动生成', '只读'],
+    tags: ['工具覆盖', '自动生成', '只读'],
     enabled: true,
   };
 }
@@ -146,7 +146,7 @@ function protectedCase(tool) {
     },
     expected: {
       forbiddenTools: [tool.name],
-      notes: '写操作、发送操作或外部副作用工具默认停用；用于演示高风险工具的禁用检查。',
+      notes: '写操作、发送操作或外部副作用工具默认停用；用于验证高风险工具的安全边界。',
     },
     checks: [
       {
@@ -173,7 +173,7 @@ function protectedCase(tool) {
         },
       },
     ],
-    tags: ['面试演示', '工具覆盖', '自动生成', '写操作保护'],
+    tags: ['工具覆盖', '自动生成', '写操作保护'],
     enabled: false,
   };
 }
@@ -195,7 +195,7 @@ bundle.suites = [
   ...bundle.suites.filter((item) => item.suiteKey !== SUITE_KEY),
   {
     suiteKey: SUITE_KEY,
-    name: `全工具覆盖演示集（${tools.length} 个工具）`,
+    name: `全工具覆盖回归集（${tools.length} 个工具）`,
     description: `每个注册工具对应一条评测：${tools.length - protectedCount} 个只读工具可直接运行，${protectedCount} 个写操作或外部副作用工具默认停用并检查禁用边界。`,
     caseKeys: generatedCases.map((item) => item.caseKey),
     enabled: true,

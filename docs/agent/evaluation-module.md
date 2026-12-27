@@ -91,14 +91,14 @@ Case 的评测维度支持多选，不再区分主维度和关联维度。每条
 - 一键运行使用各案例自身的执行目标；临时多选批量运行仍通过 Run 接口提交
   `caseIds`，并可配置 Run 级目标覆盖、LLM 判官和基线。
 
-## 评测包导入与面试演示数据
+## 评测包导入与回归数据
 
 评测页“评测集”页签提供“导入评测包”，上传一个 Excel 文件即可同时创建或更新
 案例与评测集。页面只接受 `.xlsx`。导入以 `caseKey` / `suiteKey` 为稳定键，
 重复导入会更新已有内容，不会产生重复数据。评测集通过 `caseKeys` 引用同一
 文件中的案例，后端自动映射为本次导入后的真实 `caseId`。
 
-Excel 模板（包含完整演示数据）：
+Excel 模板（包含完整回归数据）：
 
 ```text
 前端 public/templates/evaluation-import-template.xlsx
@@ -113,7 +113,7 @@ Excel 只保留 3 个 Sheet：
 
 模板当前包含 103 条案例、9 个评测集：
 
-- Prompt、Tool、Skill、长任务、RAG 标准问答、RAG Agent、Agentic RAG 各一个维度演示集；
+- Prompt、Tool、Skill、长任务、RAG 标准问答、RAG Agent、Agentic RAG 各一个维度回归集；
 - 一个混合 Agent / Harness / RAG 的综合回归集；
 - 一个按源码 `@Tool` 注册表生成的全工具覆盖集，共 82 个工具案例。
 
@@ -130,7 +130,7 @@ Excel 只保留 3 个 Sheet：
 JSON 源文件保留用于生成和版本对比：
 
 ```text
-docs/agent/evaluation-interview-demo-bundle.json
+docs/agent/evaluation-regression-bundle.json
 ```
 
 工具覆盖案例由源码自动生成，可在工具增删后重新运行：

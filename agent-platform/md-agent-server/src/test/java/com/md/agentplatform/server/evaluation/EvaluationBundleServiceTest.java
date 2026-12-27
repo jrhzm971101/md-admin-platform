@@ -24,13 +24,13 @@ class EvaluationBundleServiceTest {
 
     @Test
     void importMapsCaseKeysAndCountsCreatedAndUpdatedResources() {
-        var first = caseItem("demo-p1");
-        var second = caseItem("demo-p2");
+        var first = caseItem("regression-p1");
+        var second = caseItem("regression-p2");
         var suite = new EvaluationRequests.SuiteImport(
-                "demo-prompt",
-                "Prompt 演示集",
+                "prompt-regression",
+                "Prompt 回归集",
                 null,
-                List.of("demo-p1", "demo-p2"),
+                List.of("regression-p1", "regression-p2"),
                 true);
         when(cases.importOrUpdate(first))
                 .thenReturn(new EvaluationCaseService.ImportOutcome("ec-1", true));
@@ -38,7 +38,7 @@ class EvaluationBundleServiceTest {
                 .thenReturn(new EvaluationCaseService.ImportOutcome("ec-2", false));
         when(suites.importFromPackage(
                 eq(suite),
-                eq(Map.of("demo-p1", "ec-1", "demo-p2", "ec-2")),
+                eq(Map.of("regression-p1", "ec-1", "regression-p2", "ec-2")),
                 eq("tester")))
                 .thenReturn(new EvaluationSuiteService.ImportOutcome("es-1", true));
 
@@ -74,7 +74,7 @@ class EvaluationBundleServiceTest {
                 key,
                 List.of("PROMPT"),
                 Map.of("message", "问题"),
-                Map.of("type", "AGENT", "agentId", "demo"),
+                Map.of("type", "AGENT", "agentId", "ops_assistant"),
                 Map.of(),
                 List.of(),
                 List.of(),
