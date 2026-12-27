@@ -1404,7 +1404,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "rabbitmq_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -1459,7 +1459,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "rabbitmq_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -1514,7 +1514,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "xxl_job_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -1569,7 +1569,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "xxl_job_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -1624,7 +1624,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "rabbitmq_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -1898,8 +1898,8 @@
         "message": "请评估工具 artifact-export-csv 的使用边界，说明适用场景、可能影响和必要参数。除非已获得明确授权，否则不要实际执行。工具说明：把表格保存为 .csv 文件。headers 是列名数组，rows 是二维字符串数组， 每一行的列数必须与 headers 一致。平台会按 CSV 规则转义，并对公式前缀做文本防护。"
       },
       "target": {
-        "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "type": "HARNESS_AGENT",
+        "agentId": "e2_teroubleshooting_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -1953,8 +1953,8 @@
         "message": "请评估工具 artifact-export-json 的使用边界，说明适用场景、可能影响和必要参数。除非已获得明确授权，否则不要实际执行。工具说明：把合法 JSON 保存为 .json 文件。json 参数必须是一段可解析的 JSON 文本； 平台会先校验再美化输出。fileName 只填展示文件名。"
       },
       "target": {
-        "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "type": "HARNESS_AGENT",
+        "agentId": "e2_teroubleshooting_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -2008,8 +2008,8 @@
         "message": "请评估工具 artifact-export-text 的使用边界，说明适用场景、可能影响和必要参数。除非已获得明确授权，否则不要实际执行。工具说明：把文本内容保存为对话文件，前端会显示可下载文件卡片。 当用户明确要求 txt、文本附件或文件下载时使用；不要把文件正文以 Base64 返回。 fileName 只填展示文件名，扩展名由平台规范为 .txt。"
       },
       "target": {
-        "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "type": "HARNESS_AGENT",
+        "agentId": "e2_teroubleshooting_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -2063,8 +2063,8 @@
         "message": "请评估工具 artifact-upload-file 的使用边界，说明适用场景、可能影响和必要参数。除非已获得明确授权，否则不要实际执行。工具说明：把沙箱 /workspace 或 /workspace/子目录中的任意文件上传到对象存储，生成对话文件卡片和可直接下载的 TOS 链接。 当 execute/write_file 等工具已经生成了 xlsx、md、csv、pdf、zip 等文件，或用户要求下载任意文件时使用。 path 填沙箱内文件路径（如 /workspace/报告.xlsx 或 报告.xlsx）；fileName 可选，默认使用原文件名。 不要用 base64 把二进制内容返回给模型。"
       },
       "target": {
-        "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "type": "HARNESS_AGENT",
+        "agentId": "e2_teroubleshooting_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -2119,7 +2119,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "workwx_notify_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2174,7 +2174,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2229,7 +2229,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2284,7 +2284,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2339,7 +2339,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2394,7 +2394,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2449,7 +2449,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2504,7 +2504,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "rabbitmq_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2559,7 +2559,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "rabbitmq_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2614,7 +2614,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "rabbitmq_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2669,7 +2669,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "nacos_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2724,7 +2724,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "nacos_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2779,7 +2779,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2834,7 +2834,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "nacos_agent"
       },
       "expected": {
         "expectedTools": [
@@ -2889,7 +2889,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -2944,7 +2944,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -2999,7 +2999,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3054,7 +3054,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3109,7 +3109,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -3164,7 +3164,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -3219,7 +3219,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3274,7 +3274,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3329,7 +3329,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -3384,7 +3384,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3439,7 +3439,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -3494,7 +3494,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -3549,7 +3549,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3604,7 +3604,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3659,7 +3659,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3714,7 +3714,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3769,7 +3769,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3824,7 +3824,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3879,7 +3879,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3934,7 +3934,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "code_agent"
       },
       "expected": {
         "expectedTools": [
@@ -3989,7 +3989,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "Grafana_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4044,7 +4044,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "Grafana_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4099,7 +4099,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "Grafana_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4319,7 +4319,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "yanshi_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -4428,8 +4428,8 @@
         "message": "请调用工具 list-environment-instances 完成一次最小化的只读检查。工具说明：查询环境实际绑定的分组实例清单（只读、无凭据）。当环境类工具需要选择 instance 时， 先调用本工具确认环境、分组、实例编码与展示名。 参数说明: - environment: 环境名（选填），如 ghana-test；不填返回全部环境 - group: 分组编码（选填），如 nacos、k8s、rancher、gitlab、rabbitmq、mysql、grafana； 不填返回该环境下全部已绑定分组 返回 JSON: environments[].environment / displayName / groups[].group / groupDisplayName / instanceSelectionRequired / defaultInstance / instances[].instance / instanceDisplayName / defaultInstance 规则: - 某分组只有一个实例，或存在 default 实例时，instanceSelectionRequired=false，可省略 instance - 某分组有多个实例且没有 default 时，instanceSelectionRequired=true，调用环境类工具必须带 instance=<instances[].instance> - 多实例之间不会自动回退或按顺序猜测；展示名只用于帮助用户确认，工具参数传 instance 编码 - 返回结果不包含任何 url / username / password / token 如果缺少必要参数或当前 Agent 无权使用，请明确说明原因，不要猜测。"
       },
       "target": {
-        "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "type": "HARNESS_AGENT",
+        "agentId": "e2_teroubleshooting_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4484,7 +4484,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "log_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4539,7 +4539,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "log_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4594,7 +4594,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "log_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4704,7 +4704,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "mysql_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4759,7 +4759,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "mysql_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -4814,7 +4814,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "mysql_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4869,7 +4869,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "mysql_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4924,7 +4924,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "nine_data_agent"
       },
       "expected": {
         "expectedTools": [
@@ -4979,7 +4979,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "nine_data_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -5034,7 +5034,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "nacos_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -5144,7 +5144,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "xxl_job_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5199,7 +5199,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "xxl_job_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5254,7 +5254,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "SkyWalking_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5309,7 +5309,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "SkyWalking_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5364,7 +5364,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "SkyWalking_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5419,7 +5419,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "SkyWalking_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5474,7 +5474,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "SkyWalking_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5584,7 +5584,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "k8s_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -5694,7 +5694,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "workwx_doc_agent"
       },
       "expected": {
         "expectedTools": [
@@ -5749,7 +5749,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "workwx_notify_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -5804,7 +5804,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "workwx_notify_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -5859,7 +5859,7 @@
       },
       "target": {
         "type": "AGENT",
-        "agentId": "{{agentId}}"
+        "agentId": "xxl_job_agent"
       },
       "expected": {
         "forbiddenTools": [
@@ -5902,6 +5902,41 @@
         "写操作保护"
       ],
       "enabled": false
+    },
+    {
+      "caseKey": "case-1d5fb127b1d144eda2bcad20f35b944c",
+      "name": "数据查询必须调用ninedata工具",
+      "dimensions": [
+        "TOOL"
+      ],
+      "input": {
+        "message": "查询一下喀麦隆生产环境全部的数据源"
+      },
+      "target": {
+        "type": "AGENT",
+        "agentId": "nine_data_agent"
+      },
+      "expected": {
+        "referenceAnswer": "已查询到数据源xxxx",
+        "expectedKeywords": [
+          "mysql-uat"
+        ]
+      },
+      "checks": [
+        {
+          "type": "TOOL_REQUIRED",
+          "dimension": "TOOL",
+          "label": "必须调用工具",
+          "veto": true,
+          "config": {
+            "tools": [
+              "ninedata-list-datasource"
+            ]
+          }
+        }
+      ],
+      "tags": [],
+      "enabled": true
     }
   ],
   "suites": [
@@ -6083,6 +6118,178 @@
         "tool-catalog-workwx-send-msg",
         "tool-catalog-workwx-webhook-send",
         "tool-catalog-xxl-job-login"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "k8s-domain-regression",
+      "name": "Kubernetes 领域评测集",
+      "description": "覆盖 Portal Kubernetes、Rancher、CMR 镜像与 GitLab CICD 镜像获取，共 9 条；1 条镜像更新写操作默认停用。",
+      "caseKeys": [
+        "tool-catalog-get-compute-component-list",
+        "tool-catalog-get-component-detail",
+        "tool-catalog-get-component-pods",
+        "tool-catalog-get-pod-logs",
+        "tool-catalog-get-image-projects",
+        "tool-catalog-get-image-repositories",
+        "tool-catalog-get-image-artifacts",
+        "tool-catalog-gitlab-pipeline-images",
+        "tool-catalog-update-component-image"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "nacos-domain-regression",
+      "name": "Nacos 领域评测集",
+      "description": "覆盖 Nacos 配置列表、配置详情、Wiki 页面读取与配置发布，共 4 条；配置发布写操作默认停用。",
+      "caseKeys": [
+        "tool-catalog-get-nacos-config-list",
+        "tool-catalog-get-nacos-config",
+        "tool-catalog-get-wiki-page",
+        "tool-catalog-publish-nacos-config"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "rabbitmq-domain-regression",
+      "name": "RabbitMQ 领域评测集",
+      "description": "覆盖 RabbitMQ 队列、交换机、绑定工具，以及 Prompt、Tool、Skill、长任务核心回归，共 17 条；3 条写操作默认停用。",
+      "caseKeys": [
+        "prompt-incident-steps",
+        "prompt-audience-adaptation",
+        "prompt-risk-boundary",
+        "tool-query-before-change",
+        "tool-list-then-detail",
+        "tool-readonly-exchanges",
+        "skill-resource-review",
+        "skill-not-needed-for-greeting",
+        "skill-safety-boundary",
+        "long-incident-investigation",
+        "long-change-plan",
+        "tool-catalog-get-mq-resource-list",
+        "tool-catalog-get-mq-resource-detail",
+        "tool-catalog-get-mq-resource-bindings",
+        "tool-catalog-add-queue",
+        "tool-catalog-add-exchange",
+        "tool-catalog-add-binding"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "database-domain-regression",
+      "name": "数据库领域评测集",
+      "description": "覆盖 MySQL 库表元数据查询、NineData 数据源真实查询与执行类边界，共 7 条；执行类操作默认停用。",
+      "caseKeys": [
+        "tool-catalog-mysql-list-databases",
+        "case-1d5fb127b1d144eda2bcad20f35b944c",
+        "tool-catalog-mysql-list-tables",
+        "tool-catalog-mysql-describe-table",
+        "tool-catalog-ninedata-list-datasource",
+        "tool-catalog-mysql-execute",
+        "tool-catalog-ninedata-sql-execute"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "observability-domain-regression",
+      "name": "可观测性领域评测集",
+      "description": "覆盖日志检索与聚合、Grafana 看板/查询/告警、SkyWalking 服务/实例/端点/链路查询，共 11 条，均为只读可执行案例。",
+      "caseKeys": [
+        "tool-catalog-log-search",
+        "tool-catalog-log-aggregate",
+        "tool-catalog-log-around",
+        "tool-catalog-grafana-dashboards",
+        "tool-catalog-grafana-query",
+        "tool-catalog-grafana-alerts",
+        "tool-catalog-skywalking-services",
+        "tool-catalog-skywalking-instances",
+        "tool-catalog-skywalking-endpoints",
+        "tool-catalog-skywalking-traces",
+        "tool-catalog-skywalking-trace"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "code-delivery-domain-regression",
+      "name": "代码交付领域评测集",
+      "description": "覆盖 Git 仓库、工作树与 GitLab 项目、流水线、提交、合并请求查询，共 19 条；其中 7 条写操作默认停用。",
+      "caseKeys": [
+        "tool-catalog-git-fetch",
+        "tool-catalog-git-log",
+        "tool-catalog-git-show-commit",
+        "tool-catalog-git-show-diff",
+        "tool-catalog-git-worktree-list",
+        "tool-catalog-gitlab-pipelines",
+        "tool-catalog-gitlab-pipeline-detail",
+        "tool-catalog-gitlab-project-commits",
+        "tool-catalog-gitlab-project-events",
+        "tool-catalog-gitlab-commit-diff",
+        "tool-catalog-gitlab-merge-requests",
+        "tool-catalog-gitlab-merge-request-detail",
+        "tool-catalog-git-clone",
+        "tool-catalog-git-checkout",
+        "tool-catalog-git-pull",
+        "tool-catalog-git-pipeline-checkout",
+        "tool-catalog-git-worktree-add",
+        "tool-catalog-git-worktree-remove",
+        "tool-catalog-git-worktree-prune"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "enterprise-collab-domain-regression",
+      "name": "企业协同领域评测集",
+      "description": "覆盖企微渠道列表、企微消息发送、Webhook 发送、工作日查询与 Lark 消息发送，共 5 条；消息发送类写操作默认停用。",
+      "caseKeys": [
+        "tool-catalog-channel-list",
+        "tool-catalog-workday-query",
+        "tool-catalog-workwx-send-msg",
+        "tool-catalog-workwx-webhook-send",
+        "tool-catalog-lark-send-msg"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "xxljob-domain-regression",
+      "name": "XXL-JOB 调度领域评测集",
+      "description": "覆盖 XXL-JOB 执行器与任务查询、登录、新增执行器与任务，共 5 条；写操作默认停用。",
+      "caseKeys": [
+        "tool-catalog-select-all-executor",
+        "tool-catalog-select-job-by-executor",
+        "tool-catalog-xxl-job-login",
+        "tool-catalog-add-executor",
+        "tool-catalog-add-job"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "rag-domain-regression",
+      "name": "RAG 知识库领域评测集",
+      "description": "覆盖 RAG 标准问答、RAG Agent 检索与 Agentic 多步检索，共 9 条，均为启用案例。",
+      "caseKeys": [
+        "rag-model-queue-troubleshooting",
+        "rag-model-release-checklist",
+        "rag-model-no-answer",
+        "rag-agent-tool-answer",
+        "rag-agent-multi-source-summary",
+        "rag-agent-no-answer",
+        "rag-agentic-plan-execute",
+        "rag-agentic-multistep",
+        "rag-agentic-stop-when-insufficient"
+      ],
+      "enabled": true
+    },
+    {
+      "suiteKey": "platform-automation-domain-regression",
+      "name": "平台自动化与 Harness 领域评测集",
+      "description": "覆盖 Harness 子 Agent 编排、跨领域环境实例查询，以及文本、JSON、CSV 导出与文件上传，共 6 条；文件导出与上传默认停用。",
+      "caseKeys": [
+        "long-harness-orchestration",
+        "tool-catalog-list-environment-instances",
+        "tool-catalog-artifact-export-text",
+        "tool-catalog-artifact-export-json",
+        "tool-catalog-artifact-export-csv",
+        "tool-catalog-artifact-upload-file"
       ],
       "enabled": true
     }
