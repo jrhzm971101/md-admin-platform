@@ -82,11 +82,21 @@ public class EvaluationCaseService {
         return view(row);
     }
 
-    public List<String> importCases(List<EvaluationRequests.CaseUpsert> requests) {
-        if (requests == null || requests.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入案例不能为空");
+    /** 评测包导入：caseKey 已存在时更新，不存在时新增，重复导入保持幂等。 */
+    public ImportOutcome importOrUpdate(EvaluationRequests.CaseUpsert request) {
+        schema.ensureSchema();
+        String caseKey = trimToNull(request == null ? null : request.caseKey());
+        if (caseKey == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "评测包内的案例必须填写 caseKey");
         }
-        return requests.stream().map(item -> create(item).caseId()).toList();
+        EvaluationCaseEntity existing = mapper.selectOne(
+                Wrappers.<EvaluationCaseEntity>lambdaQuery()
+                        .eq(EvaluationCaseEntity::getCaseKey, caseKey));
+        if (existing == null) {
+            return new ImportOutcome(create(request).caseId(), true);
+        }
+        return new ImportOutcome(update(existing.getCaseId(), request).caseId(), false);
     }
 
     public void delete(String caseId) {
@@ -177,6 +187,9 @@ public class EvaluationCaseService {
 
     private static String compactUuid() {
         return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    public record ImportOutcome(String caseId, boolean created) {
     }
 
     private static void validateDimensionCombination(

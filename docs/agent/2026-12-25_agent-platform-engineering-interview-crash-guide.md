@@ -2,9 +2,9 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 日期 | 2026-12-25 |
+| 日期 | 2026-12-27（持续更新） |
 | 状态 | 面试突击版，基于当前代码与线上数据整理 |
-| 代码基线 | 后端 `main / d34f32b`，前端 `main / 4f6e45b` |
+| 代码基线 | 后端 `main / 513e0f3`，前端 `main / a8f15c4` |
 | 目标 | 不背空泛概念，能把关键机制的实现、数据流、失败路径、取舍和边界讲清楚 |
 
 > 使用原则：先能画总图，再逐层下钻。面试时明确区分“已实现”“当前环境已运行”“只有设计”“已知缺口”，不要把单 Pod 试点讲成生产高可用平台。
@@ -21,11 +21,11 @@
 >
 > 执行面所有入口统一走 `AgentManager.stream()`。Chat 使用 SSE，但执行与 HTTP 连接解耦；MySQL `md_agent_run_execution` 用唯一活跃会话键、owner 租约和心跳保证同一会话串行，支持取消、审批暂停、过期回收和跨副本接管。
 >
-> 上下文方面，ReAct 使用平台轻量守卫控制硬上界；Harness 使用压缩、工具结果驱逐、Memory Flush 和 Consolidation。需要执行命令和代码时，Harness 跑在 Kubernetes Sandbox 里；状态指针存 MySQL，工作区快照和配置 revision 存 TOS，Artifact 也落 TOS。
+> 上下文方面，ReAct 使用平台轻量守卫控制硬上界；Harness 使用压缩、工具结果驱逐、Memory Flush 和 Consolidation。Harness 从官方 `context_build` 事件中识别 `history_compaction`，把真实压缩动作写入链路控制节点。需要执行命令和代码时，Harness 跑在 Kubernetes Sandbox 里；状态指针存 MySQL，工作区快照和配置 revision 存 TOS，Artifact 也落 TOS。
 >
 > 观测方面，业务 Trace 用内存热数据、MySQL 归档和 SSE，OpenTelemetry 通过 Collector 做尾采样后送 APM Server 和 Elasticsearch；另外有模型、工具调用事实表用于用量和运营分析。
 >
-> 目前它已经从 PoC 进入内部试点：真实跑过 368 个 run、139 个会话、2.3 万条 Trace 事件、4,697 次模型调用和 42 个 Artifact。但当前是单 Pod 演示环境，真实用户规模、审计、数据隔离、HA 和评测覆盖还不够生产级，这些是下一阶段重点。
+> 目前它已经从 PoC 进入内部试点：截至 2026-12-27 已真实跑过 390 个 run、149 个会话、5,747 次模型调用和 8,221 次工具调用，并产生了真实 Artifact、审批、Sandbox 快照和上下文压缩数据。但当前是单 Pod 演示环境，真实用户规模、审计、数据隔离、HA 和评测覆盖还不够生产级，这些是下一阶段重点。
 
 ### 0.2 全局架构图
 
@@ -98,18 +98,17 @@ Browser / Channel / Schedule / Workflow / Evaluation
 
 ### 0.5 当前线上真实数据基线
 
-截至 2026-12-25 约 14:00 的只读统计：
+截至 2026-12-27 上午的线上只读统计：
 
-- 368 个 run、139 个 session、24 个历史 Agent、23,179 条 run event
-- `md_agent_run`：SUCCESS 325、DONE 15、CANCELLED 14、FAILED 8、TIMEOUT 2、ERROR 1、RUNNING 3
-- 4,697 条模型调用事实，4,692 条 SUCCESS；8,117 条工具调用事实
-- 42 个 READY Artifact，共约 14.9MB
-- 当前 19 个 Agent：5 个 HARNESS、14 个 REACT；74 个 Skill、18 个工具组
-- 8 个环境、12 个分组、23 个实例、31 条环境绑定
-- 2 个已发布渠道：飞书机器人和企微环境部署小助手
-- 仅 1 个对话模型配置；24 个 Prompt；5 个 MCP
+- 390 个 run、149 个 session，模型与工具调用均已形成运营事实表
+- 5,747 次模型调用，7 次错误；输入约 3.78 亿 Token、输出约 645 万 Token
+- 8,221 次工具调用，299 次错误；调用量最高的是 Sandbox `execute`（2,188 次）
+- 19 个 Agent：5 个 HARNESS、14 个 REACT；全部已发布且启用
+- 24 个 Prompt、74 个 Skill、5 个 MCP、18 个工具组、1 个模型配置、2 个渠道
+- 8 个环境、12 个分组、23 个实例
 - 0 个 Schedule、0 个 Workflow 定义
-- 1 个评测 Case、3 次评测 Run
+- 1 个评测 Case、1 个评测集、3 次评测 Run；`md_audit_log` 仍为 0
+- 已产生一次可核验的真实 HARNESS 上下文压缩：`run-20261226t040724926z-lkqz5i`
 
 这份数据既是资产，也是面试前需要解释的短板。见第 13 节。
 
@@ -136,6 +135,17 @@ Browser / Channel / Schedule / Workflow / Evaluation
 | `md_environment*` | 环境、分组、全局实例、配置值、环境绑定 |
 | `md_resource_version` | Prompt/Skill/Agent/MCP/Channel/Model 的版本快照 |
 | 其他 | Workflow、Schedule、Evaluation、RAG、Workspace 配置 |
+
+2026-12-26 已把原先超大的 `MyBatisControlPlaneStore` 收敛为事务门面，具体职责拆到同包组件：
+
+- `AgentControlPlaneStore`：Agent 七表聚合读写与整体替换
+- `ChannelControlPlaneStore`：渠道主表与绑定行
+- `ModelControlPlaneStore`：模型目录与唯一默认模型
+- `WorkflowControlPlaneStore`：工作流定义与节点引用投影
+- `ControlPlanePayloadValidator`：写入前的结构与引用完整性校验
+- `ControlPlaneSnapshotStore`：版本快照 JSON 序列化、持久化与读取
+
+门面仍然保留 `ControlPlaneStore` 接口、事务边界以及跨资源发布/回滚编排。拆分的目的是隔离变化原因，不改变调用契约，也没有引入新中间件或运行时组件。
 
 ### 1.2 从数据库到运行实例
 
@@ -188,6 +198,23 @@ Controller
 
 > 控制面不是 CRUD。核心目标是让数据库里的定义可靠地变成进程内可执行实例，同时做到版本化、发布失败不污染旧实例、尽量缩小重建范围，并能识别多实例下的配置漂移。
 
+### 1.6 版本化数据库迁移
+
+Schema 变更不再把临时 SQL 散落在 `db/` 根目录：
+
+```text
+agent-platform/md-agent-bootstrap/src/main/resources/db/migrations/
+  2026122501__trace_event_meta.sql
+```
+
+执行器是 `deploy/ops/db-migrate.sh`：
+
+- `md_schema_migration` 记录 version、checksum、applied_at。
+- 已接入存量库时，用 `MD_DB_BASELINE` 声明当前已经完成的最高版本。
+- 后续只执行版本号更大的脚本；已执行脚本 checksum 变化会直接失败。
+- 脚本名必须是 `<数字版本>__<描述>.sql`，避免非版本文件混入执行序列。
+- 迁移是显式发布步骤，不由应用启动时隐式改生产库。
+
 ---
 
 ## 2. ReAct 与 Harness 的分工
@@ -206,7 +233,7 @@ Controller
 
 ### 2.2 Toolkit 装配顺序
 
-`ConfigurableAgentBuilder.buildToolkit()` 的核心顺序：
+`ConfigurableAgentBuilder` 仍是唯一装配入口，但具体职责已经拆给 `AgentToolkitAssembler`、`HarnessExecutionConfigurer` 和 `HarnessConfigFactory`。其中 `AgentToolkitAssembler.build()` 的核心顺序：
 
 1. 创建 Toolkit；有 `EnvironmentInstanceToolInterceptor` 时挂 `ToolkitConfig.interceptor`。
 2. 按 Agent 有效工具 bean 注册所有工具。
@@ -263,6 +290,15 @@ POST /api/agents/{agentId}/chat
 3. HTTP SSE 返回的是 sink 的观察流。
 4. 浏览器断开只取消观察者订阅，不取消 Agent 源执行。
 5. 页面可用首帧得到的 `runId` 调 `GET /api/agents/{agentId}/runs/{runId}/stream` 重连。
+
+`ChatStreamService` 2026-12-26 后已拆成编排门面与职责组件：
+
+- `DetachedChatRunRegistry`：replay sink、观察者转发、TTL 淘汰和 shutdown
+- `ChatApprovalSupport`：确认决策转换、恢复计划与工单视图
+- `ChatEventProjectionSupport`：产物查询、子 Agent 来源识别和工具分类
+- `ChatExecutionReconciler`：取消判定与执行表终态幂等兜底
+
+主服务只保留对话回合编排、状态推进和事件流拼装，避免继续长成承载所有补丁的上帝类。
 
 边界：
 
@@ -438,7 +474,7 @@ Harness 不是只有“摘要”，而是五种机制协作：
 7. 加入 plan/task/runtime projection
 8. 估算最终 token，校验 tool use/result 成对
 9. 更新 canonical AgentState
-10. 输出 ContextManifest（给 Trace/observer）
+10. ModelRequestPreparer.prepareObserved() 发出 CustomEvent `context_build`，载荷携带 ContextManifest
 ```
 
 ### 4.5 Compaction 细节
@@ -452,7 +488,8 @@ Harness 不是只有“摘要”，而是五种机制协作：
   -> 否则计算 cutoff，保证不切断 tool use/result 配对
   -> 保留最新真实 USER 消息
   -> flushBeforeCompact（默认 true）
-       先把将被替换的 prefix 提取进 daily ledger
+       同步尝试把将被替换的 prefix 提取进 daily ledger
+       flush 失败只告警，不阻断后面的摘要与压缩
   -> auxiliary/compaction model 生成摘要
   -> 校验摘要非空、未 output-limited、无 tool call
   -> 校验 summary+tail 确实更短
@@ -461,27 +498,70 @@ Harness 不是只有“摘要”，而是五种机制协作：
 
 ### 4.6 Flush 与 Consolidation
 
-- Memory Flush 默认只在成功完成时异步触发，失败额外有 `flushBeforeCompact=true` 保护。
-- 平台 Harness DEFAULT 注入 `THROTTLED + 10 分钟`。
-- 自动 Flush 只 append daily ledger，不直接改 `MEMORY.md`，避免并发 run 互相覆盖 curated memory。
+- 平台 Harness DEFAULT 注入 `THROTTLED + 10 分钟`，运行期可按策略异步 Flush。
+- 压缩触发的 Flush 是独立保护：默认 `flushBeforeCompact=true`，在摘要前同步调用 `MemoryFlushManager.flushMemories()`，处理的是即将被压缩掉的旧 prefix。
+- Flush 只把提取出的事实追加到 `memory/YYYY-MM-DD.md`，不直接改 `MEMORY.md`，避免并发 run 覆盖 curated memory。
+- `__compaction_summary__` 只写回当前 `AgentState.context`，不是长期记忆；长期记忆来自独立的 Flush。
+- 如果 Flush 输出 `NO_REPLY`、内容不完整、识别到混合工具块，或 Flush 失败，则可能没有写入；压缩本身仍可继续。
 - Memory Maintenance 默认约 30 分钟最小间隔、daily retention 90 天。
 - Consolidation 依据 `memory/.consolidation_state` watermark，只合并新 daily 内容；输出不完整或 read-back 不一致时不推进 watermark。
 - `MEMORY.md` 下一次请求作为 reference material 注入，不是系统指令，权限低于 system/developer 指令。
 
 ### 4.7 可观测边界
 
-平台 Trace 能记：
+平台 Trace 当前能记两类上下文信息。
 
-- 策略模式、预算
-- 裁剪前后估算 token
-- pruned tool results / dropped messages / truncated / overflow retried
-- Harness 配置与 Flush 策略
+**REACT 上下文守卫**
 
-当前不要过度承诺：
+- 在 REASONING 节点详情展示策略模式、预算、处理前后估算 Token。
+- 记录 pruned tool results、dropped messages、truncated、overflow retried。
+- `contextSource=react_guard` 表示指标来自上下文守卫。
 
-- TokenCounter 是估算，不等同于供应商精确 tokenizer。
-- Harness 内部每次实际 Compaction 的全部指标没有全部单独暴露。
-- Flush/Consolidation 是异步旁路，进程若在任务执行前退出可能丢失本轮 flush。
+**HARNESS 真实历史压缩**
+
+AgentScope 的 `HarnessContextBuilder` 是 `ModelRequestPreparer`，每次模型请求准备结束都会发：
+
+```text
+CustomEvent(name="context_build", value={model_call_id, purpose, status, context_manifest})
+```
+
+`context_manifest.transforms` 包含 `history_compaction` 时，平台才认为本次真的执行了历史压缩。`AgentControlEventTraceMiddleware` 只白名单这一个 CustomEvent，写入控制节点：
+
+```text
+标签：HARNESS 上下文压缩
+类型：control.observed
+来源：context_build
+关键指标：
+  contextSource=harness_compaction
+  contextTokensAfter
+  contextBudgetTokens
+  contextCountingMethod
+  contextExact
+  contextTransforms
+```
+
+- 普通模型请求即使也发 `context_build`，只要没有 `history_compaction` 就不写节点，避免噪声。
+- `state_updated`、`team_updated` 等通用 CustomEvent 继续忽略；此前“删除 CustomEvent catch-all”的决定不回退。
+- 真实验收 run `run-20261226t040724926z-lkqz5i` 中，框架从 50 条消息压成 `1 summary + 22 tail`，链路出现 STARTED/COMPLETED 两条 `HARNESS 上下文压缩` 事件。
+
+`mixed-text-2.5chars-media-2048-v1` 是框架的近似估算规则，`contextExact=false`：
+
+```text
+总 Token =
+  Σ 消息 [12 + 消息名Token + Σ 内容块Token]
+  + Σ 工具 Schema [16 + ceil(序列化JSON长度 / 2.5)]
+
+Text / Thinking：ceil(字符数 / 2.5)
+ToolUse：12 + id + name + 参数JSON，分别按 /2.5 计算
+ToolResult：12 + id + name + 每个输出块
+其他媒体块：每块固定 2048 Token
+```
+
+当前仍不要过度承诺：
+
+- Token 数是估算值，不等同于供应商 tokenizer，真实用量以 `ModelCallEndEvent.usage` 为准。
+- 压缩节点已能证明“发生了历史压缩”并展示最终估算规模、上限和处理动作，但暂未记录压缩前精确 Token、压缩耗时、摘要模型和摘要正文。
+- Flush/Consolidation 是独立旁路；Flush 失败不会阻断压缩，进程在异步任务执行前退出仍可能丢失本轮后台 Flush。
 
 ---
 
@@ -895,12 +975,20 @@ artifact tool
 
 ### 8.1 业务 Trace
 
-`AgentRunTraceMiddleware` 记录：
+原来的单体 `AgentRunTraceMiddleware` 已拆分为共享 `AgentTraceRuntime/AgentTraceRegistry` 与四个职责 Middleware：
+
+- `AgentLifecycleTraceMiddleware`：Agent 生命周期与错误收口
+- `AgentReasoningTraceMiddleware`：推理阶段、模型用量和上下文指标折叠
+- `AgentActingTraceMiddleware`：工具/子 Agent 调用事实
+- `AgentControlEventTraceMiddleware`：人工确认、停止、上限、Hint 与白名单 `context_build`
+
+业务 Trace 记录：
 
 - run 级：agent、kind、session、user、source、status、token、errorCode
-- stage 级：AGENT / REASONING / ACTING
+- stage 级：AGENT / REASONING / ACTING / CONTROL / SUBAGENT
 - 子 Agent、工具、模型、上下文策略与指标
 - workflowRunId/workflowNodeKey、parentRunId/taskId 异步子链
+- 前端链路树按主 Agent 动作展开，子 Agent 派发可继续展开下级全部动作；关键节点与全部节点视图使用同一份事实事件投影
 
 `AgentTraceRegistry`：
 
@@ -1193,7 +1281,12 @@ published revision snapshot
 
 ### 12.1 Chat 流式渲染
 
-- `useChat` 是模块级 per-agent store，不是每个页面各自持有一份。
+- `useChat` 仍是模块级 per-agent store，但 2026-12-26 已按职责拆分：
+  - `chatPersistence`：活跃 run、sessionStorage 恢复和执行步骤缓存
+  - `chatExecutionSteps`：Harness 步骤/详情状态机
+  - `useChatAttachments`：图片与文档校验、Base64 读取
+  - `useChatConfirmation`：本地确认弹窗、全局确认壳层接管
+  - `useChatScroll`：贴底跟随、历史定位横杆和向上翻页滚动修复
 - 每个 agent 有独立 `AbortController`，停止只影响当前 agent。
 - SSE delta/thinking 先进入缓冲，每 50ms flush 一次，合并同类型 chunk，避免每帧触发 Vue 响应式树。
 - 早期消息 Markdown 延迟渲染，配合 `content-visibility:auto` 减少长会话布局成本。
@@ -1214,18 +1307,26 @@ published revision snapshot
 - 镜像固定 tag，避免 latest 漂移。
 - Agent 平台部署为独立镜像和 Pod，前后端/网关/IAM 不是单进程合并。
 
+前端工程同时完成了两项收敛：
+
+- 新增 workspace 包 `frontend-core`，统一 session/JWT、401 单飞换票、HTTP 错误、URL 查询串和基础设计 tokens；Agent、Data Hub、门户、人事和客服组件复用同一套实现。
+- 日常测试与慢速冒烟分层：
+  - `npm run test:frontends`：各 workspace 日常单测，排除 118 条全路由冒烟。
+  - `npm run test:routes -w agent-control-plane-console` 或 `npm run test:frontends:all`：额外运行全路由冒烟。
+  - 全量冒烟约需 2 分钟，因此不阻塞日常反馈。
+
 ---
 
 ## 13. 当前数据为什么仍会被看成 Demo
 
 ### 13.1 正面证据
 
-- 368 runs、139 sessions、2.3 万 Trace events
-- 4,697 模型调用、99.9% 成功
-- 6,576 次成功工具调用
-- 42 个真实 TOS Artifact，约 14.9MB
-- 166 次全链路排查助手运行
-- 代码 diff、取消、恢复、审批、RAG、Trace 都产生过真实数据
+- 390 个 run、149 个 session
+- 5,747 次模型调用，错误率约 0.12%
+- 8,221 次工具调用，其中 7,922 次成功
+- 已产生真实 TOS Artifact、代码 diff、取消、恢复、审批和 RAG 数据
+- `run-20261226t040724926z-lkqz5i` 产生真实 HARNESS 上下文压缩：50 条消息压成 summary + 22 条尾消息，并在链路出现控制节点
+- Flush 同步写入 `memory/2026-12-26.md`，不是只停留在内存或 Trace 文案
 
 说明这不是空壳 Demo。
 
@@ -1233,17 +1334,17 @@ published revision snapshot
 
 | 问题 | 实际数据 | 风险 |
 | --- | --- | --- |
-| 单用户集中 | admin 335/368，约 91%；console 来源 362/368，98.4% | 像单人演示/内部试验 |
-| 外部渠道少 | 企微+飞书合计仅 3 个 run | 渠道能力没有真实流量验证 |
-| 测试污染 | 9 个已删除 Agent 留下约 120 个 run，占 32.6% | Trace 列表可见测试残留 |
-| 状态表残留 | 38 张状态表，19 张已无对应 Agent，约 178MB | 像研发环境未治理 |
+| 单用户集中 | 绝大多数 run 仍来自 admin 和 console 来源 | 像单人演示/内部试验 |
+| 外部渠道少 | 企微、飞书真实 run 很少 | 渠道能力没有足够线上流量验证 |
+| 测试污染 | 仍有已删除 Agent、验证 run 和测试命名残留 | Trace / 会话列表直观印象差 |
+| 状态表残留 | 历史 Agent 改名/删除曾留下无对应定义的状态表 | 研发环境治理仍不完整 |
 | 命名 Demo 化 | `yanshi_agent/演示agent`、`yanshi_test`、`*_test`、`*_e2e` | 评审直观印象差 |
 | 治理未运行 | 1 个数据角色、1 个成员、1 条权限规则、0 模型配额 | 可说设计，缺少运行证据 |
 | 审计缺失 | `md_audit_log=0` | 不能声称有生产审计闭环 |
 | 评测少 | 1 个 Case、3 次 Run、名称“第一次测试/第二次测试/test v1” | 无法证明质量稳定 |
 | 调度/工作流空 | 0 个定义；4 条旧 workflow run | 能力未被真实使用 |
-| RAG 不稳定 | 9 个任务 4 个 PARSING、2 个失败 | 暴露异步任务缺少 reclaim |
-| 运行终态不一致 | run 表 3 条 stale RUNNING；execution 有 1 RUNNING/4 ORPHANED | 影响“可靠运行”可信度 |
+| RAG 稳定性 | 历史上出现过 PARSING 卡住和失败任务 | 暴露内存任务队列缺少 reclaim |
+| 运行终态一致性 | 历史上出现过 stale RUNNING / ORPHANED，现有租约回收和终态 reconcile 兜底 | 仍需持续巡检与告警证明可靠性 |
 
 ### 13.3 面试定位
 
@@ -1325,6 +1426,25 @@ published revision snapshot
 
 **Result**：模型可通过自然语言匹配展示名并传 code，不暴露地址和凭据，也不需要逐个工具重复实现。
 
+### 14.5 Harness 上下文压缩可观测
+
+**S**：REACT 能展示裁剪前后 Token 和丢弃消息数，但 HARNESS 的框架 Compaction 在链路里看不到；页面只能看到预算和 `estimate` 前后相等，甚至可能把真实压缩误读成“未压缩”。
+
+**根因**：
+
+- `CompactionMiddleware` 由 AgentScope Harness 内部创建并交给 `HarnessContextBuilder`，平台没有替换点。
+- 框架不会为压缩单独发业务事件，但会在 `ModelRequestPreparer.prepareObserved()` 后发 `CustomEvent("context_build")`，载荷含 `context_manifest`。
+- 平台此前为去噪删除了通用 CustomEvent catch-all，所以 `context_build` 也被忽略。
+
+**Action**：
+
+- 不回退通用 catch-all，只白名单 `context_build`。
+- 解析 `ContextManifest.transforms`，仅在包含 `history_compaction` 时写链路。
+- 写 `control.observed` 控制节点“HARNESS 上下文压缩”，输出 `harness_compaction`、最终估算 Token、预算、计数方式、是否精确和处理动作。
+- 补后端事件/翻译测试与前端中文指标投影，并用真实 50 条消息阈值触发 E2E 验证。
+
+**Result**：真实 run 出现 STARTED + COMPLETED 两条压缩节点；普通无压缩 `context_build` 不产生节点，既保留可观测性也不污染链路。
+
 ---
 
 ## 15. 高频面试题与高分回答
@@ -1371,7 +1491,7 @@ ReAct 目标是轻量、有界、不长期记忆；Harness 面向长任务和文
 
 ### Q9：上下文压缩会不会破坏工具调用？
 
-Harness `findSafeCutoffPoint` 遇 TOOL 会前移到对应 ToolUse 消息，最终还 validate tool pairs；平台 ReAct 按 USER 边界删完整轮次。目的是不产生孤立 tool call/result。
+Harness `findSafeCutoffPoint` 遇 TOOL 会前移到对应 ToolUse 消息，最终还 validate tool pairs；平台 ReAct 按 USER 边界删完整轮次。目的是不产生孤立 tool call/result。HARNESS 确实执行 `history_compaction` 时，`context_build.context_manifest` 会被投影成链路中的“HARNESS 上下文压缩”节点。
 
 ### Q10：Eviction 和 Prune 区别？
 
@@ -1380,7 +1500,7 @@ Harness `findSafeCutoffPoint` 遇 TOOL 会前移到对应 ToolUse 消息，最�
 
 ### Q11：Memory Flush 为什么只写 daily ledger？
 
-多个 run 并发写 curated `MEMORY.md` 会互相覆盖、难以做质量校验。先 append 每日 ledger，再由单线程/watermark 的 consolidation 去重合并写 MEMORY.md。
+多个 run 并发写 curated `MEMORY.md` 会互相覆盖、难以做质量校验。先 append 每日 ledger，再由单线程/watermark 的 consolidation 去重合并写 MEMORY.md。默认 `flushBeforeCompact=true`，压缩前会同步尝试 Flush 即将删除的旧 prefix；`__compaction_summary__` 本身只进 AgentState，不等于长期记忆。
 
 ### Q12：怎么保证 Tool Result 不挤爆上下文？
 
@@ -1476,6 +1596,14 @@ requestId 是一次请求链路；traceId 是 OTel 分布式 span 树；runId �
 
 不是把模型接进来，而是让不确定、长耗时、会调用副作用的 Agent 在主流程可取消、可恢复、可隔离、可解释，并且出故障时能明确哪份状态是事实。
 
+### Q33：为什么只记录 `context_build`，不记录所有 CustomEvent？
+
+此前通用 CustomEvent catch-all 会把未知 schema 的扩展事件全部写进链路，造成噪声。现在保留“默认忽略”，只白名单官方 `context_build`，并进一步要求 `context_manifest.transforms` 含 `history_compaction`。这样节点存在本身就是“本轮确实压缩过”的事实，不依赖日志猜测。
+
+### Q34：`mixed-text-2.5chars-media-2048-v1` 是什么意思？
+
+是框架近似 Token 估算规则：文本/Thinking 按 `ceil(字符数 / 2.5)`，工具调用/结果加固定协议开销，非文本媒体块每块固定 2048 Token，每条消息固定加 12 Token，每个工具 Schema 固定加 16 Token 再按 JSON 字符数估算。`exact=false`，只用于预算和压缩阈值，真实成本以模型返回 usage 为准。
+
 ---
 
 ## 16. 故障排查速查
@@ -1518,7 +1646,7 @@ requestId 是一次请求链路；traceId 是 OTel 分布式 span 树；runId �
 
 1. RAG、评测、工作流、Schedule。
 2. OTel Collector 采样与 ES。
-3. 35 个问题抽背。
+3. 34 个问题抽背。
 4. 做一次 30 分钟模拟面试，录音检查是否说过头。
 
 ### 周一下午前
@@ -1550,6 +1678,8 @@ requestId 是一次请求链路；traceId 是 OTel 分布式 span 树；runId �
   ReAct: 硬上界守卫，同步写回 State
   Harness: Eviction + Prune + Compaction + Flush + Consolidation
   工具配对、最新 USER 消息不可破坏
+  真实 history_compaction -> context_build whitelist -> HARNESS 上下文压缩节点
+  估算规则 mixed-text-2.5chars-media-2048-v1，exact=false
 
 Sandbox：
   SESSION 复用 Claim；30m 空闲清理前上传 TOS
@@ -1561,7 +1691,7 @@ Sandbox：
   当前用户数据隔离仅完成设计，未实现
 
 观测：
-  business trace: memory + async queue + MySQL + SSE
+  business trace: lifecycle/reasoning/acting/control 四中间件 + memory + async queue + MySQL + SSE
   OTel: collector drop noise + tail sampling -> APM -> ES
   model/tool facts 已有数据；audit_log 仍为空
 
@@ -1569,9 +1699,9 @@ RAG：
   异步任务 + 多模态解析 + sparse/dense + BM25 + RRF
   当前内存队列无 reclaim，重启会卡 PARSING
 
-真实数据：
-  368 runs / 23k events / 4697 model calls / 42 artifacts
-  但 admin 占91%，测试残留多，评测只有1个Case，调度/工作流为0
+真实数据（2026-12-27）：
+  390 runs / 149 sessions / 5747 model calls / 8221 tool calls
+  但 admin/console 高度集中，测试残留多，评测只有1个Case/3次Run，调度/工作流为0
 
 收尾：
   诚实定位为“从PoC进入试点”，用真实运行和明确生产化计划证明工程能力。
@@ -1585,21 +1715,24 @@ RAG：
 | --- | --- |
 | 总入口 | `AgentManager.java` |
 | 控制面发布 | `ControlPlanePublishService.java` |
-| Agent 装配 | `ConfigurableAgentBuilder.java` |
-| Chat/SSE | `AgentChatController.java`、`ChatStreamService.java` |
+| 控制面存储 | `MyBatisControlPlaneStore.java` + `AgentControlPlaneStore.java`、`ChannelControlPlaneStore.java`、`ModelControlPlaneStore.java`、`WorkflowControlPlaneStore.java`、`ControlPlanePayloadValidator.java`、`ControlPlaneSnapshotStore.java` |
+| Agent 装配 | `ConfigurableAgentBuilder.java`、`AgentToolkitAssembler.java`、`HarnessExecutionConfigurer.java`、`HarnessConfigFactory.java` |
+| Chat/SSE | `AgentChatController.java`、`ChatStreamService.java`、`DetachedChatRunRegistry.java`、`ChatApprovalSupport.java`、`ChatExecutionReconciler.java` |
 | 执行租约 | `AgentRunCoordinator.java`、`MyBatisAgentRunExecutionStore.java` |
 | 审批 | `MyBatisPendingConfirmationStore.java` |
-| 上下文 | `ReactContextGuardMiddleware.java`、`ContextPolicyResolver.java` |
+| 上下文 | `ReactContextGuardMiddleware.java`、`ContextPolicyResolver.java`、`AgentReasoningTraceMiddleware.java`、`AgentControlEventTraceMiddleware.java`、`HarnessExecutionConfigurer.java` |
 | 权限 | `DataRoleAccessService.java`、`RuleContextCompiler.java` |
 | 环境实例 | `EnvironmentInstanceToolInterceptor.java`、`EnvironmentCatalog.java` |
 | Sandbox | `SessionReusableKubernetesSandboxClient.java`、`SandboxIdleCleanupJob.java` |
 | TOS 快照 | `TosRemoteSnapshotClient.java`、`SnapshotFilterPolicy.java` |
 | 代码 Diff | `CodeReviewService.java` |
 | Artifact | `ArtifactService.java`、`ArtifactRepository.java` |
-| Trace | `AgentRunTraceMiddleware.java`、`AgentTraceRegistry.java`、`AsyncTraceStore.java` |
+| Trace | `AgentTraceRuntime.java`、`AgentLifecycleTraceMiddleware.java`、`AgentReasoningTraceMiddleware.java`、`AgentActingTraceMiddleware.java`、`AgentControlEventTraceMiddleware.java`、`AgentRunEventTranslator.java`、`AgentTraceRegistry.java`、`AsyncTraceStore.java` |
 | RAG | `RagIngestionTaskServiceImpl.java`、`IntelligentRetrievalServiceImpl.java` |
 | 评测 | `EvaluationExecutor.java`、`EvaluationCheckEvaluator.java` |
 | Schedule | `ScheduleExecutionService.java` |
 | Workflow | `WorkflowEngine.java`、`WorkflowValidator.java` |
-| 前端 Chat | `agent-contro-plane/src/features/chat/useChat.ts`、`ChatPage.vue` |
+| 数据库迁移 | `deploy/ops/db-migrate.sh`、`md-agent-bootstrap/src/main/resources/db/migrations/` |
+| 前端 Chat | `useChat.ts`、`chatPersistence.ts`、`chatExecutionSteps.ts`、`useChatAttachments.ts`、`useChatConfirmation.ts`、`useChatScroll.ts`、`ChatPage.vue` |
+| 前端共享核心 | `frontend-core/src/session.ts`、`http.ts`、`url.ts`、`tokens.css` |
 

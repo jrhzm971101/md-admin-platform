@@ -119,4 +119,15 @@ public final class EvaluationViews {
             String createdBy,
             String updatedBy) {
     }
+
+    public record ImportSummary(
+            int caseCount,
+            int suiteCount,
+            int createdCases,
+            int updatedCases,
+            int createdSuites,
+            int updatedSuites,
+            List<String> caseIds,
+            List<String> suiteIds) {
+    }
 }

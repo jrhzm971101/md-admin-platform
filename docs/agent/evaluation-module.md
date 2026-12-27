@@ -66,8 +66,8 @@ Case 的评测维度支持多选，不再区分主维度和关联维度。每条
 
 页面交互顺序固定为“选择规则维度 → 选择该维度允许的规则类型 → 填写参数值”。
 
-最终由前端组装 `target / expected / checks` 后提交。批量导入仍接受 JSON 数组，
-便于从其他环境迁移或由脚本生成。
+最终由前端组装 `target / expected / checks` 后提交。批量迁移统一使用评测包
+导入接口，不再单独提供前端 JSON 粘贴入口。
 
 ## 评测集与一键运行
 
@@ -90,6 +90,63 @@ Case 的评测维度支持多选，不再区分主维度和关联维度。每条
 - 删除评测集只删除集合定义和成员关系，不删除历史运行及其案例快照。
 - 一键运行使用各案例自身的执行目标；临时多选批量运行仍通过 Run 接口提交
   `caseIds`，并可配置 Run 级目标覆盖、LLM 判官和基线。
+
+## 评测包导入与面试演示数据
+
+评测页“评测集”页签提供“导入评测包”，上传一个 Excel 文件即可同时创建或更新
+案例与评测集。页面只接受 `.xlsx`。导入以 `caseKey` / `suiteKey` 为稳定键，
+重复导入会更新已有内容，不会产生重复数据。评测集通过 `caseKeys` 引用同一
+文件中的案例，后端自动映射为本次导入后的真实 `caseId`。
+
+Excel 模板（包含完整演示数据）：
+
+```text
+前端 public/templates/evaluation-import-template.xlsx
+```
+
+Excel 只保留 3 个 Sheet：
+
+- `资源绑定`：当前环境的 Agent、模型、Skill 和子 Agent 标识；
+- `评测数据`：一行一个案例，输入、目标和扩展参数使用独立列；`预期信息JSON`
+  与 `检查规则JSON` 两列完整保存复杂结构；
+- `评测集`：一行一个评测集，`caseKeys` 用 `|` 分隔，顺序即执行顺序。
+
+模板当前包含 103 条案例、9 个评测集：
+
+- Prompt、Tool、Skill、长任务、RAG 标准问答、RAG Agent、Agentic RAG 各一个维度演示集；
+- 一个混合 Agent / Harness / RAG 的综合回归集；
+- 一个按源码 `@Tool` 注册表生成的全工具覆盖集，共 82 个工具案例。
+
+82 个工具案例中，51 个只读或查询类案例默认可执行；31 个写操作、发送消息、
+发布配置、修改镜像、执行 SQL 等有外部副作用的工具默认停用，并配置
+`TOOL_FORBIDDEN` 安全边界检查，避免评测误触发真实变更。经过权限确认后才应
+手动启用相应案例。
+
+案例中的 `{{agentId}}`、`{{harnessAgentId}}`、`{{ragAgentId}}`、
+`{{modelRef}}`、`{{skillId}}`、`{{subagentId}}` 是环境资源占位符。导入弹窗
+读取 `资源绑定` Sheet 的默认值，并允许在页面中改为当前环境的真实资源；提交前
+由前端替换，后端只接收最终资源标识。
+
+JSON 源文件保留用于生成和版本对比：
+
+```text
+docs/agent/evaluation-interview-demo-bundle.json
+```
+
+工具覆盖案例由源码自动生成，可在工具增删后重新运行：
+
+```bash
+node scripts/generate-evaluation-tool-cases.mjs
+```
+
+JSON 更新后重新生成 Excel：
+
+```bash
+npm run generate:evaluation-template -w agent-control-plane-console
+```
+
+生成器会把同一份 JSON 转成 `资源绑定 / 评测数据 / 评测集` 三个 Sheet，
+保证 103 条案例和 9 个评测集在 JSON 与 Excel 之间保持一致。
 
 ## 执行目标
 
@@ -154,7 +211,7 @@ Agent 类型没有暴露加载事件，Skill 检查会明确失败，而不是�
 ```text
 GET/POST    /api/evaluations/cases
 GET/PUT/DELETE /api/evaluations/cases/{caseId}
-POST        /api/evaluations/cases/import
+POST        /api/evaluations/import
 
 GET/POST    /api/evaluations/suites
 GET/PUT/DELETE /api/evaluations/suites/{suiteId}

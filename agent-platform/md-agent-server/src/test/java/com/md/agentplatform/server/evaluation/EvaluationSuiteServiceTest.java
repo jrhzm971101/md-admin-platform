@@ -205,6 +205,29 @@ class EvaluationSuiteServiceTest {
                 .containsExactly("c1");
     }
 
+    @Test
+    void packageImportResolvesCaseKeysAndCreatesOrderedSuite() {
+        EvaluationCaseEntity first = testCase("c2", true);
+        EvaluationCaseEntity second = testCase("c1", true);
+        when(caseService.entities(List.of("c2", "c1")))
+                .thenReturn(List.of(first, second));
+
+        var outcome = service.importFromPackage(
+                new EvaluationRequests.SuiteImport(
+                        "demo-prompt",
+                        "Prompt 演示集",
+                        "按 caseKey 关联案例",
+                        List.of("prompt-1", "prompt-2"),
+                        true),
+                Map.of("prompt-1", "c2", "prompt-2", "c1"),
+                "importer");
+
+        assertThat(outcome.created()).isTrue();
+        assertThat(outcome.suiteId()).startsWith("es-");
+        assertThat(savedMembers).extracting(EvaluationSuiteCaseEntity::getCaseId)
+                .containsExactly("c2", "c1");
+    }
+
     private static EvaluationSuiteEntity suite(String suiteId, boolean enabled) {
         EvaluationSuiteEntity suite = new EvaluationSuiteEntity();
         suite.setSuiteId(suiteId);

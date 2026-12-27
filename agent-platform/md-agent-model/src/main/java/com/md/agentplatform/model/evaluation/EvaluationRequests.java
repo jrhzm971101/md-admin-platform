@@ -51,4 +51,19 @@ public final class EvaluationRequests {
             List<String> caseIds,
             Boolean enabled) {
     }
+
+    /** 评测集包内的一条评测集定义，用 caseKey 引用同一文件中的案例。 */
+    public record SuiteImport(
+            String suiteKey,
+            String name,
+            String description,
+            List<String> caseKeys,
+            Boolean enabled) {
+    }
+
+    /** 一次性导入多个案例及其评测集；稳定 Key 已存在时更新。 */
+    public record BundleImport(
+            List<CaseUpsert> cases,
+            List<SuiteImport> suites) {
+    }
 }

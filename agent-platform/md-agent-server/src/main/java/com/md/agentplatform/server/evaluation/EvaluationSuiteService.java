@@ -120,6 +120,51 @@ public class EvaluationSuiteService {
         suiteMapper.deleteById(suiteId);
     }
 
+    /** 评测包导入：按 suiteKey 幂等更新，并用 caseKey 到 caseId 的映射组装成员顺序。 */
+    public ImportOutcome importFromPackage(
+            EvaluationRequests.SuiteImport request,
+            Map<String, String> caseIdsByKey,
+            String actor) {
+        schema.ensureSchema();
+        if (request == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "评测集导入内容不能为空");
+        }
+        String suiteKey = text(request.suiteKey());
+        if (suiteKey == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "评测包内的评测集必须填写 suiteKey");
+        }
+        List<String> caseKeys = request.caseKeys() == null
+                ? List.of() : request.caseKeys().stream().map(EvaluationSuiteService::text).toList();
+        if (caseKeys.isEmpty() || caseKeys.stream().anyMatch(java.util.Objects::isNull)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "评测集必须引用至少一个有效 caseKey: " + suiteKey);
+        }
+        List<String> missing = caseKeys.stream()
+                .filter(key -> !caseIdsByKey.containsKey(key))
+                .distinct()
+                .toList();
+        if (!missing.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "评测集 " + suiteKey + " 引用了不存在的案例: " + String.join(", ", missing));
+        }
+        List<String> caseIds = caseKeys.stream().map(caseIdsByKey::get).toList();
+        EvaluationRequests.SuiteUpsert upsert = new EvaluationRequests.SuiteUpsert(
+                suiteKey,
+                request.name(),
+                request.description(),
+                caseIds,
+                request.enabled());
+        EvaluationSuiteEntity existing = suiteMapper.selectOne(
+                Wrappers.<EvaluationSuiteEntity>lambdaQuery()
+                        .eq(EvaluationSuiteEntity::getSuiteKey, suiteKey));
+        if (existing == null) {
+            return new ImportOutcome(create(upsert, actor).suiteId(), true);
+        }
+        return new ImportOutcome(update(existing.getSuiteId(), upsert, actor).suiteId(), false);
+    }
+
     /**
      * 一键运行解析：只取当前启用案例，顺序沿用评测集成员顺序。
      * 评测集停用或没有启用案例时拒绝执行。
@@ -304,5 +349,8 @@ public class EvaluationSuiteService {
     public record ResolvedSuite(
             EvaluationSuiteEntity suite,
             List<EvaluationCaseEntity> cases) {
+    }
+
+    public record ImportOutcome(String suiteId, boolean created) {
     }
 }

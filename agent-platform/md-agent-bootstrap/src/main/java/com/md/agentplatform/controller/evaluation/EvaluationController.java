@@ -5,6 +5,7 @@ import com.md.agentplatform.model.dataaccess.model.DataRoleResourceType;
 import com.md.agentplatform.model.evaluation.EvaluationRequests;
 import com.md.agentplatform.model.evaluation.EvaluationViews;
 import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
+import com.md.agentplatform.server.evaluation.EvaluationBundleService;
 import com.md.agentplatform.server.evaluation.EvaluationCaseService;
 import com.md.agentplatform.server.evaluation.EvaluationRunService;
 import com.md.agentplatform.server.evaluation.EvaluationSuiteService;
@@ -42,17 +43,30 @@ public class EvaluationController {
     private final EvaluationCaseService cases;
     private final EvaluationRunService runs;
     private final EvaluationSuiteService suites;
+    private final EvaluationBundleService bundles;
     private final DataRoleAccessService access;
 
     public EvaluationController(
             EvaluationCaseService cases,
             EvaluationRunService runs,
             EvaluationSuiteService suites,
+            EvaluationBundleService bundles,
             DataRoleAccessService access) {
         this.cases = cases;
         this.runs = runs;
         this.suites = suites;
+        this.bundles = bundles;
         this.access = access;
+    }
+
+    /** 一键导入评测包：按稳定 Key 创建或更新案例与评测集。 */
+    @PostMapping("/import")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
+    public Mono<EvaluationViews.ImportSummary> importBundle(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody EvaluationRequests.BundleImport request) {
+        return blocking(() -> bundles.importPackage(
+                request, access.actor(jwt, "console")));
     }
 
     @GetMapping("/cases")
@@ -85,16 +99,6 @@ public class EvaluationController {
             @PathVariable String caseId,
             @RequestBody EvaluationRequests.CaseUpsert request) {
         return blocking(() -> cases.update(caseId, request));
-    }
-
-    @PostMapping("/cases/import")
-    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:manage')")
-    public Mono<Map<String, Object>> importCases(
-            @RequestBody List<EvaluationRequests.CaseUpsert> request) {
-        return blocking(() -> {
-            List<String> ids = cases.importCases(request);
-            return Map.of("imported", ids.size(), "caseIds", ids);
-        });
     }
 
     @DeleteMapping("/cases/{caseId}")
