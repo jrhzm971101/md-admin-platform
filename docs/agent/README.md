@@ -12,6 +12,7 @@
 - [Quick code review route](2026-12-11_agent-code-review-route.md)
 - [Post-12.3 capability review and interview handbook](2026-12-12_agent-capability-review-and-interview-guide.md)
 - [Engineering interview crash guide](2026-12-25_agent-platform-engineering-interview-crash-guide.md)
+- [WebFlux project guide](2026-12-27_webflux-project-guide.md)
 - [Timeline](TIMELINE.md)
 
 ## Control Plane
