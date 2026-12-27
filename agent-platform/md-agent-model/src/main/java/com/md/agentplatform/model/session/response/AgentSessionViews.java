@@ -109,4 +109,25 @@ public final class AgentSessionViews {
             long bytes,
             /** 最近写入时间（ISO-8601，空格已归一）。 */
             String updatedAt) {}
+
+    /** 会话生命周期元数据。归档是可逆隐藏，不删除底层事实。 */
+    public record LifecycleView(
+            String userId,
+            String sessionId,
+            boolean archived,
+            Long archivedAtMs,
+            String archivedBy) {}
+
+    /** 会话硬删除结果，供页面确认实际清理规模。 */
+    public record DeleteResult(
+            String userId,
+            String sessionId,
+            boolean deleted,
+            int runs,
+            int events,
+            int executions,
+            int archiveTurns,
+            int archiveMessages,
+            int stateRows,
+            int artifacts) {}
 }

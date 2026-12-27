@@ -28,4 +28,12 @@ public interface TraceRowWriter {
 
     /** 清空全部归档数据。 */
     void clearAll();
+
+    /**
+     * 按 runId 清理归档。默认空实现兼容只读/测试实现；
+     * 生产实现会先删事件再删 run，避免留下孤儿事件。
+     */
+    default int deleteRunIds(List<String> runIds) {
+        return 0;
+    }
 }

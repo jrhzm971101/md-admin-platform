@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
@@ -680,6 +681,33 @@ public class AgentTraceRegistry {
                 traceStore.clearAll();
             } catch (RuntimeException e) {
                 log.warn("trace 归档清空失败（内存已清空）", e);
+            }
+        }
+    }
+
+    /**
+     * 会话管理删除时同步清掉热数据，并把归档删除排到异步写队列尾部。
+     */
+    public void removeRuns(Collection<String> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return;
+        }
+        Set<String> ids = new HashSet<>();
+        for (String runId : runIds) {
+            if (runId != null && !runId.isBlank()) {
+                ids.add(runId.trim());
+            }
+        }
+        if (ids.isEmpty()) {
+            return;
+        }
+        runs.keySet().removeAll(ids);
+        order.removeIf(ids::contains);
+        if (traceStore != null) {
+            try {
+                traceStore.deleteRunIds(List.copyOf(ids));
+            } catch (RuntimeException e) {
+                log.warn("trace 归档按 run 删除失败 runIds={}", ids.size(), e);
             }
         }
     }

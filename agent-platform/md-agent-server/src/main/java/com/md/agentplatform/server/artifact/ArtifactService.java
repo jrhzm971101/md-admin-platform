@@ -90,6 +90,32 @@ public class ArtifactService {
         return store(context, toolName, fileName, mimeType, content);
     }
 
+    /**
+     * 会话硬删除时清理该会话的全部产物：TOS 对象删除成功后才切 DELETED，
+     * 失败保留 DELETING 交给后台清理任务继续，不留下不可追踪的半删状态。
+     */
+    public int deleteSessionArtifacts(String ownerId, String sessionId) {
+        List<ArtifactRecord> rows = repository.listSessionForOwner(
+                ownerId == null ? "" : ownerId, sessionId);
+        int deleted = 0;
+        for (ArtifactRecord row : rows) {
+            ArtifactRecord claimed = repository.claimDeletion(
+                    row.artifactId(), System.currentTimeMillis());
+            if (claimed == null) {
+                continue;
+            }
+            try {
+                objects.delete(claimed.storageKey());
+                repository.markDeleted(claimed.artifactId(), System.currentTimeMillis());
+                deleted++;
+            } catch (RuntimeException error) {
+                log.warn("[Artifact] 会话删除产物失败 artifact={} err={}",
+                        claimed.artifactId(), error.getMessage());
+            }
+        }
+        return deleted;
+    }
+
     private ChatArtifactView store(
             ArtifactToolContext context,
             String toolName,

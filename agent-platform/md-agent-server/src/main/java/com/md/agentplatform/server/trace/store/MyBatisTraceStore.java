@@ -145,6 +145,31 @@ public class MyBatisTraceStore implements TraceStore {
     }
 
     @Override
+    public int deleteRunIds(List<String> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return 0;
+        }
+        List<String> ids = runIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        int events = 0;
+        int runs = 0;
+        for (int from = 0; from < ids.size(); from += 200) {
+            List<String> slice = ids.subList(from, Math.min(ids.size(), from + 200));
+            events += eventMapper.delete(
+                    Wrappers.<AgentRunEventEntity>lambdaQuery()
+                            .in(AgentRunEventEntity::getRunId, slice));
+            runs += runMapper.deleteBatchIds(slice);
+        }
+        log.info("trace 归档按会话清理: runs={} events={}", runs, events);
+        return runs;
+    }
+
+    @Override
     public int deleteOlderThan(long cutoffMs) {
         if (cutoffMs <= 0) {
             return 0;

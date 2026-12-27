@@ -216,6 +216,18 @@ public class ArtifactRepository {
                 ArtifactService.STATUS_DELETED);
     }
 
+    /** 会话删除不依赖当前 agent 名：同一会话可能由多个 agent 产出文件。 */
+    public List<ArtifactRecord> listSessionForOwner(String ownerId, String sessionId) {
+        return jdbc.query(
+                "SELECT " + COLUMNS + " FROM md_chat_artifact"
+                        + " WHERE owner_id = ? AND session_id = ? AND status <> ?"
+                        + " ORDER BY created_at_ms, artifact_id",
+                this::map,
+                ownerId == null ? "" : ownerId,
+                sessionId,
+                ArtifactService.STATUS_DELETED);
+    }
+
     /** 给后台清理任务取一小批到期、失败残留或上次删除中断的记录。 */
     public List<ArtifactRecord> findCleanupCandidates(long nowMs, long staleBeforeMs, int limit) {
         int bounded = Math.max(1, Math.min(limit, 500));

@@ -189,6 +189,35 @@ public class ChatAttachmentArchiveService {
         return result;
     }
 
+    /** 会话硬删除：先删对象，再删元数据；对象删除失败只告警，不阻断会话主记录删除。 */
+    public int deleteSession(String ownerId, String sessionId) {
+        ensureSchema();
+        String owner = ownerId == null ? "" : ownerId.trim();
+        List<String> keys = jdbc.query(
+                "SELECT a.storage_key FROM md_chat_archive_attachment a"
+                        + " JOIN md_chat_archive_message m ON m.message_id = a.message_id"
+                        + " WHERE m.owner_id = ? AND m.session_id = ?"
+                        + " AND a.storage_key IS NOT NULL AND a.storage_key <> ''",
+                (rs, rowNum) -> rs.getString(1),
+                owner, sessionId);
+        ChatAttachmentObjectStore store = objectStoreProvider.getIfAvailable();
+        if (store != null) {
+            for (String key : keys) {
+                try {
+                    store.delete(key);
+                } catch (RuntimeException error) {
+                    log.warn("[ChatAttachment] 删除会话附件对象失败 key={} err={}",
+                            key, error.getMessage());
+                }
+            }
+        }
+        return jdbc.update(
+                "DELETE a FROM md_chat_archive_attachment a"
+                        + " JOIN md_chat_archive_message m ON m.message_id = a.message_id"
+                        + " WHERE m.owner_id = ? AND m.session_id = ?",
+                owner, sessionId);
+    }
+
     private void ensureSchema() {
         if (schemaReady.get()) {
             return;

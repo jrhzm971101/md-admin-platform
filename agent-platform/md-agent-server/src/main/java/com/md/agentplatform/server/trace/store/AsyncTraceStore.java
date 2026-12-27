@@ -159,6 +159,15 @@ public class AsyncTraceStore implements TraceStore {
         offer(new Clear());
     }
 
+    @Override
+    public int deleteRunIds(List<String> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return 0;
+        }
+        offer(new DeleteRuns(List.copyOf(runIds)));
+        return 0;
+    }
+
     // ==================================================================================
     // 读：同步直通下游
     // ==================================================================================
@@ -253,6 +262,8 @@ public class AsyncTraceStore implements TraceStore {
                 quietPersistRun(save.entity());
             } else if (task instanceof Clear) {
                 quietClear();
+            } else if (task instanceof DeleteRuns deleteRuns) {
+                quietDeleteRuns(deleteRuns.runIds());
             }
         }
         flushEvents(pendingEvents);
@@ -288,6 +299,14 @@ public class AsyncTraceStore implements TraceStore {
             delegate.clearAll();
         } catch (Throwable t) {
             log.error("trace 归档清空失败", t);
+        }
+    }
+
+    private void quietDeleteRuns(List<String> runIds) {
+        try {
+            delegate.deleteRunIds(runIds);
+        } catch (Throwable t) {
+            log.error("trace 归档按 run 删除失败 runIds={}", runIds.size(), t);
         }
     }
 
@@ -459,7 +478,7 @@ public class AsyncTraceStore implements TraceStore {
      * 归档任务。用 sealed + record：任务种类是闭集，新增一种时编译器会在
      * {@link #flush} 的分支上提示（配合 switch 模式匹配），不会漏改。
      */
-    private sealed interface Task permits SaveRun, AppendEvent, Clear {
+    private sealed interface Task permits SaveRun, AppendEvent, Clear, DeleteRuns {
     }
 
     /** 写一行 run 快照。 */
@@ -472,5 +491,9 @@ public class AsyncTraceStore implements TraceStore {
 
     /** 清空归档（与写入共享顺序线，原因见类注释第四节）。 */
     private record Clear() implements Task {
+    }
+
+    /** 会话删除：排在此前写入之后，避免后台归档又把刚删掉的 run 写回来。 */
+    private record DeleteRuns(List<String> runIds) implements Task {
     }
 }

@@ -70,6 +70,9 @@ public class AgentSessionAdminService {
     @Autowired(required = false)
     private ChatMessageArchiveService messageArchive;
 
+    @Autowired(required = false)
+    private ChatSessionLifecycleService lifecycle;
+
     public AgentSessionAdminService(AgentSessionMapper mapper, AgentStateAdminService stateService) {
         this.mapper = mapper;
         this.stateService = stateService;
@@ -112,9 +115,26 @@ public class AgentSessionAdminService {
             Boolean hasSnapshot,
             int limit,
             int offset) {
+        return list(agentId, source, fromMs, toMs, keyword, hasState, hasSnapshot,
+                false, limit, offset);
+    }
+
+    public AgentSessionViews.SessionPage list(
+            String agentId,
+            String source,
+            Long fromMs,
+            Long toMs,
+            String keyword,
+            Boolean hasState,
+            Boolean hasSnapshot,
+            boolean includeArchived,
+            int limit,
+            int offset) {
         List<SessionAggregateRow> all = mapper.aggregateSessions();
         Map<String, List<String>> memories = memoriesBySlotId();
         Set<String> snapshots = hasSnapshot == null ? Set.of() : snapshotSlots();
+        Set<String> archived = includeArchived || lifecycle == null
+                ? Set.of() : lifecycle.archivedKeys();
 
         String agentNeedle = blankToNull(agentId);
         String sourceNeedle = blankToNull(source);
@@ -122,6 +142,10 @@ public class AgentSessionAdminService {
 
         List<PreparedSession> matched = new ArrayList<>();
         for (SessionAggregateRow row : all) {
+            if (archived.contains(ChatSessionTitleService.mapKey(
+                    row.getUserId(), row.getSessionId()))) {
+                continue;
+            }
             List<String> agents = split(row.getAgents());
             List<String> sources = split(row.getSources());
             if (agentNeedle != null && !agents.contains(agentNeedle)) {

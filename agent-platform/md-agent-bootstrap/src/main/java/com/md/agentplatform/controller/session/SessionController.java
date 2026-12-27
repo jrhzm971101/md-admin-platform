@@ -1,12 +1,19 @@
 package com.md.agentplatform.controller.session;
 
 import com.md.agentplatform.server.session.AgentSessionAdminService;
+import com.md.agentplatform.server.session.ChatSessionLifecycleService;
+import com.md.agentplatform.server.dataaccess.DataRoleAccessService;
 import com.md.agentplatform.model.session.response.AgentSessionViews;
 import com.md.agentplatform.model.session.request.SessionTitleUpdateRequest;
 import com.md.agentplatform.model.session.response.SessionTitleView;
 import com.md.agentplatform.model.state.response.AgentStateViews;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -53,6 +60,12 @@ public class SessionController {
 
     private final AgentSessionAdminService service;
 
+    @Autowired(required = false)
+    private ChatSessionLifecycleService lifecycle;
+
+    @Autowired(required = false)
+    private DataRoleAccessService access;
+
     public SessionController(AgentSessionAdminService service) {
         this.service = service;
     }
@@ -73,10 +86,14 @@ public class SessionController {
             @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "hasState", required = false) Boolean hasState,
             @RequestParam(name = "hasSnapshot", required = false) Boolean hasSnapshot,
+            @RequestParam(name = "includeArchived", defaultValue = "false") boolean includeArchived,
             @RequestParam(name = "limit", defaultValue = "10") int limit,
             @RequestParam(name = "offset", defaultValue = "0") int offset) {
-        return blocking(() -> service.list(
-                agentId, source, from, to, keyword, hasState, hasSnapshot, limit, offset));
+        return blocking(() -> includeArchived
+                ? service.list(agentId, source, from, to, keyword, hasState, hasSnapshot,
+                        true, limit, offset)
+                : service.list(agentId, source, from, to, keyword, hasState, hasSnapshot,
+                        limit, offset));
     }
 
     /**
@@ -106,6 +123,57 @@ public class SessionController {
                 request.userId(), request.sessionId(), request.title())));
     }
 
+    /** 归档当前用户的会话：只从列表隐藏，不删除 run、记忆或消息。 */
+    @PostMapping("/archive")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<AgentSessionViews.LifecycleView> archive(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam("sessionId") String sessionId) {
+        return blocking(() -> {
+            requireLifecycle();
+            requireSessionAccess(jwt, userId);
+            return lifecycle.archive(userId, sessionId, actor(jwt));
+        });
+    }
+
+    @PostMapping("/unarchive")
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<AgentSessionViews.LifecycleView> unarchive(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam("sessionId") String sessionId) {
+        return blocking(() -> {
+            requireLifecycle();
+            requireSessionAccess(jwt, userId);
+            return lifecycle.unarchive(userId, sessionId);
+        });
+    }
+
+    /** 硬删除会话及其 run、Trace、归档消息、附件、Artifact、状态槽位。 */
+    @DeleteMapping
+    @PreAuthorize("@resourceAccessAuthorizer.hasPlatformPermission(authentication, 'agent:use')")
+    public Mono<AgentSessionViews.DeleteResult> delete(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam("sessionId") String sessionId) {
+        return blocking(() -> {
+            requireLifecycle();
+            requireSessionAccess(jwt, userId);
+            return lifecycle.delete(userId, sessionId);
+        });
+    }
+
+    @GetMapping("/lifecycle")
+    public Mono<AgentSessionViews.LifecycleView> lifecycle(
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam("sessionId") String sessionId) {
+        return blocking(() -> {
+            requireLifecycle();
+            return lifecycle.status(userId, sessionId);
+        });
+    }
+
     /**
      * 对话页历史回放：读取追加式归档，而不是可被 Compaction 改写的 AgentState.context。
      * 旧会话归档为空时由前端回落旧的 state messages 接口。
@@ -129,5 +197,27 @@ public class SessionController {
      */
     private static <T> Mono<T> blocking(Supplier<T> work) {
         return Mono.fromCallable(work::get).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private void requireLifecycle() {
+        if (lifecycle == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "会话生命周期服务尚未初始化");
+        }
+    }
+
+    private void requireSessionAccess(Jwt jwt, String userId) {
+        if (access == null || access.isPrivileged(jwt)) {
+            return;
+        }
+        String actor = access.actor(jwt, null);
+        String subject = access.userId(jwt, null);
+        if (userId == null || (!userId.equals(actor) && !userId.equals(subject))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "只能管理自己的会话");
+        }
+    }
+
+    private String actor(Jwt jwt) {
+        return access == null ? "console" : access.actor(jwt, "console");
     }
 }
