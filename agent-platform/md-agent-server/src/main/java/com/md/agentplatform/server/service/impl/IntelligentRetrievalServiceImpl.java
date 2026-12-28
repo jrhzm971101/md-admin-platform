@@ -9,6 +9,7 @@ import com.md.agentplatform.model.rsp.DoubaoEmbeddingRsp;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.rag.ElasticsearchReadRetry;
 import com.md.agentplatform.server.rag.RagResourceService;
 import com.md.agentplatform.server.rag.RagTextUtils;
 import com.md.agentplatform.server.service.EmbeddingService;
@@ -108,7 +109,8 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
 
     private List<Hit<ElasticDocRsp>> searchBM25(String query, String userId) {
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "retrieval.bm25", () -> esClient.search(s -> s
                     .index(rrf.getIndexName())
                     .size(rrf.getRrfWindow())
                     .query(q -> q.bool(b -> b
@@ -116,7 +118,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                             .must(m -> m.multiMatch(mm -> mm
                                     .fields("title^2", "content", "summary")
                                     .query(query))))),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             return response.hits().hits();
         } catch (Exception e) {
             log.error("[RRF] BM25 检索失败: {}", e.getMessage(), e);
@@ -130,7 +132,8 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
             return List.of();
         }
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "retrieval.sparse", () -> esClient.search(s -> s
                     .index(rrf.getIndexName())
                     .size(rrf.getRrfWindow())
                     .query(q -> q.bool(b -> b
@@ -138,7 +141,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                             .must(m -> m.sparseVector(sv -> sv
                                     .field("summarySparse")
                                     .queryVector(sparseEmbeddings))))),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             return response.hits().hits();
         } catch (Exception e) {
             log.error("[RRF] 稀疏向量检索失败: {}", e.getMessage(), e);
@@ -151,7 +154,8 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
             return List.of();
         }
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "retrieval.knn", () -> esClient.search(s -> s
                     .index(rrf.getIndexName())
                     .knn(k -> k
                             .field("contentDense")
@@ -159,7 +163,7 @@ public class IntelligentRetrievalServiceImpl implements IntelligentRetrievalServ
                             .numCandidates(rrf.getKnnCandidates())
                             .filter(accessControl.readFilter())
                             .queryVector(Arrays.asList(denseEmbeddings))),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             return response.hits().hits();
         } catch (Exception e) {
             log.error("[RRF] kNN 检索失败: {}", e.getMessage(), e);

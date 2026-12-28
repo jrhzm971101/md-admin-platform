@@ -95,7 +95,8 @@ public class RagResourceService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "resourceId 不能为空");
         }
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "resources.resolve", () -> esClient.search(s -> s
                     .index(rrfProperties.getIndexName())
                     .query(q -> q.nested(n -> n
                             .path("resources")
@@ -103,7 +104,7 @@ public class RagResourceService {
                                     .field("resources.resourceId")
                                     .value(resourceId)))))
                     .size(1),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             for (var hit : response.hits().hits()) {
                 if (hit.source() == null || hit.source().getResources() == null) {
                     continue;

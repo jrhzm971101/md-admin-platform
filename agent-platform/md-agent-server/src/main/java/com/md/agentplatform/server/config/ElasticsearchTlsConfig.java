@@ -14,6 +14,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 
+import java.util.concurrent.TimeUnit;
+
 /**
  * Elasticsearch NLB 证书适配。
  *
@@ -55,7 +57,12 @@ public class ElasticsearchTlsConfig {
             }
             return httpClient
                     .setSSLContext(bundle.createSslContext())
-                    .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE);
+                    .setSSLHostnameVerifier(NoopHostnameVerifier.INSTANCE)
+                    /*
+                     * 公网 NLB 会回收空闲连接。池中连接存活时间必须短于中间设备空闲超时，
+                     * 否则下一次搜索会复用已被回收的连接并收到 Connection reset。
+                     */
+                    .setConnectionTimeToLive(30, TimeUnit.SECONDS);
         });
     }
 }

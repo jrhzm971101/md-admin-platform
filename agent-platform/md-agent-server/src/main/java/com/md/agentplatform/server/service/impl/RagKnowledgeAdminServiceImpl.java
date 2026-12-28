@@ -13,6 +13,7 @@ import com.md.agentplatform.model.rag.response.WikiSyncStatusView;
 import com.md.agentplatform.model.rsp.ElasticDocRsp;
 import com.md.agentplatform.server.config.RrfProperties;
 import com.md.agentplatform.server.rag.RagAccessControl;
+import com.md.agentplatform.server.rag.ElasticsearchReadRetry;
 import com.md.agentplatform.server.rag.RagResourceStorage;
 import com.md.agentplatform.server.rag.RagResourceService;
 import com.md.agentplatform.server.rag.RagTextUtils;
@@ -70,7 +71,8 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
         int safeSize = Math.max(1, Math.min(size, 100));
         Query query = listQuery(keyword, docType);
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "documents.list", () -> esClient.search(s -> s
                     .index(rrfProperties.getIndexName())
                     .query(query)
                     .collapse(c -> c.field("parentDocId"))
@@ -81,7 +83,7 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                             .order(SortOrder.Desc)))
                     .aggregations("documents", a -> a
                             .cardinality(c -> c.field("parentDocId"))),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             long total = response.aggregations().get("documents").cardinality().value();
             List<RagDocumentView> items = new ArrayList<>();
             for (Hit<ElasticDocRsp> hit : response.hits().hits()) {
@@ -105,12 +107,13 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                 .filter(accessControl.readFilter())
                 .must(m -> m.term(t -> t.field("parentDocId").value(parentDocId)))));
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "documents.detail", () -> esClient.search(s -> s
                     .index(rrfProperties.getIndexName())
                     .query(query)
                     .collapse(c -> c.field("parentDocId"))
                     .size(1),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             if (response.hits().hits().isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "文档不存在");
             }
@@ -131,14 +134,15 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                 .filter(accessControl.readFilter())
                 .must(m -> m.term(t -> t.field("parentDocId").value(parentDocId)))));
         try {
-            SearchResponse<ElasticDocRsp> response = esClient.search(s -> s
+            SearchResponse<ElasticDocRsp> response = ElasticsearchReadRetry.execute(
+                    "documents.chunks", () -> esClient.search(s -> s
                     .index(rrfProperties.getIndexName())
                     .query(query)
                     .sort(so -> so.field(f -> f
                             .field("chunkIndex")
                             .order(SortOrder.Asc)))
                     .size(1000),
-                    ElasticDocRsp.class);
+                    ElasticDocRsp.class));
             List<RagChunkView> chunks = new ArrayList<>();
             for (Hit<ElasticDocRsp> hit : response.hits().hits()) {
                 ElasticDocRsp source = hit.source();
@@ -242,7 +246,8 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
 
     private long count(Query query, int mode) {
         try {
-            SearchResponse<Void> response = esClient.search(s -> {
+            SearchResponse<Void> response = ElasticsearchReadRetry.execute(
+                    "documents.stats", () -> esClient.search(s -> {
                 s.index(rrfProperties.getIndexName())
                         .query(query)
                         .size(0)
@@ -252,7 +257,7 @@ public class RagKnowledgeAdminServiceImpl implements RagKnowledgeAdminService {
                             .cardinality(c -> c.field("parentDocId")));
                 }
                 return s;
-            }, Void.class);
+            }, Void.class));
             if (mode == 0) {
                 return response.aggregations().get("documents").cardinality().value();
             }
