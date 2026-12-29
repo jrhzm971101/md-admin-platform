@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Agent 运行时管理 —— 唯一装配入口。
@@ -48,6 +49,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AgentManager {
 
     private static final Logger log = LoggerFactory.getLogger(AgentManager.class);
+
+    /** 审批恢复标记：目标不是独立顶层 Agent，而是该 Harness 父 Agent 的子 Agent。 */
+    public static final String RESUME_PARENT_AGENT_ATTR = "md.agent.resumeParentAgent";
+    public static final String RESUME_PARENT_SESSION_ATTR = "md.agent.resumeParentSession";
 
     private final Map<String, Agent> agents = new ConcurrentHashMap<>();
 
@@ -265,23 +270,99 @@ public class AgentManager {
             ctx.put(ScheduleToolContext.class,
                     new ScheduleToolContext(name, ctx.getUserId()));
         }
-        Flux<AgentEvent> execution = runCoordinator.execute(
-                name,
-                ctx,
-                () -> {
-                    applySubagentPolicy(name, ctx);
-                    syncPermissionContext(name, a, ctx);
-                    if (a instanceof ReActAgent react) {
-                        return withExecutionDeadline(a, ctx, react.streamEvents(msgs, ctx));
-                    }
-                    if (a instanceof HarnessAgent harness) {
-                        return withExecutionDeadline(a, ctx, harness.streamEvents(msgs, ctx));
-                    }
-                    throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
-                },
-                () -> interruptForLeaseLoss(a, ctx),
-                () -> interruptForLeaseLoss(a, ctx));
+        String resumeParent = ctx == null ? null : ctx.get(RESUME_PARENT_AGENT_ATTR);
+        if (resumeParent != null && !resumeParent.isBlank()
+                && isSharedSubagent(resumeParent, name)) {
+            return streamSharedSubagentResume(resumeParent, name, a, msgs, ctx);
+        }
+        String resumeRunId = ctx == null ? null : ctx.get(AgentRunCoordinator.RESUME_RUN_ID_ATTR);
+        return streamCoordinated(name, a, msgs, ctx, resumeRunId);
+    }
+
+    private Flux<AgentEvent> streamCoordinated(
+            String name,
+            Agent a,
+            List<Msg> msgs,
+            RuntimeContext ctx,
+            String resumeRunId) {
+        java.util.function.Supplier<Flux<AgentEvent>> executionFactory = () -> {
+            applySubagentPolicy(name, ctx);
+            syncPermissionContext(name, a, ctx);
+            if (a instanceof ReActAgent react) {
+                return withExecutionDeadline(a, ctx, react.streamEvents(msgs, ctx));
+            }
+            if (a instanceof HarnessAgent harness) {
+                return withExecutionDeadline(a, ctx, harness.streamEvents(msgs, ctx));
+            }
+            throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
+        };
+        Runnable interrupt = () -> interruptForLeaseLoss(a, ctx);
+        Flux<AgentEvent> execution = resumeRunId != null && !resumeRunId.isBlank()
+                ? runCoordinator.resume(name, ctx, resumeRunId, executionFactory, interrupt, interrupt)
+                : runCoordinator.execute(name, ctx, executionFactory, interrupt, interrupt);
         return bootstrapTraceRecorder.recordIfMissing(a, ctx, msgs, execution);
+    }
+
+    /**
+     * 恢复 SHARED Harness 子 Agent：不申请自己的沙箱，而是临时附着父会话已有的 SESSION 沙箱。
+     */
+    private Flux<AgentEvent> streamSharedSubagentResume(
+            String parentName,
+            String childName,
+            Agent registeredChild,
+            List<Msg> msgs,
+            RuntimeContext ctx) {
+        Agent parent = agents.get(parentName);
+        if (!(parent instanceof HarnessAgent parentHarness)) {
+            throw new IllegalStateException(
+                    "SHARED 子 Agent 的父实例不是 Harness: " + parentName);
+        }
+        String parentSessionId = ctx.get(RESUME_PARENT_SESSION_ATTR);
+        if (parentSessionId == null || parentSessionId.isBlank()) {
+            throw new IllegalStateException("缺少父会话 sessionId，无法恢复 SHARED 子 Agent");
+        }
+        AtomicReference<Agent> runtimeChild = new AtomicReference<>();
+        java.util.function.Supplier<Flux<AgentEvent>> executionFactory = () ->
+                SharedHarnessSubagentSupport.resume(
+                        parentHarness,
+                        parentSessionId,
+                        ctx.getUserId(),
+                        childName,
+                        msgs,
+                        ctx,
+                        (child, effectiveContext) -> {
+                            runtimeChild.set(child);
+                            applySubagentPolicy(childName, effectiveContext);
+                            syncPermissionContext(childName, child, effectiveContext);
+                        },
+                        (child, stream) -> withExecutionDeadline(child, ctx, stream));
+        Runnable interrupt = () -> {
+            Agent child = runtimeChild.get();
+            if (child != null) {
+                interruptForLeaseLoss(child, ctx);
+            }
+        };
+        Flux<AgentEvent> execution = runCoordinator.execute(
+                childName,
+                ctx,
+                executionFactory,
+                interrupt,
+                interrupt);
+        return bootstrapTraceRecorder.recordIfMissing(registeredChild, ctx, msgs, execution);
+    }
+
+    private boolean isSharedSubagent(String parentName, String childName) {
+        if (definitionResolver == null) {
+            return false;
+        }
+        AgentDefinition parent = definitionResolver.resolve(parentName);
+        if (parent == null || parent.getSubAgents() == null
+                || !parent.getSubAgents().contains(childName)) {
+            return false;
+        }
+        Map<String, String> modes = parent.getSubAgentWorkspaceModes();
+        return modes != null
+                && "SHARED".equalsIgnoreCase(modes.getOrDefault(childName, "ISOLATED"));
     }
 
     /**

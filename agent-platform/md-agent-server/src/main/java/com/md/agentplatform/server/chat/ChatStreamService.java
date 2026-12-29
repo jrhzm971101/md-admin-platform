@@ -15,6 +15,7 @@ import com.md.agentplatform.server.agent.middleware.AgentTraceRuntime;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
 import com.md.agentplatform.server.common.UserFacingErrors;
+import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 import com.md.agentplatform.server.session.ChatSessionTitleService;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
@@ -30,6 +31,7 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.ContentBlock;
@@ -107,6 +109,16 @@ public class ChatStreamService {
      * 终端 run 的可回放帧在内存中保留一段时间；更长久的最终回答已经落在消息归档里。
      */
     private static final long DETACHED_RUN_RETENTION_MS = 2 * 60_000L;
+
+    /**
+     * 审批恢复绑定：顶层 run 复用原 runId；子 Agent 恢复则带上其所属 Harness 父会话，
+     * 让 SHARED workspace 子 Agent 能重新附着到父会话的 SESSION 沙箱。
+     */
+    private record ResumeBinding(
+            String runId,
+            String parentAgentId,
+            String parentSessionId) {
+    }
 
     private final AgentManager agentManager;
     private final PendingConfirmationStore confirmationStore;
@@ -477,6 +489,9 @@ public class ChatStreamService {
         boolean subagentTarget = pending.hasSubagentTarget();
         String resumeAgent = subagentTarget ? pending.targetAgentName() : pending.agentId();
         String resumeSession = subagentTarget ? pending.targetSessionId() : pending.sessionId();
+        ResumeBinding binding = subagentTarget
+                ? new ResumeBinding(null, pending.agentId(), pending.sessionId())
+                : new ResumeBinding(pending.runId(), null, null);
         return executeDetached(
                 resumeAgent,
                 List.of(resume),
@@ -485,7 +500,8 @@ public class ChatStreamService {
                 subagentTarget ? "subagent" : AgentTraceRun.SOURCE_CONSOLE,
                 pending.turnId(),
                 observer,
-                List.of());
+                List.of(),
+                binding);
     }
 
     /**
@@ -647,8 +663,22 @@ public class ChatStreamService {
             String inheritedTurnId,
             Consumer<ChatStreamEvent> observer,
             List<ChatContentPart> archiveParts) {
+        return executeDetached(agentId, msgs, sessionId, userId, source, inheritedTurnId,
+                observer, archiveParts, null);
+    }
+
+    private Flux<ChatStreamEvent> executeDetached(
+            String agentId,
+            List<Msg> msgs,
+            String sessionId,
+            String userId,
+            String source,
+            String inheritedTurnId,
+            Consumer<ChatStreamEvent> observer,
+            List<ChatContentPart> archiveParts,
+            ResumeBinding resumeBinding) {
         return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId,
-                true, observer, archiveParts);
+                true, observer, archiveParts, resumeBinding);
     }
 
     private Flux<ChatStreamEvent> execute(
@@ -661,9 +691,28 @@ public class ChatStreamService {
             boolean detached,
             Consumer<ChatStreamEvent> observer,
             List<ChatContentPart> archiveParts) {
+        return execute(agentId, msgs, sessionId, userId, source, inheritedTurnId,
+                detached, observer, archiveParts, null);
+    }
+
+    private Flux<ChatStreamEvent> execute(
+            String agentId,
+            List<Msg> msgs,
+            String sessionId,
+            String userId,
+            String source,
+            String inheritedTurnId,
+            boolean detached,
+            Consumer<ChatStreamEvent> observer,
+            List<ChatContentPart> archiveParts,
+            ResumeBinding resumeBinding) {
         return Flux.defer(() -> {
             long startedAt = System.currentTimeMillis();
-            String runId = TraceRunIdGenerator.next();
+            String runId = resumeBinding != null
+                    && resumeBinding.runId() != null
+                    && !resumeBinding.runId().isBlank()
+                    ? resumeBinding.runId()
+                    : TraceRunIdGenerator.next();
             String turnId = inheritedTurnId == null || inheritedTurnId.isBlank()
                     ? "turn-" + runId : inheritedTurnId;
             RuntimeContext ctx = RuntimeContext.builder()
@@ -672,6 +721,16 @@ public class ChatStreamService {
                     .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
                     .put(AgentTraceRegistry.SOURCE_ATTR, source)
                     .build();
+            if (resumeBinding != null) {
+                if (resumeBinding.runId() != null && !resumeBinding.runId().isBlank()) {
+                    ctx.put(AgentRunCoordinator.RESUME_RUN_ID_ATTR, resumeBinding.runId());
+                }
+                if (resumeBinding.parentAgentId() != null) {
+                    ctx.put(AgentManager.RESUME_PARENT_AGENT_ATTR, resumeBinding.parentAgentId());
+                    ctx.put(AgentManager.RESUME_PARENT_SESSION_ATTR,
+                            resumeBinding.parentSessionId());
+                }
+            }
             ArtifactService artifacts = artifactService;
             ChatMessageArchiveService archive = messageArchive;
             if (artifacts != null) {
@@ -850,6 +909,15 @@ public class ChatStreamService {
                                         "ASSISTANT");
                             }
                             if (!forwardedSubagent) {
+                                GenerateReason reason = result.getResult() == null
+                                        ? null : result.getResult().getGenerateReason();
+                                if (reason == GenerateReason.PERMISSION_ASKING) {
+                                    // 框架在等待人工确认后会发出带 PERMISSION_ASKING 的
+                                    // AgentResultEvent 并正常结束本次事件流。它不是业务结论：
+                                    // 不能发 final、不能归档终态，也不能提前过期确认单。
+                                    status.set(ChatStreamEvent.STATUS_WAITING);
+                                    return Flux.fromIterable(out);
+                                }
                                 /*
                                  * AgentResultEvent 代表主 Agent 这一轮已经真正产出终态。
                                  * 即使此前收到过确认事件、状态一度是 WAITING，也不能据此

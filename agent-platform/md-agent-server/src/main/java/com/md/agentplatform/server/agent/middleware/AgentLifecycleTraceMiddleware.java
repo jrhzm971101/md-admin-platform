@@ -9,6 +9,7 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.MiddlewareBase;
@@ -74,6 +75,7 @@ public class AgentLifecycleTraceMiddleware implements MiddlewareBase {
 
         StringBuilder result = new StringBuilder();
         AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicReference<GenerateReason> resultReason = new AtomicReference<>();
         return Flux.defer(() -> {
                     if (owner) {
                         MDC.put(RequestIdentity.RUN_MDC_KEY, state.traceRun.getRunId());
@@ -85,11 +87,25 @@ public class AgentLifecycleTraceMiddleware implements MiddlewareBase {
                 .doOnNext(event -> {
                     state.eventCounts.merge(event.getType().name(), 1, Integer::sum);
                     collectResultText(event, result);
+                    if (event instanceof AgentResultEvent resultEvent
+                            && (resultEvent.getSource() == null
+                            || resultEvent.getSource().isBlank())
+                            && resultEvent.getResult() != null) {
+                        resultReason.set(resultEvent.getResult().getGenerateReason());
+                    }
                 })
                 .doOnError(failure::set)
                 .doFinally(signal -> {
                     if (owner) {
-                        finishRun(state, result.toString(), failure.get(), signal);
+                        // PERMISSION_ASKING 表示本轮主动暂停，不是成功终态。保留 RUNNING，
+                        // 审批通过后复用同一 runId 继续写事件，避免链路提前显示 SUCCESS。
+                        boolean waitingForConfirmation =
+                                resultReason.get() == GenerateReason.PERMISSION_ASKING
+                                        && failure.get() == null
+                                        && signal == SignalType.ON_COMPLETE;
+                        if (!waitingForConfirmation) {
+                            finishRun(state, result.toString(), failure.get(), signal);
+                        }
                         MDC.remove(RequestIdentity.RUN_MDC_KEY);
                         MDC.remove(RequestIdentity.AGENT_MDC_KEY);
                     }

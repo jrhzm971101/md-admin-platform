@@ -107,6 +107,26 @@ public interface AgentRunExecutionMapper extends BaseMapper<AgentRunExecutionEnt
     int updateTransition(AgentRunExecutionEntity execution);
 
     /**
+     * 审批通过后原地恢复等待中的 run。这里允许 owner 变化，因为审批请求可能落在另一个实例；
+     * 乐观锁 version 保证并发审批只有一个恢复者。
+     */
+    @Update("""
+            UPDATE md_agent_run_execution
+               SET status = 'RUNNING',
+                   owner_instance = #{ownerInstance},
+                   lease_expires_at_ms = #{leaseExpiresAtMs},
+                   heartbeat_at_ms = #{heartbeatAtMs},
+                   status_reason = NULL,
+                   updated_at_ms = #{updatedAtMs},
+                   version = version + 1
+             WHERE run_id = #{runId}
+               AND status = 'WAITING_APPROVAL'
+               AND active_session_key IS NOT NULL
+               AND version = #{version}
+            """)
+    int resumeWaiting(AgentRunExecutionEntity execution);
+
+    /**
      * 原子回收过期租约。
      *
      * <p>只有租约已经过期时才能成功；如果 owner 恰好完成续租，本语句返回 0，

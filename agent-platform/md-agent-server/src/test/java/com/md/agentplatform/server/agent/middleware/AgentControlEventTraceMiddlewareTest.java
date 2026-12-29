@@ -9,7 +9,9 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.ConfirmResult;
 import io.agentscope.core.event.CustomEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
+import io.agentscope.core.event.RequestStopEvent;
 import io.agentscope.core.event.UserConfirmResultEvent;
+import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.harness.agent.context.ContextManifest;
 import org.junit.jupiter.api.Test;
@@ -148,5 +150,28 @@ class AgentControlEventTraceMiddlewareTest {
                 AgentTraceEvent.PHASE_CONTROL.equals(event.phase())
                         && "REQUIRE_USER_CONFIRM".equals(
                                 event.metadata().get("frameworkEventType"))));
+    }
+
+    @Test
+    void permissionStopIsShownAsPausedForConfirmationInsteadOfGenericStop() {
+        AgentTraceRegistry registry = new AgentTraceRegistry();
+        AgentTraceRun run = registry.start("t_agent", AgentTraceRun.AGENT_KIND_REACT,
+                "s-pause", "admin", Map.of("messages", List.of()));
+        RuntimeContext ctx = RuntimeContext.builder()
+                .sessionId("s-pause").userId("admin").build();
+        ctx.put(AgentTraceRuntime.RUN_STATE_KEY, new AgentTraceRunState(run, null));
+        AgentControlEventTraceMiddleware middleware =
+                new AgentControlEventTraceMiddleware(
+                        new AgentTraceRuntime(registry, new PlatformRuntimeProperties()));
+
+        middleware.onAgentEvent(null, ctx,
+                new RequestStopEvent("permission asking", GenerateReason.PERMISSION_ASKING));
+
+        AgentTraceEvent waiting = run.getEvents().stream()
+                .filter(event -> "等待工具确认（执行暂停）".equals(event.title()))
+                .filter(event -> event.output() != null)
+                .findFirst()
+                .orElseThrow();
+        assertEquals("WAITING_CONFIRMATION", waiting.output().get("state"));
     }
 }

@@ -14,6 +14,7 @@ import io.agentscope.core.event.RequireExternalExecutionEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.SubagentExposedEvent;
 import io.agentscope.core.event.UserConfirmResultEvent;
+import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.middleware.MiddlewareBase;
 import io.agentscope.harness.agent.context.ContextManifest;
@@ -123,9 +124,15 @@ public class AgentControlEventTraceMiddleware implements MiddlewareBase {
             toolName = firstToolName(denied.getDeniedToolCalls(), "tool_confirm");
             input.put("tools", toolSummaries(denied.getDeniedToolCalls()));
             output.put("state", "DENIED");
-        } else if (event instanceof RequestStopEvent) {
-            title = "收到停止请求";
-            output.put("state", "STOP_REQUESTED");
+        } else if (event instanceof RequestStopEvent stop) {
+            if (stop.getGenerateReason() == GenerateReason.PERMISSION_ASKING) {
+                title = "等待工具确认（执行暂停）";
+                output.put("state", "WAITING_CONFIRMATION");
+                output.put("pause", true);
+            } else {
+                title = "收到停止请求";
+                output.put("state", "STOP_REQUESTED");
+            }
         } else if (event instanceof ExceedMaxItersEvent max) {
             title = "达到最大迭代次数";
             output.put("state", "EXCEED_MAX_ITERS");

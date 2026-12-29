@@ -161,6 +161,21 @@ final class TraceToolPayloads {
         if (text == null || text.isBlank()) {
             return false;
         }
+        String trimmed = text.trim();
+        // 平台内工具统一把可预期业务失败包装成 "[tool] ❌ ..." 返回，框架只看到
+        // handler 正常返回，因此这里必须补识别，否则链路会把“未找到工作区/推送失败”
+        // 错标成 SUCCESS。
+        int prefixEnd = trimmed.startsWith("[") ? trimmed.indexOf(']') : -1;
+        if (prefixEnd > 1) {
+            String body = trimmed.substring(prefixEnd + 1).strip();
+            if (body.startsWith("❌")
+                    || body.contains("失败:")
+                    || body.contains("失败：")
+                    || body.contains("错误:")
+                    || body.contains("错误：")) {
+                return true;
+            }
+        }
         String compact = text.replace(" ", "").replace("\n", "").replace("\r", "");
         int at = compact.indexOf("\"errcode\":");
         if (at < 0) {

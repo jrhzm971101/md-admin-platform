@@ -8,6 +8,7 @@ import com.md.agentplatform.model.chat.response.ToolApprovalView;
 import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.model.chat.request.ChatContentPart;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
+import com.md.agentplatform.server.runtime.AgentRunCoordinator;
 import com.md.agentplatform.server.runtime.AgentRunExecutionStore;
 
 import com.md.agentplatform.server.agent.AgentManager;
@@ -20,6 +21,7 @@ import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.event.ThinkingBlockDeltaEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.message.TextBlock;
@@ -494,6 +496,37 @@ class ChatStreamServiceTest {
                 store.listHistory(10).get(0).status());
     }
 
+    @Test
+    void permissionAskingResultKeepsConfirmationPendingInsteadOfFinishingAsSuccess() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "call-push", "git-push", Map.of("environment", "uat", "repoDir", "lms"));
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        AgentResultEvent asking = new AgentResultEvent(
+                msg("等待用户确认 git-push")
+                        .withGenerateReason(GenerateReason.PERMISSION_ASKING));
+        ChatStreamService service = new ChatStreamService(
+                stubManager(Flux.just(
+                        new RequireUserConfirmEvent("reply-push", List.of(toolCall)),
+                        asking)),
+                store);
+        ChatMessageArchiveService archive = mock(ChatMessageArchiveService.class);
+        ReflectionTestUtils.setField(service, "messageArchive", archive);
+
+        List<ChatStreamEvent> frames = service.chat(AGENT, "push", "s-1", "admin")
+                .collectList()
+                .block();
+
+        assertEquals(List.of("run", "confirm", "done"), types(frames),
+                "PERMISSION_ASKING 不是最终结论，不能产生 final 帧");
+        assertEquals(ChatStreamEvent.STATUS_WAITING, frames.get(2).data().get("status"));
+        assertEquals(1, store.list().size(), "等待审批期间确认单必须保持 PENDING");
+        assertEquals(PendingConfirmation.STATUS_PENDING,
+                store.listHistory(10).get(0).status());
+        org.mockito.Mockito.verify(archive, org.mockito.Mockito.never())
+                .completeTurn(anyString(), anyString(), anyString(), anyString(),
+                        anyString(), anyString(), any());
+    }
+
     /**
      * 子 Agent 的确认事件会被 Harness 转发进父事件流。应创建带子 Agent 目标的工单，
      * 但不能把仍在运行的父 run 置为 WAITING，也不能把子 Agent 的正文透传给父页面。
@@ -554,6 +587,8 @@ class ChatStreamServiceTest {
                 "nine_data_agent", "sub-child");
         AtomicReference<String> resumedAgent = new AtomicReference<>();
         AtomicReference<String> resumedSession = new AtomicReference<>();
+        AtomicReference<String> resumedParent = new AtomicReference<>();
+        AtomicReference<String> resumedParentSession = new AtomicReference<>();
         AgentManager manager = new AgentManager() {
             @Override
             public boolean exists(String name) {
@@ -564,6 +599,8 @@ class ChatStreamServiceTest {
             public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
                 resumedAgent.set(name);
                 resumedSession.set(ctx.getSessionId());
+                resumedParent.set(ctx.get(AgentManager.RESUME_PARENT_AGENT_ATTR));
+                resumedParentSession.set(ctx.get(AgentManager.RESUME_PARENT_SESSION_ATTR));
                 return Flux.just(new AgentResultEvent(msg("子 Agent 已继续完成")));
             }
         };
@@ -580,6 +617,9 @@ class ChatStreamServiceTest {
 
         assertEquals("nine_data_agent", resumedAgent.get());
         assertEquals("sub-child", resumedSession.get());
+        assertEquals(AGENT, resumedParent.get(),
+                "共享子 Agent 恢复时必须携带父 Agent，才能重新附着父沙箱");
+        assertEquals("s-parent", resumedParentSession.get());
         assertTrue(types(frames).contains("final"));
         assertEquals("CONSUMED", store.listHistory(10).get(0).status());
         assertEquals(PendingConfirmation.RESUME_COMPLETED,
@@ -608,6 +648,7 @@ class ChatStreamServiceTest {
                 "call-1", "delete_pod", Map.of("environment", "prod"));
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<List<Msg>> resumeInput = new AtomicReference<>();
+        AtomicReference<String> resumedRunId = new AtomicReference<>();
         AgentManager manager = new AgentManager() {
             @Override
             public boolean exists(String name) {
@@ -620,6 +661,7 @@ class ChatStreamServiceTest {
                     return Flux.just(new RequireUserConfirmEvent("reply-1", List.of(toolCall)));
                 }
                 resumeInput.set(msgs);
+                resumedRunId.set(ctx.get(AgentRunCoordinator.RESUME_RUN_ID_ATTR));
                 assertEquals("s-1", ctx.getSessionId());
                 assertEquals("console", ctx.getUserId());
                 return Flux.just(new TextBlockDeltaEvent("r2", "b2", "已拒绝"));
@@ -649,6 +691,10 @@ class ChatStreamServiceTest {
                 (io.agentscope.core.event.ConfirmResult) ((List<?>) confirmResults).get(0);
         assertTrue(result.isConfirmed());
         assertEquals(1, result.getRules().size(), "始终允许应携带一条工具级 ALLOW 规则");
+        assertEquals(
+                String.valueOf(first.get(0).data().get("runId")),
+                resumedRunId.get(),
+                "审批恢复必须沿用原 runId，不能把旧 run 标成功后另起一条");
     }
 
     /**

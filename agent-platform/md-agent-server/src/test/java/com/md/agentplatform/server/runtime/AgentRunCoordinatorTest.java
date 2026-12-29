@@ -8,6 +8,7 @@ import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
+import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import org.junit.jupiter.api.AfterEach;
@@ -69,6 +70,43 @@ class AgentRunCoordinatorTest {
         assertEquals("test-owner", store.owner(runId));
         assertEquals("user-1", store.user(runId));
         assertEquals("session-1", store.session(runId));
+    }
+
+    @Test
+    void permissionAskingKeepsRunWaitingAndApprovalResumesTheSameRun() {
+        String runId = TraceRunIdGenerator.next();
+
+        List<AgentEvent> paused = coordinator.execute(
+                        "agent-1",
+                        context(runId, "user-1", "session-1"),
+                        () -> Flux.<AgentEvent>just(new AgentResultEvent(
+                                msg("等待工具确认")
+                                        .withGenerateReason(GenerateReason.PERMISSION_ASKING))),
+                        () -> {
+                        })
+                .collectList()
+                .block();
+
+        assertEquals(1, paused.size());
+        assertEquals(AgentRunExecutionStatus.WAITING_APPROVAL, store.status(runId));
+        assertTrue(store.active().containsKey(store.find(runId).getActiveSessionKey()),
+                "等待审批期间仍要占用会话，但不能提前收口为 DONE");
+
+        List<AgentEvent> resumed = coordinator.resume(
+                        "agent-1",
+                        context(runId, "user-1", "session-1"),
+                        runId,
+                        () -> Flux.<AgentEvent>just(new AgentResultEvent(msg("已完成"))),
+                        () -> {
+                        },
+                        () -> {
+                        })
+                .collectList()
+                .block();
+
+        assertEquals(1, resumed.size());
+        assertEquals(AgentRunExecutionStatus.DONE, store.status(runId));
+        assertTrue(store.active().isEmpty());
     }
 
     @Test
@@ -176,6 +214,7 @@ class AgentRunCoordinatorTest {
     void downstreamCancellationPersistsCancelledAndReleasesLease() throws Exception {
         String runId = TraceRunIdGenerator.next();
         CountDownLatch acquired = new CountDownLatch(1);
+        CountDownLatch subscribed = new CountDownLatch(1);
         CountDownLatch terminated = new CountDownLatch(1);
         store.afterAcquire = acquired::countDown;
         store.afterTerminal = terminated::countDown;
@@ -183,11 +222,14 @@ class AgentRunCoordinatorTest {
         Disposable subscription = coordinator.execute(
                         "agent-1",
                         context(runId, "user-1", "session-1"),
-                        Flux::never,
+                        () -> Flux.<AgentEvent>never().doOnSubscribe(
+                                ignored -> subscribed.countDown()),
                         () -> {
                         })
                 .subscribe();
         assertTrue(acquired.await(1, TimeUnit.SECONDS));
+        assertTrue(subscribed.await(1, TimeUnit.SECONDS),
+                "必须先确认内部执行流已订阅，再模拟下游取消");
         subscription.dispose();
 
         // boundedElastic 在完整测试集里可能被大量并发测试占满；这里是验证“最终收尾”，
@@ -305,6 +347,33 @@ class AgentRunCoordinatorTest {
         @Override
         public boolean markDone(String runId, String ownerInstance, long nowMs) {
             return finish(runId, ownerInstance, current -> current.markDone(nowMs));
+        }
+
+        @Override
+        public boolean waitForApproval(
+                String runId, String ownerInstance, long nowMs, long leaseExpiresAtMs) {
+            AgentRunExecutionEntity current = byRunId.get(runId);
+            if (current == null || !ownerInstance.equals(current.getOwnerInstance())
+                    || current.terminal()) {
+                return false;
+            }
+            if (current.statusAsEnum() == AgentRunExecutionStatus.WAITING_APPROVAL) {
+                return true;
+            }
+            current.waitForApproval(nowMs, leaseExpiresAtMs);
+            return true;
+        }
+
+        @Override
+        public AgentRunExecutionEntity resume(
+                String runId, String ownerInstance, long nowMs, long leaseExpiresAtMs) {
+            AgentRunExecutionEntity current = byRunId.get(runId);
+            if (current == null
+                    || current.statusAsEnum() != AgentRunExecutionStatus.WAITING_APPROVAL) {
+                return null;
+            }
+            current.resume(nowMs, leaseExpiresAtMs, ownerInstance);
+            return current;
         }
 
         @Override

@@ -144,6 +144,17 @@ public class AgentRunExecutionEntity {
         transitionTo(AgentRunExecutionStatus.WAITING_APPROVAL, nowMs, null);
     }
 
+    /**
+     * 暂停执行并延长租约。
+     *
+     * <p>等待人工确认时事件流已经结束，协调器不会再发送心跳；如果不在这里延长租约，
+     * 同会话下一次请求会在几十秒后把仍在等待中的 run 误判成 ORPHANED。
+     */
+    public void waitForApproval(long nowMs, long leaseExpiresAtMs) {
+        transitionTo(AgentRunExecutionStatus.WAITING_APPROVAL, nowMs, null);
+        renewLease(nowMs, leaseExpiresAtMs);
+    }
+
     public void resume(long nowMs, long leaseExpiresAtMs, String ownerInstance) {
         requireText(ownerInstance, "ownerInstance");
         transitionTo(AgentRunExecutionStatus.RUNNING, nowMs, null);

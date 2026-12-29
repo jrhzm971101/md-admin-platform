@@ -107,6 +107,33 @@ public class MyBatisAgentRunExecutionStore implements AgentRunExecutionStore {
     }
 
     @Override
+    public boolean waitForApproval(
+            String runId, String ownerInstance, long nowMs, long leaseExpiresAtMs) {
+        AgentRunExecutionEntity current = mapper.selectById(runId);
+        if (current == null || !ownerInstance.equals(current.getOwnerInstance())
+                || current.terminal()) {
+            return false;
+        }
+        if (current.statusAsEnum() == AgentRunExecutionStatus.WAITING_APPROVAL) {
+            return true;
+        }
+        current.waitForApproval(nowMs, leaseExpiresAtMs);
+        return mapper.updateTransition(current) == 1;
+    }
+
+    @Override
+    public AgentRunExecutionEntity resume(
+            String runId, String ownerInstance, long nowMs, long leaseExpiresAtMs) {
+        AgentRunExecutionEntity current = mapper.selectById(runId);
+        if (current == null
+                || current.statusAsEnum() != AgentRunExecutionStatus.WAITING_APPROVAL) {
+            return null;
+        }
+        current.resume(nowMs, leaseExpiresAtMs, ownerInstance);
+        return mapper.resumeWaiting(current) == 1 ? current : null;
+    }
+
+    @Override
     public boolean markFailed(String runId, String ownerInstance, long nowMs,
                               String errorCode, String errorMessage) {
         return transitionOwned(runId, ownerInstance, current ->

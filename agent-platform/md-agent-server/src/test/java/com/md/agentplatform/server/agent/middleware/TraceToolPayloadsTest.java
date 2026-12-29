@@ -47,4 +47,14 @@ class TraceToolPayloadsTest {
         assertFalse(summary.contains("leak"));
         assertFalse(summary.contains("labels"));
     }
+
+    @Test
+    void platformToolErrorMarkerIsClassifiedAsBusinessFailure() {
+        assertTrue(TraceToolPayloads.hasBusinessError(
+                "[git-push] ❌ 沙箱内未找到代码工作区: /workspace/code/lms"));
+        assertTrue(TraceToolPayloads.hasBusinessError(
+                "[git-push] 推送失败: remote rejected"));
+        assertFalse(TraceToolPayloads.hasBusinessError(
+                "[git-push] ✅ 已通过沙箱 Git 推送"));
+    }
 }

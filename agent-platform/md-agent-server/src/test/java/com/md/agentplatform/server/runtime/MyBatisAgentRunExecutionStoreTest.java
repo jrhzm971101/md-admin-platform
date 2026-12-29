@@ -84,6 +84,30 @@ class MyBatisAgentRunExecutionStoreTest {
     }
 
     @Test
+    void waitingApprovalExtendsLeaseAndApprovalResumesSameRowWithNewOwner() {
+        AgentRunExecutionMapper mapper = mock(AgentRunExecutionMapper.class);
+        MyBatisAgentRunExecutionStore store = new MyBatisAgentRunExecutionStore(mapper);
+        AgentRunExecutionEntity active = candidate("run-wait");
+
+        when(mapper.selectById("run-wait")).thenReturn(active);
+        when(mapper.updateTransition(active)).thenReturn(1);
+        assertTrue(store.waitForApproval(
+                "run-wait", "owner", NOW + 1_000, NOW + 601_000));
+        assertEquals(AgentRunExecutionStatus.WAITING_APPROVAL, active.statusAsEnum());
+        assertEquals(NOW + 601_000, active.getLeaseExpiresAtMs());
+
+        when(mapper.resumeWaiting(active)).thenReturn(1);
+        AgentRunExecutionEntity resumed = store.resume(
+                "run-wait", "new-owner", NOW + 2_000, NOW + 32_000);
+
+        assertEquals("run-wait", resumed.getRunId());
+        assertEquals(AgentRunExecutionStatus.RUNNING, resumed.statusAsEnum());
+        assertEquals("new-owner", resumed.getOwnerInstance());
+        assertEquals(NOW + 32_000, resumed.getLeaseExpiresAtMs());
+        verify(mapper).resumeWaiting(active);
+    }
+
+    @Test
     void ownerMismatchAndLostOptimisticLockDoNotFinalize() {
         AgentRunExecutionMapper mapper = mock(AgentRunExecutionMapper.class);
         MyBatisAgentRunExecutionStore store = new MyBatisAgentRunExecutionStore(mapper);

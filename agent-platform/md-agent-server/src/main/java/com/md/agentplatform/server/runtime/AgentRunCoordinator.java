@@ -2,17 +2,22 @@ package com.md.agentplatform.server.runtime;
 
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
+import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import com.md.agentplatform.server.trace.TraceRunIdGenerator;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentResultEvent;
+import io.agentscope.core.message.GenerateReason;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -40,18 +45,32 @@ public class AgentRunCoordinator {
 
     private static final Logger log = LoggerFactory.getLogger(AgentRunCoordinator.class);
 
+    /** RuntimeContext 标记：本次调用是审批恢复，必须复用该 runId，而不是重新抢占会话。 */
+    public static final String RESUME_RUN_ID_ATTR = "md.runtime.resumeRunId";
+
     private final AgentRunExecutionStore store;
     private final AgentPlatformProperties properties;
     private final AgentInstanceId instanceId;
+    private final PlatformRuntimeProperties runtimeProperties;
     private final ScheduledExecutorService heartbeatScheduler;
 
     public AgentRunCoordinator(
             AgentRunExecutionStore store,
             AgentPlatformProperties properties,
             AgentInstanceId instanceId) {
+        this(store, properties, instanceId, null);
+    }
+
+    @Autowired
+    public AgentRunCoordinator(
+            AgentRunExecutionStore store,
+            AgentPlatformProperties properties,
+            AgentInstanceId instanceId,
+            PlatformRuntimeProperties runtimeProperties) {
         this.store = store;
         this.properties = properties;
         this.instanceId = instanceId;
+        this.runtimeProperties = runtimeProperties;
         this.heartbeatScheduler = Executors.newScheduledThreadPool(2, runnable -> {
             Thread thread = new Thread(runnable, "agent-run-heartbeat");
             thread.setDaemon(true);
@@ -78,11 +97,37 @@ public class AgentRunCoordinator {
             Supplier<Flux<T>> streamFactory,
             Runnable leaseLost,
             Runnable cancelRequested) {
+        AtomicBoolean waitingApproval = new AtomicBoolean();
         return Flux.usingWhen(
                 Mono.fromCallable(() -> acquire(agentName, ctx))
                         .subscribeOn(Schedulers.boundedElastic()),
-                lease -> runWithLease(lease, ctx, streamFactory, leaseLost, cancelRequested),
-                lease -> cleanupDone(lease),
+                lease -> runWithLease(
+                        lease, ctx, streamFactory, leaseLost, cancelRequested, waitingApproval),
+                lease -> cleanupDone(lease, waitingApproval),
+                (lease, error) -> cleanupFailed(lease, error),
+                lease -> cleanupCancelled(lease));
+    }
+
+    /**
+     * 审批确认后恢复同一条等待中的 run。
+     *
+     * <p>不重新抢占会话，而是把原 WAITING_APPROVAL 记录原地推进回 RUNNING。
+     * 这样 runId、链路与执行记录都是连续的，也不会出现“旧 run 已 DONE、恢复另起一条”的假成功。
+     */
+    public <T> Flux<T> resume(
+            String agentName,
+            RuntimeContext ctx,
+            String resumeRunId,
+            Supplier<Flux<T>> streamFactory,
+            Runnable leaseLost,
+            Runnable cancelRequested) {
+        AtomicBoolean waitingApproval = new AtomicBoolean();
+        return Flux.usingWhen(
+                Mono.fromCallable(() -> resumeLease(agentName, ctx, resumeRunId))
+                        .subscribeOn(Schedulers.boundedElastic()),
+                lease -> runWithLease(
+                        lease, ctx, streamFactory, leaseLost, cancelRequested, waitingApproval),
+                lease -> cleanupDone(lease, waitingApproval),
                 (lease, error) -> cleanupFailed(lease, error),
                 lease -> cleanupCancelled(lease));
     }
@@ -111,7 +156,7 @@ public class AgentRunCoordinator {
                 Mono.fromCallable(() -> acquire(agentName, ctx))
                         .subscribeOn(Schedulers.boundedElastic()),
                 lease -> runMonoWithLease(lease, ctx, callFactory, leaseLost, cancelRequested),
-                lease -> cleanupDone(lease),
+                lease -> cleanupDone(lease, new AtomicBoolean()),
                 (lease, error) -> cleanupFailed(lease, error),
                 lease -> cleanupCancelled(lease));
     }
@@ -121,7 +166,8 @@ public class AgentRunCoordinator {
             RuntimeContext ctx,
             Supplier<Flux<T>> streamFactory,
             Runnable leaseLost,
-            Runnable cancelRequested) {
+            Runnable cancelRequested,
+            AtomicBoolean waitingApproval) {
         AtomicBoolean terminating = new AtomicBoolean();
         AtomicBoolean leaseLossHandled = new AtomicBoolean();
         AtomicBoolean cancelHandled = new AtomicBoolean();
@@ -139,6 +185,7 @@ public class AgentRunCoordinator {
                 TimeUnit.MILLISECONDS);
 
         return Flux.defer(streamFactory)
+                .doOnNext(event -> trackApprovalPause(event, waitingApproval))
                 .doFinally(signal -> {
                     // 先阻止心跳再次触发，再进入 usingWhen 的异步收尾。
                     terminating.set(true);
@@ -206,6 +253,33 @@ public class AgentRunCoordinator {
         return acquired;
     }
 
+    private AgentRunExecutionEntity resumeLease(
+            String agentName, RuntimeContext ctx, String resumeRunId) {
+        if (ctx == null) {
+            throw new IllegalArgumentException("RuntimeContext 不能为空");
+        }
+        if (resumeRunId == null || resumeRunId.isBlank()) {
+            throw new IllegalArgumentException("resumeRunId 不能为空");
+        }
+        required(ctx.getUserId(), "userId");
+        required(ctx.getSessionId(), "sessionId");
+        AgentTraceRegistry.attachRunId(ctx, resumeRunId);
+        long now = System.currentTimeMillis();
+        AgentRunExecutionEntity resumed = store.resume(
+                resumeRunId,
+                instanceId.value(),
+                now,
+                now + leaseDurationMs());
+        if (resumed == null) {
+            throw new IllegalStateException(
+                    "run 无法恢复：不存在、已结束或不再处于等待确认状态: " + resumeRunId);
+        }
+        log.info("[RunExecution] 已恢复等待确认的 run={} agent={} user={} session={} owner={}",
+                resumed.getRunId(), agentName, resumed.getUserId(), resumed.getSessionId(),
+                resumed.getOwnerInstance());
+        return resumed;
+    }
+
     private void renewLease(
             AgentRunExecutionEntity lease,
             RuntimeContext ctx,
@@ -242,14 +316,47 @@ public class AgentRunCoordinator {
         }
     }
 
-    private Mono<Void> cleanupDone(AgentRunExecutionEntity lease) {
+    private Mono<Void> cleanupDone(
+            AgentRunExecutionEntity lease, AtomicBoolean waitingApproval) {
         return cleanup(lease, () -> {
             long now = System.currentTimeMillis();
-            return store.isCancelRequested(lease.getRunId(), lease.getOwnerInstance())
-                    ? store.markCancelled(lease.getRunId(), lease.getOwnerInstance(), now,
-                            "执行方已按用户请求停止")
-                    : store.markDone(lease.getRunId(), lease.getOwnerInstance(), now);
+            if (store.isCancelRequested(lease.getRunId(), lease.getOwnerInstance())) {
+                return store.markCancelled(lease.getRunId(), lease.getOwnerInstance(), now,
+                        "执行方已按用户请求停止");
+            }
+            if (waitingApproval.get()) {
+                boolean paused = store.waitForApproval(
+                        lease.getRunId(),
+                        lease.getOwnerInstance(),
+                        now,
+                        now + approvalWaitLeaseMs());
+                if (paused) {
+                    return true;
+                }
+                // waitForApproval 与取消请求并发时乐观锁可能失败；再确认一次取消态，
+                // 避免 CANCEL_REQUESTED 停在没有后续心跳的暂停边界上。
+                if (store.isCancelRequested(lease.getRunId(), lease.getOwnerInstance())) {
+                    return store.markCancelled(lease.getRunId(), lease.getOwnerInstance(), now,
+                            "执行方已按用户请求停止");
+                }
+                return false;
+            }
+            return store.markDone(lease.getRunId(), lease.getOwnerInstance(), now);
         });
+    }
+
+    /**
+     * 只认主 Agent 自己的 PERMISSION_ASKING 结果。Harness 会把子 Agent 的结果转发到父流，
+     * 子 Agent 等确认不能把仍在继续执行的父 run 错标为等待态。
+     */
+    private static void trackApprovalPause(Object event, AtomicBoolean waitingApproval) {
+        if (!(event instanceof AgentResultEvent result)
+                || (result.getSource() != null && !result.getSource().isBlank())) {
+            return;
+        }
+        waitingApproval.set(
+                result.getResult() != null
+                        && result.getResult().getGenerateReason() == GenerateReason.PERMISSION_ASKING);
     }
 
     private Mono<Void> cleanupFailed(AgentRunExecutionEntity lease, Throwable error) {
@@ -305,6 +412,17 @@ public class AgentRunCoordinator {
     private long cancelPollIntervalMs() {
         long configured = properties.getRunCancelPollMs();
         return Math.max(100L, Math.min(configured <= 0 ? 1_000L : configured, 1_000L));
+    }
+
+    private long approvalWaitLeaseMs() {
+        Duration ttl = runtimeProperties == null
+                ? Duration.ofMinutes(10)
+                : runtimeProperties.getChat().getPendingConfirmationTtl();
+        long ttlMs = ttl == null || ttl.isNegative() || ttl.isZero()
+                ? Duration.ofMinutes(10).toMillis()
+                : ttl.toMillis();
+        // 多留一个正常租约窗口，覆盖确认消费与后台恢复任务启动之间的短暂间隙。
+        return Math.max(leaseDurationMs(), ttlMs + leaseDurationMs());
     }
 
     private void pollCancellation(
