@@ -64,21 +64,70 @@ agent-platform:
         - plans/
         - tasks/
       exclude-paths:
-        - node_modules/
         - .git/
-        - target/
-        - dist/
-        - build/
-        - out/
-        - .gradle/
-        - .cache/
+        - .svn/
+        - .hg/
+        - .idea/
+        - .vscode/
+        - .history/
+        - _latest/
+        - _rebuild/
+        - lms-latest/
+        - "**/*-latest/**"
+        - _backup/
+        - _backups/
+        - _old/
+        - _archive/
+        - backup/
+        - backups/
+        - node_modules/
+        - bower_components/
+        - .pnpm-store/
+        - .npm/
+        - "**/.yarn/cache/**"
         - .venv/
         - venv/
         - __pycache__/
+        - .eggs/
+        - site-packages/
+        - .m2/
+        - target/
+        - build/
+        - dist/
+        - out/
+        - obj/
+        - coverage/
+        - htmlcov/
+        - .nyc_output/
+        - .gradle/
+        - .next/
+        - .nuxt/
+        - .svelte-kit/
+        - .angular/
+        - .turbo/
+        - .parcel-cache/
+        - .sass-cache/
+        - .vite/
+        - storybook-static/
+        - .cache/
+        - .pytest_cache/
+        - .mypy_cache/
+        - .ruff_cache/
+        - .tox/
+        - .nox/
+        - .ipynb_checkpoints/
+        - .direnv/
+        - .terraform/
+        - .serverless/
+        - .aws-sam/
+        - playwright-report/
+        - test-results/
+        - allure-results/
         - logs/
         - log/
         - tmp/
         - temp/
+        - .agentscope-tmp/
         - .skills-cache/
       max-hydrate-bytes: 134217728
       tos:
