@@ -389,25 +389,16 @@ public class CodeReviewService {
 
         Map<String, WorkspaceCodeReviewViews.FileChange> files = new LinkedHashMap<>();
         Map<String, long[]> numstat = parseNumstat(sandbox, context, absRepo, baseSha);
-        // name-status：A/M/D/Rxxx/Cxxx/T；R/C 行有旧路径与新路径两列
+        // name-status：A/M/D/Rxxx/Cxxx/T。使用 -z 获取未转义的原始 UTF-8 路径，
+        // 避免 git 默认把中文文件名输出成带引号的八进制转义串。
         ExecResult nameStatus = gitRawRaw(sandbox, context, absRepo,
-                "diff --name-status -M " + q(baseSha), 30);
+                "diff --name-status -z -M " + q(baseSha), 30);
         if (nameStatus != null && nameStatus.ok()) {
-            for (String line : lines(nameStatus.stdout())) {
-                String[] cols = line.split("\t", -1);
-                if (cols.length < 2) {
-                    continue;
-                }
-                String code = cols[0].isBlank() ? "M" : cols[0].substring(0, 1);
+            for (NameStatusEntry entry : parseNameStatusZ(nameStatus.stdout())) {
+                String code = entry.code();
                 String status = statusOf(code);
-                String oldPath = null;
-                String path;
-                if (("R".equals(code) || "C".equals(code)) && cols.length >= 3) {
-                    oldPath = cols[1];
-                    path = cols[2];
-                } else {
-                    path = cols[1];
-                }
+                String oldPath = entry.oldPath();
+                String path = entry.path();
                 long[] stat = numstat.getOrDefault(path, new long[]{0, 0});
                 boolean binary = stat[0] < 0;
                 files.put(path, new WorkspaceCodeReviewViews.FileChange(
@@ -498,17 +489,52 @@ public class CodeReviewService {
         return result;
     }
 
+    /**
+     * 解析 {@code git diff --name-status -z}。
+     *
+     * <p>每条记录是 {@code 状态\0路径\0}；重命名/复制是
+     * {@code Rxxx\0旧路径\0新路径\0}。路径全程不做 Git 引号解码，
+     * 直接保留仓库里的原始 UTF-8 文件名。
+     */
+    static List<NameStatusEntry> parseNameStatusZ(String stdout) {
+        List<NameStatusEntry> entries = new ArrayList<>();
+        if (stdout == null || stdout.isEmpty()) {
+            return entries;
+        }
+        String[] tokens = stdout.split("\0", -1);
+        int index = 0;
+        while (index < tokens.length) {
+            String codeToken = tokens[index++].trim();
+            if (codeToken.isEmpty()) {
+                continue;
+            }
+            String code = codeToken.substring(0, 1);
+            if (("R".equals(code) || "C".equals(code)) && index + 1 < tokens.length) {
+                String oldPath = tokens[index++];
+                String newPath = tokens[index++];
+                if (!newPath.isEmpty()) {
+                    entries.add(new NameStatusEntry(code, oldPath, newPath));
+                }
+            } else if (index < tokens.length) {
+                String path = tokens[index++];
+                if (!path.isEmpty()) {
+                    entries.add(new NameStatusEntry(code, null, path));
+                }
+            }
+        }
+        return entries;
+    }
+
     private String renamedOldPath(Sandbox sandbox, RuntimeContext context, String absRepo,
                                   String baseSha, String newPath) {
         ExecResult result = gitRawRaw(sandbox, context, absRepo,
-                "diff --name-status -M " + q(baseSha) + " -- " + q(newPath), 15);
+                "diff --name-status -z -M " + q(baseSha) + " -- " + q(newPath), 15);
         if (result == null || !result.ok()) {
             return null;
         }
-        for (String line : lines(result.stdout())) {
-            String[] cols = line.split("\t", -1);
-            if (cols.length >= 3 && cols[0].startsWith("R")) {
-                return cols[1];
+        for (NameStatusEntry entry : parseNameStatusZ(result.stdout())) {
+            if ("R".equals(entry.code())) {
+                return entry.oldPath();
             }
         }
         return null;
@@ -893,6 +919,9 @@ public class CodeReviewService {
     private static String repoNames(String rel) {
         int slash = rel.lastIndexOf('/');
         return slash >= 0 ? rel.substring(slash + 1) : rel;
+    }
+
+    record NameStatusEntry(String code, String oldPath, String path) {
     }
 
     private static String statusOf(String code) {
