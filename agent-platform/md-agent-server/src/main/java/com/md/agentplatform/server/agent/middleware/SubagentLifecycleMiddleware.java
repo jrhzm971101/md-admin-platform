@@ -80,6 +80,11 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
         if (tracker == null || ctx == null) {
             return next.apply(input);
         }
+        log.info("[SubagentLifecycle] enter agent={} session={} rootRun={} child={}",
+                agent == null ? null : agent.getName(),
+                ctx.getSessionId(),
+                tracker.parentRunId(ctx),
+                tracker.isChildContext(ctx));
         return tracker.isChildContext(ctx)
                 ? observeChild(agent, ctx, next.apply(input))
                 : observeParentDispatches(agent, ctx, next.apply(input));

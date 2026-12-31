@@ -2,6 +2,8 @@ package com.md.agentplatform.server.agent;
 
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.RuntimeContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -31,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Component
 public class SubagentRunTracker {
 
+    private static final Logger log = LoggerFactory.getLogger(SubagentRunTracker.class);
     public static final String ROOT_RUN_ID_ATTR = "md.subagent.rootRunId";
     public static final String ROOT_AGENT_ATTR = "md.subagent.rootAgent";
     public static final String ROOT_SESSION_ATTR = "md.subagent.rootSession";
@@ -52,6 +55,8 @@ public class SubagentRunTracker {
             return;
         }
         String runId = AgentTraceRegistry.peekRunId(ctx);
+        log.info("[SubagentTracker] bindRoot agent={} session={} runId={} childContext={}",
+                agentName, sessionId, runId, isChildContext(ctx));
         if (runId == null || runId.isBlank()) {
             return;
         }
