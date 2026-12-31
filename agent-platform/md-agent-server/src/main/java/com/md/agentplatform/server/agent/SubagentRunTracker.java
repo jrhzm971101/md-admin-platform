@@ -55,7 +55,7 @@ public class SubagentRunTracker {
             return;
         }
         String runId = AgentTraceRegistry.peekRunId(ctx);
-        log.info("[SubagentTracker] bindRoot agent={} session={} runId={} childContext={}",
+        log.debug("[SubagentTracker] bindRoot agent={} session={} runId={} childContext={}",
                 agentName, sessionId, runId, isChildContext(ctx));
         if (runId == null || runId.isBlank()) {
             return;

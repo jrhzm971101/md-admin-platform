@@ -120,8 +120,6 @@ public class AgentManager {
     void init() {
         // 定义 / prompt / 技能 / MCP 全部来自控制面表。
         registerAll(definitionResolver.resolveAll());
-        log.info("[SubagentGate] AgentManager wiring tracker={} barrier={}",
-                subagentRunTracker != null, subagentRunBarrier != null);
         log.info("[Agent] 加载完成（source=mysql），共 {} 个: {}", agents.size(), agents.keySet());
     }
 
@@ -301,14 +299,16 @@ public class AgentManager {
                 return withExecutionDeadline(a, ctx, react.streamEvents(msgs, ctx));
             }
             if (a instanceof HarnessAgent harness) {
-                Flux<AgentEvent> stream = harness.streamEvents(msgs, ctx);
                 if (subagentRunTracker != null && !subagentRunTracker.isChildContext(ctx)) {
+                    // Harness.streamEvents 会立即复制 RuntimeContext，根身份必须在复制前写入。
                     subagentRunTracker.bindRootContext(
                             ctx, name, ctx.getSessionId(), ctx.get(TURN_ID_ATTR));
-                    String parentRunId = subagentRunTracker.parentRunId(ctx);
-                    if (subagentRunBarrier != null && parentRunId != null) {
-                        stream = subagentRunBarrier.guard(parentRunId, ctx, harness, stream);
-                    }
+                }
+                Flux<AgentEvent> stream = harness.streamEvents(msgs, ctx);
+                String parentRunId = subagentRunTracker == null
+                        ? null : subagentRunTracker.parentRunId(ctx);
+                if (subagentRunBarrier != null && parentRunId != null) {
+                    stream = subagentRunBarrier.guard(parentRunId, ctx, harness, stream);
                 }
                 return withExecutionDeadline(a, ctx, stream);
             }
