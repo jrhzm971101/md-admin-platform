@@ -67,6 +67,14 @@ public interface PendingConfirmationStore {
     /** 只返回仍处于待处理状态的工单；已处理或已过期时抛错。 */
     PendingConfirmation get(String confirmationId);
 
+    /**
+     * 按框架 replyId 查找仍有效的待确认工单。
+     *
+     * <p>子 Agent 的确认事件会在子、父两侧都被观察到；按 replyId 幂等查询，保证后台子任务
+     * 与同步转发路径最终只生成一张确认单。
+     */
+    PendingConfirmation findPendingByReplyId(String replyId);
+
     PendingConfirmation take(
             String confirmationId,
             String agentId,
@@ -95,6 +103,9 @@ public interface PendingConfirmationStore {
      * @return 本次关闭的工单数量
      */
     int expirePendingForRun(String runId);
+
+    /** 父 run 被取消或异常收口时，连同其名下子 Agent 的确认单一并关闭。 */
+    int cancelPendingForParentRun(String parentRunId);
 
     static PendingConfirmationStore inMemory() {
         return new InMemoryPendingConfirmationStore();
@@ -190,6 +201,19 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
     }
 
     @Override
+    public PendingConfirmation findPendingByReplyId(String replyId) {
+        if (replyId == null || replyId.isBlank()) {
+            return null;
+        }
+        expirePastDue();
+        return records.values().stream()
+                .filter(item -> PendingConfirmation.STATUS_PENDING.equals(item.status()))
+                .filter(item -> replyId.equals(item.replyId()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    @Override
     public PendingConfirmation take(
             String confirmationId,
             String agentId,
@@ -272,6 +296,24 @@ final class InMemoryPendingConfirmationStore implements PendingConfirmationStore
                         withStatus(item, PendingConfirmation.STATUS_EXPIRED))) {
                     count += 1;
                 }
+            }
+        }
+        return count;
+    }
+
+    @Override
+    public int cancelPendingForParentRun(String parentRunId) {
+        if (parentRunId == null || parentRunId.isBlank()) {
+            return 0;
+        }
+        int count = 0;
+        for (var entry : records.entrySet()) {
+            PendingConfirmation item = entry.getValue();
+            if (PendingConfirmation.STATUS_PENDING.equals(item.status())
+                    && parentRunId.equals(item.runId())
+                    && records.replace(entry.getKey(), item,
+                    withStatus(item, PendingConfirmation.STATUS_EXPIRED))) {
+                count += 1;
             }
         }
         return count;

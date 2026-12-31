@@ -10,6 +10,7 @@ import com.md.agentplatform.server.agent.middleware.AgentLifecycleTraceMiddlewar
 import com.md.agentplatform.server.agent.middleware.AgentReasoningTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.AgentActingTraceMiddleware;
 import com.md.agentplatform.server.agent.middleware.AgentControlEventTraceMiddleware;
+import com.md.agentplatform.server.agent.middleware.SubagentLifecycleMiddleware;
 import com.md.agentplatform.server.agent.middleware.BusinessErrorGuardMiddleware;
 import com.md.agentplatform.server.agent.middleware.ReactContextGuardMiddleware;
 import com.md.agentplatform.server.config.AgentPlatformProperties;
@@ -156,6 +157,9 @@ public class ConfigurableAgentBuilder {
     /** 框架确认/控制事件的独立采集中间件；与主 trace 中间件共享 RunState。 */
     @Autowired(required = false)
     private AgentControlEventTraceMiddleware controlEventTraceMiddleware;
+
+    @Autowired(required = false)
+    private SubagentLifecycleMiddleware subagentLifecycleMiddleware;
 
     /** AgentScope 官方标准 OTel Span 中间件；SDK/Exporter 由 Spring 统一持有。 */
     @Autowired(required = false)
@@ -616,6 +620,9 @@ public class ConfigurableAgentBuilder {
         if (controlEventTraceMiddleware != null) {
             builder.middleware(controlEventTraceMiddleware);
         }
+        if (subagentLifecycleMiddleware != null) {
+            builder.middleware(subagentLifecycleMiddleware);
+        }
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);
         }
@@ -628,6 +635,9 @@ public class ConfigurableAgentBuilder {
         if (controlEventTraceMiddleware != null) {
             builder.middleware(controlEventTraceMiddleware);
         }
+        if (subagentLifecycleMiddleware != null) {
+            builder.middleware(subagentLifecycleMiddleware);
+        }
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);
         }
@@ -639,6 +649,9 @@ public class ConfigurableAgentBuilder {
         if (actingTraceMiddleware != null) builder.middleware(actingTraceMiddleware);
         if (controlEventTraceMiddleware != null) {
             builder.middleware(controlEventTraceMiddleware);
+        }
+        if (subagentLifecycleMiddleware != null) {
+            builder.middleware(subagentLifecycleMiddleware);
         }
         if (otelTracingMiddleware != null) {
             builder.middleware(otelTracingMiddleware);

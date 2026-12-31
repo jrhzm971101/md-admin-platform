@@ -11,6 +11,7 @@ import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
 
 import com.md.agentplatform.server.agent.AgentManager;
+import com.md.agentplatform.server.agent.SubagentRunTracker;
 import com.md.agentplatform.server.agent.middleware.AgentTraceRuntime;
 import com.md.agentplatform.server.artifact.ArtifactService;
 import com.md.agentplatform.server.artifact.ArtifactToolContext;
@@ -116,6 +117,7 @@ public class ChatStreamService {
      */
     private record ResumeBinding(
             String runId,
+            String parentRunId,
             String parentAgentId,
             String parentSessionId) {
     }
@@ -490,8 +492,9 @@ public class ChatStreamService {
         String resumeAgent = subagentTarget ? pending.targetAgentName() : pending.agentId();
         String resumeSession = subagentTarget ? pending.targetSessionId() : pending.sessionId();
         ResumeBinding binding = subagentTarget
-                ? new ResumeBinding(null, pending.agentId(), pending.sessionId())
-                : new ResumeBinding(pending.runId(), null, null);
+                ? new ResumeBinding(
+                        null, pending.runId(), pending.agentId(), pending.sessionId())
+                : new ResumeBinding(pending.runId(), null, null, null);
         return executeDetached(
                 resumeAgent,
                 List.of(resume),
@@ -623,6 +626,23 @@ public class ChatStreamService {
         }
     }
 
+    /** 取消/异常会终止整棵调用树，因此子 Agent 的待确认工单也要一起关闭。 */
+    private void cancelPendingConfirmationsForTree(String parentRunId) {
+        if (confirmationStore == null || parentRunId == null || parentRunId.isBlank()) {
+            return;
+        }
+        try {
+            int expired = confirmationStore.cancelPendingForParentRun(parentRunId);
+            if (expired > 0) {
+                log.info("[Chat] 已关闭父子调用树遗留确认工单 parentRun={} count={}",
+                        parentRunId, expired);
+            }
+        } catch (RuntimeException error) {
+            log.warn("[Chat] 关闭父子调用树确认工单失败 parentRun={} err={}",
+                    parentRunId, error.toString());
+        }
+    }
+
     private static String errorSummary(Throwable error) {
         return UserFacingErrors.forAgentExecution(error);
     }
@@ -718,6 +738,7 @@ public class ChatStreamService {
             RuntimeContext ctx = RuntimeContext.builder()
                     .sessionId(sessionId)
                     .userId(userId)
+                    .put(AgentManager.TURN_ID_ATTR, turnId)
                     .put(AgentTraceRegistry.RUN_ID_ATTR, runId)
                     .put(AgentTraceRegistry.SOURCE_ATTR, source)
                     .build();
@@ -729,6 +750,12 @@ public class ChatStreamService {
                     ctx.put(AgentManager.RESUME_PARENT_AGENT_ATTR, resumeBinding.parentAgentId());
                     ctx.put(AgentManager.RESUME_PARENT_SESSION_ATTR,
                             resumeBinding.parentSessionId());
+                }
+                if (resumeBinding.parentRunId() != null) {
+                    ctx.put(SubagentRunTracker.ROOT_RUN_ID_ATTR, resumeBinding.parentRunId());
+                    ctx.put(SubagentRunTracker.ROOT_AGENT_ATTR, resumeBinding.parentAgentId());
+                    ctx.put(SubagentRunTracker.ROOT_SESSION_ATTR, resumeBinding.parentSessionId());
+                    ctx.put(SubagentRunTracker.ROOT_TURN_ATTR, turnId);
                 }
             }
             ArtifactService artifacts = artifactService;
@@ -851,21 +878,28 @@ public class ChatStreamService {
                                             runId, confirm.getSource());
                                     return Flux.empty();
                                 }
-                                ApprovalMode childMode = approvalPolicyResolver == null
-                                        ? ApprovalMode.SELF
-                                        : approvalPolicyResolver.resolve(
-                                                target.agentId(), confirm.getToolCalls());
-                                PendingConfirmation childPending = confirmationStore.create(
-                                        agentId,
-                                        sessionId,
-                                        userId,
-                                        childMode,
-                                        turnId,
-                                        runId,
-                                        confirm.getReplyId(),
-                                        confirm.getToolCalls(),
-                                        target.agentId(),
-                                        target.sessionId());
+                                PendingConfirmation childPending =
+                                        confirmationStore.findPendingByReplyId(
+                                                confirm.getReplyId());
+                                if (childPending == null) {
+                                    // 后台子 Agent 的确认由 SubagentLifecycleMiddleware 先建单；
+                                    // 这里是同步转发路径的兜底，replyId 幂等避免双份工单。
+                                    ApprovalMode childMode = approvalPolicyResolver == null
+                                            ? ApprovalMode.SELF
+                                            : approvalPolicyResolver.resolve(
+                                                    target.agentId(), confirm.getToolCalls());
+                                    childPending = confirmationStore.create(
+                                            agentId,
+                                            sessionId,
+                                            userId,
+                                            childMode,
+                                            turnId,
+                                            runId,
+                                            confirm.getReplyId(),
+                                            confirm.getToolCalls(),
+                                            target.agentId(),
+                                            target.sessionId());
+                                }
                                 log.info("[Chat] 子 Agent 工具确认已入队 parentRun={} parentAgent={} "
                                                 + "childAgent={} childSession={} confirmation={} approvalMode={}",
                                         runId, agentId, target.agentId(), target.sessionId(),
@@ -955,7 +989,7 @@ public class ChatStreamService {
                     .onErrorResume(err -> {
                         if (executionReconciler.executionCancelled(runId)) {
                             status.set(ChatStreamEvent.STATUS_CANCELLED);
-                            expirePendingConfirmations(runId);
+                            cancelPendingConfirmationsForTree(runId);
                             if (archive != null
                                     && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
                                 archive.finishTurn(turnId, runId, "CANCELLED");
@@ -965,7 +999,7 @@ public class ChatStreamService {
                             return Flux.empty();
                         }
                         status.set(ChatStreamEvent.STATUS_ERROR);
-                        expirePendingConfirmations(runId);
+                        cancelPendingConfirmationsForTree(runId);
                         if (archive != null
                                 && AgentTraceRun.SOURCE_CONSOLE.equals(source)) {
                             archive.finishTurn(turnId, runId, "FAILED");

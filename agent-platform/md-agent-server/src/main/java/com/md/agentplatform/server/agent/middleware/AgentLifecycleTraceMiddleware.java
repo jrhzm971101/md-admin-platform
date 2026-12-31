@@ -3,6 +3,7 @@ package com.md.agentplatform.server.agent.middleware;
 import com.md.admin.common.core.web.RequestIdentity;
 import com.md.agentplatform.model.trace.model.AgentTraceErrorCode;
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
+import com.md.agentplatform.server.agent.SubagentRunTracker;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
@@ -14,6 +15,7 @@ import io.agentscope.core.message.Msg;
 import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.MiddlewareBase;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -32,9 +34,17 @@ import java.util.function.Function;
 public class AgentLifecycleTraceMiddleware implements MiddlewareBase {
 
     private final AgentTraceRuntime runtime;
+    private final SubagentRunTracker subagentRunTracker;
 
-    public AgentLifecycleTraceMiddleware(AgentTraceRuntime runtime) {
+    AgentLifecycleTraceMiddleware(AgentTraceRuntime runtime) {
+        this(runtime, null);
+    }
+
+    @Autowired
+    public AgentLifecycleTraceMiddleware(
+            AgentTraceRuntime runtime, SubagentRunTracker subagentRunTracker) {
         this.runtime = runtime;
+        this.subagentRunTracker = subagentRunTracker;
     }
 
     @Override
@@ -48,19 +58,29 @@ public class AgentLifecycleTraceMiddleware implements MiddlewareBase {
             Function<AgentInput, Flux<AgentEvent>> next) {
         List<Msg> inMsgs = input == null || input.msgs() == null ? List.of() : input.msgs();
         AgentTraceRunState existing = ctx.get(AgentTraceRuntime.RUN_STATE_KEY);
-        boolean owner = existing == null || existing.finished.get();
+        boolean continuation = Boolean.TRUE.equals(
+                ctx.get(SubagentRunTracker.CONTINUATION_ATTR));
+        if (continuation) {
+            ctx.put(SubagentRunTracker.CONTINUATION_ATTR, Boolean.FALSE);
+        }
+        boolean reuseOpenTrace = continuation && existing != null && !existing.finished.get();
+        boolean owner = existing == null || existing.finished.get() || reuseOpenTrace;
         String parentRunId = existing == null ? null : existing.traceRun.getRunId();
         String asyncTaskId = existing == null ? null : existing.asyncTaskOf(ctx.getSessionId());
         String suggestedRunId = existing == null ? AgentTraceRegistry.peekRunId(ctx) : null;
         AgentTraceRun preRegistered = existing == null
                 ? AgentTraceRegistry.peekTraceRun(ctx) : null;
         AgentTraceRegistry registry = runtime.traceRegistry();
-        AgentTraceRun traceRun = owner
+        AgentTraceRun traceRun = reuseOpenTrace
+                ? existing.traceRun
+                : owner
                 ? chooseOrStartRun(
                         registry, agent, ctx, inMsgs, suggestedRunId,
                         preRegistered, parentRunId, asyncTaskId)
                 : null;
-        AgentTraceRunState state = owner
+        AgentTraceRunState state = reuseOpenTrace
+                ? existing
+                : owner
                 ? new AgentTraceRunState(
                         traceRun,
                         existing == null
@@ -103,7 +123,13 @@ public class AgentLifecycleTraceMiddleware implements MiddlewareBase {
                                 resultReason.get() == GenerateReason.PERMISSION_ASKING
                                         && failure.get() == null
                                         && signal == SignalType.ON_COMPLETE;
-                        if (!waitingForConfirmation) {
+                        boolean waitingForChildren = failure.get() == null
+                                && signal == SignalType.ON_COMPLETE
+                                && subagentRunTracker != null
+                                && !subagentRunTracker.isChildContext(ctx)
+                                && subagentRunTracker.hasPendingForParent(
+                                        state.traceRun.getRunId());
+                        if (!waitingForConfirmation && !waitingForChildren) {
                             finishRun(state, result.toString(), failure.get(), signal);
                         }
                         MDC.remove(RequestIdentity.RUN_MDC_KEY);

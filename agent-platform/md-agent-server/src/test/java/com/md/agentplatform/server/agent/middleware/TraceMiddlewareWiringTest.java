@@ -15,7 +15,8 @@ class TraceMiddlewareWiringTest {
                 AgentLifecycleTraceMiddleware.class,
                 AgentReasoningTraceMiddleware.class,
                 AgentActingTraceMiddleware.class,
-                AgentControlEventTraceMiddleware.class)) {
+                AgentControlEventTraceMiddleware.class,
+                SubagentLifecycleMiddleware.class)) {
             assertEquals(1, type.getConstructors().length,
                     type.getSimpleName() + " must expose exactly one public constructor");
         }

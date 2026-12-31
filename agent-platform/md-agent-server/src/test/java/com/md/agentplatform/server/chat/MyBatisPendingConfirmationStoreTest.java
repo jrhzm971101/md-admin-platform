@@ -185,6 +185,27 @@ class MyBatisPendingConfirmationStoreTest {
         verify(mapper).expirePendingByRun("run-1");
     }
 
+    @Test
+    void childConfirmationCanBeLookedUpByReplyIdAndCancelledWithParentTree() {
+        PendingConfirmationMapper mapper = mock(PendingConfirmationMapper.class);
+        PendingConfirmationToolCodec codec =
+                new PendingConfirmationToolCodec(new ObjectMapper());
+        AgentConfirmationEntity row = row(codec);
+        row.setAgentName("e2_parent");
+        row.setTargetAgentName("nine_data_agent");
+        row.setTargetSessionId("sub-child");
+        when(mapper.findPendingByReplyId(eq("reply-1"), anyLong())).thenReturn(row);
+        when(mapper.expirePendingTreeByRun("run-1")).thenReturn(1);
+        MyBatisPendingConfirmationStore store = new MyBatisPendingConfirmationStore(mapper, codec);
+
+        PendingConfirmation pending = store.findPendingByReplyId("reply-1");
+        assertEquals("cfm-1", pending.confirmationId());
+        assertEquals("nine_data_agent", pending.targetAgentName());
+        assertEquals("sub-child", pending.targetSessionId());
+        assertEquals(1, store.cancelPendingForParentRun("run-1"));
+        verify(mapper).expirePendingTreeByRun("run-1");
+    }
+
     private static AgentConfirmationEntity row(PendingConfirmationToolCodec codec) {
         AgentConfirmationEntity row = new AgentConfirmationEntity();
         row.setConfirmationId("cfm-1");

@@ -121,6 +121,16 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
     }
 
     @Override
+    public PendingConfirmation findPendingByReplyId(String replyId) {
+        if (replyId == null || replyId.isBlank()) {
+            return null;
+        }
+        AgentConfirmationEntity entity =
+                mapper.findPendingByReplyId(replyId.trim(), System.currentTimeMillis());
+        return entity == null ? null : toDomain(entity);
+    }
+
+    @Override
     public PendingConfirmation take(
             String confirmationId,
             String agentId,
@@ -172,6 +182,14 @@ public class MyBatisPendingConfirmationStore implements PendingConfirmationStore
             return 0;
         }
         return mapper.expirePendingByRun(runId.trim());
+    }
+
+    @Override
+    public int cancelPendingForParentRun(String parentRunId) {
+        if (parentRunId == null || parentRunId.isBlank()) {
+            return 0;
+        }
+        return mapper.expirePendingTreeByRun(parentRunId.trim());
     }
 
     private AgentConfirmationEntity require(String confirmationId, String missingMessage) {

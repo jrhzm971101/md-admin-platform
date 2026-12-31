@@ -53,6 +53,7 @@ public class AgentManager {
     /** 审批恢复标记：目标不是独立顶层 Agent，而是该 Harness 父 Agent 的子 Agent。 */
     public static final String RESUME_PARENT_AGENT_ATTR = "md.agent.resumeParentAgent";
     public static final String RESUME_PARENT_SESSION_ATTR = "md.agent.resumeParentSession";
+    public static final String TURN_ID_ATTR = "md.agent.turnId";
 
     private final Map<String, Agent> agents = new ConcurrentHashMap<>();
 
@@ -104,6 +105,12 @@ public class AgentManager {
 
     @Autowired
     private PlatformRuntimeProperties runtimeProperties;
+
+    @Autowired(required = false)
+    private SubagentRunTracker subagentRunTracker;
+
+    @Autowired(required = false)
+    private SubagentRunBarrier subagentRunBarrier;
 
     /** 记录“沙箱等前置资源创建失败”的链路；这类失败发生在中间件链之前。 */
     @Autowired
@@ -292,15 +299,35 @@ public class AgentManager {
                 return withExecutionDeadline(a, ctx, react.streamEvents(msgs, ctx));
             }
             if (a instanceof HarnessAgent harness) {
-                return withExecutionDeadline(a, ctx, harness.streamEvents(msgs, ctx));
+                Flux<AgentEvent> stream = harness.streamEvents(msgs, ctx);
+                if (subagentRunTracker != null && !subagentRunTracker.isChildContext(ctx)) {
+                    subagentRunTracker.bindRootContext(
+                            ctx, name, ctx.getSessionId(), ctx.get(TURN_ID_ATTR));
+                    String parentRunId = subagentRunTracker.parentRunId(ctx);
+                    if (subagentRunBarrier != null && parentRunId != null) {
+                        stream = subagentRunBarrier.guard(parentRunId, ctx, harness, stream);
+                    }
+                }
+                return withExecutionDeadline(a, ctx, stream);
             }
             throw new IllegalStateException("不支持的 agent 类型: " + a.getClass());
         };
-        Runnable interrupt = () -> interruptForLeaseLoss(a, ctx);
+        Runnable interrupt = () -> interruptWithChildren(a, ctx);
         Flux<AgentEvent> execution = resumeRunId != null && !resumeRunId.isBlank()
                 ? runCoordinator.resume(name, ctx, resumeRunId, executionFactory, interrupt, interrupt)
                 : runCoordinator.execute(name, ctx, executionFactory, interrupt, interrupt);
         return bootstrapTraceRecorder.recordIfMissing(a, ctx, msgs, execution);
+    }
+
+    private void interruptWithChildren(Agent agent, RuntimeContext ctx) {
+        if (agent instanceof HarnessAgent harness
+                && subagentRunTracker != null
+                && subagentRunBarrier != null
+                && !subagentRunTracker.isChildContext(ctx)) {
+            subagentRunBarrier.cancelChildren(
+                    subagentRunTracker.parentRunId(ctx), ctx, harness);
+        }
+        interruptForLeaseLoss(agent, ctx);
     }
 
     /**
@@ -382,7 +409,7 @@ public class AgentManager {
             return execution;
         }
         Flux<AgentEvent> deadline = Mono.delay(max).flatMapMany(ignored -> {
-            interruptForLeaseLoss(agent, ctx);
+            interruptWithChildren(agent, ctx);
             return Flux.error(new AgentExecutionTimeoutException(max));
         });
         // merge 会等待所有源完成：主执行正常结束后仍被 10 分钟 timer 拖住。
