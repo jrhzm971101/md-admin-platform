@@ -120,6 +120,8 @@ public class AgentManager {
     void init() {
         // 定义 / prompt / 技能 / MCP 全部来自控制面表。
         registerAll(definitionResolver.resolveAll());
+        log.info("[SubagentGate] AgentManager wiring tracker={} barrier={}",
+                subagentRunTracker != null, subagentRunBarrier != null);
         log.info("[Agent] 加载完成（source=mysql），共 {} 个: {}", agents.size(), agents.keySet());
     }
 

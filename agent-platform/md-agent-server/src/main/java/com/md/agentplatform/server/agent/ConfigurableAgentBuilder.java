@@ -418,6 +418,8 @@ public class ConfigurableAgentBuilder {
                 platformProperties.getWorkspaceRoot())
                 .apply(builder, def, contextPolicy);
         applyTrace(builder, def);
+        log.info("[SubagentGate] {} lifecycleMiddleware={}",
+                def.getName(), subagentLifecycleMiddleware != null);
         builder.middleware(businessErrorGuard);
         Map<String, AtomicReference<AbstractFilesystem>> sharedFilesystemRefs =
                 new LinkedHashMap<>();

@@ -18,6 +18,8 @@ import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.GenerateReason;
 import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.MiddlewareBase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
@@ -47,6 +49,7 @@ import java.util.function.Function;
 @Component
 public class SubagentLifecycleMiddleware implements MiddlewareBase {
 
+    private static final Logger log = LoggerFactory.getLogger(SubagentLifecycleMiddleware.class);
     private static final Set<String> ASYNC_DISPATCH_STATUSES =
             Set.of("accepted", "timeout_promoted");
 
@@ -132,6 +135,9 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
                 return;
             }
             tracker.markDispatched(parentRunId, childSession, childAgent, taskId);
+            log.info(
+                    "[SubagentLifecycle] 已登记后台子任务 parentRun={} child={} session={} task={}",
+                    parentRunId, childAgent, childSession, taskId);
         });
     }
 
@@ -148,6 +154,9 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
             executionRunId = null;
         }
         tracker.markRunning(parentRunId, childSession, childAgent, executionRunId);
+        log.info(
+                "[SubagentLifecycle] 子 Agent 开始 parentRun={} child={} session={}",
+                parentRunId, childAgent, childSession);
 
         StringBuilder result = new StringBuilder();
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -163,6 +172,9 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
                 PendingConfirmation pending = getOrCreateChildConfirmation(
                         ctx, childAgent, childSession, parentRunId, confirm);
                 if (pending != null) {
+                    log.info(
+                            "[SubagentLifecycle] 子 Agent 等待确认 parentRun={} child={} session={} confirmation={}",
+                            parentRunId, childAgent, childSession, pending.confirmationId());
                     tracker.markWaiting(
                             parentRunId,
                             childSession,
