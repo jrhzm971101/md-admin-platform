@@ -186,9 +186,6 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
         AtomicBoolean waitingConfirmation = new AtomicBoolean();
 
         return source.doOnNext(event -> {
-            if (forwarded(event)) {
-                return;
-            }
             if (event instanceof RequireUserConfirmEvent confirm) {
                 waitingConfirmation.set(true);
                 PendingConfirmation pending = getOrCreateChildConfirmation(
@@ -209,6 +206,8 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
             } else if (event instanceof RequestStopEvent stop
                     && stop.getGenerateReason() == GenerateReason.PERMISSION_ASKING) {
                 waitingConfirmation.set(true);
+            } else if (forwarded(event)) {
+                return;
             } else if (event instanceof AgentResultEvent resultEvent
                     && resultEvent.getResult() != null) {
                 reason.set(resultEvent.getResult().getGenerateReason());

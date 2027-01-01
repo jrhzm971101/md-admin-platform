@@ -7,6 +7,7 @@ import com.md.agentplatform.server.chat.PendingConfirmationStore;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
 import io.agentscope.core.agent.Agent;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.AgentResultEvent;
 import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
@@ -187,5 +188,43 @@ class SubagentLifecycleMiddlewareTest {
         assertTrue(tracker.isWaiting("run-parent", "sub-child"));
         assertTrue(tracker.hasActiveChildren("run-parent"),
                 "父 Agent 的 agent_send/task_output 辅助调用不得把等待审批的子任务记成终态");
+    }
+
+    @Test
+    void forwardedChildConfirmationStillMarksChildWaiting() {
+        SubagentRunTracker tracker = new SubagentRunTracker();
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        SubagentLifecycleMiddleware middleware =
+                new SubagentLifecycleMiddleware(tracker, store, mock(ApprovalPolicyResolver.class));
+        RuntimeContext root = RuntimeContext.builder()
+                .userId("admin")
+                .sessionId("console-parent")
+                .put(AgentTraceRegistry.RUN_ID_ATTR, "run-parent")
+                .build();
+        tracker.bindRootContext(root, "parent_agent", "console-parent", "turn-1");
+        RuntimeContext child = RuntimeContext.builder(root)
+                .sessionId("sub-child")
+                .put(AgentTraceRegistry.RUN_ID_ATTR, "run-child")
+                .build();
+        Agent childAgent = mock(Agent.class);
+        when(childAgent.getName()).thenReturn("nine_data_agent");
+        ToolUseBlock tool = new ToolUseBlock(
+                "call-sql", "ninedata-sql-execute", Map.of("sql", "SELECT 1"));
+        AgentEvent forwardedConfirm = new RequireUserConfirmEvent(
+                "reply-sql", List.of(tool))
+                .withSource("console-parent/nine_data_agent/sub-child");
+
+        middleware.onAgent(
+                        childAgent,
+                        child,
+                        new AgentInput(List.of()),
+                        ignored -> Flux.just(forwardedConfirm))
+                .blockLast();
+
+        assertTrue(tracker.isWaiting("run-parent", "sub-child"),
+                "带 source 的转发确认事件也必须把子 Agent 记成 WAITING_APPROVAL");
+        assertTrue(tracker.hasActiveChildren("run-parent"),
+                "确认暂停后子任务不能提前进入终态");
+        assertEquals(1, store.list().size());
     }
 }
