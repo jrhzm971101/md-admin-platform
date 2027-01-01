@@ -201,6 +201,16 @@ public class SubagentRunTracker {
         return !activeChildSessions(parentRunId).isEmpty();
     }
 
+    /** 指定子会话是否正在等待人工确认。用于阻止父流程的辅助调用误覆盖等待态。 */
+    public boolean isWaiting(String parentRunId, String childSessionId) {
+        ParentScope scope = parentRunId == null ? null : parents.get(parentRunId);
+        if (scope == null || blank(childSessionId)) {
+            return false;
+        }
+        ChildState child = scope.children.get(childSessionId);
+        return child != null && child.status() == ChildStatus.WAITING_APPROVAL;
+    }
+
     /** 父模型已通过同步派发结果或 continuation 消费这些子会话。未终态子会话不受影响。 */
     public void acknowledge(String parentRunId, Set<String> childSessions) {
         ParentScope scope = parentRunId == null ? null : parents.get(parentRunId);

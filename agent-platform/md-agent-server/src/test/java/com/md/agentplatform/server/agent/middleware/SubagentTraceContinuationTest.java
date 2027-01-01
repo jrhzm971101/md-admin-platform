@@ -78,4 +78,39 @@ class SubagentTraceContinuationTest {
         assertEquals(1, registry.recent(10).stream()
                 .filter(item -> item.getRunId().equals("run-parent")).count());
     }
+
+    @Test
+    void approvalResumedChildRunKeepsParentRunId() {
+        AgentTraceRegistry registry = new AgentTraceRegistry();
+        AgentTraceRuntime runtime =
+                new AgentTraceRuntime(registry, new PlatformRuntimeProperties());
+        SubagentRunTracker tracker = new SubagentRunTracker();
+        AgentLifecycleTraceMiddleware middleware =
+                new AgentLifecycleTraceMiddleware(runtime, tracker);
+        Agent childAgent = mock(Agent.class);
+        when(childAgent.getName()).thenReturn("nine_data_agent");
+        RuntimeContext childCtx = RuntimeContext.builder()
+                .userId("admin")
+                .sessionId("sub-child")
+                .put(AgentTraceRegistry.RUN_ID_ATTR, "run-child-resume")
+                .put(SubagentRunTracker.ROOT_RUN_ID_ATTR, "run-parent")
+                .build();
+        Msg done = Msg.builder()
+                .role(MsgRole.ASSISTANT)
+                .textContent("子任务结果")
+                .generateReason(GenerateReason.MODEL_STOP)
+                .build();
+
+        middleware.onAgent(
+                        childAgent,
+                        childCtx,
+                        new AgentInput(List.of()),
+                        ignored -> Flux.just(new AgentResultEvent(done)))
+                .blockLast();
+
+        AgentTraceRun childRun = registry.get("run-child-resume");
+        assertEquals("run-parent", childRun.getParentRunId(),
+                "审批恢复出来的子 run 必须挂回原父链路，不能成为独立顶层链路");
+        assertEquals(AgentTraceRun.STATUS_SUCCESS, childRun.getStatus());
+    }
 }

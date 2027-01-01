@@ -16,6 +16,7 @@ import io.agentscope.core.event.RequireUserConfirmEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.GenerateReason;
+import io.agentscope.core.message.Msg;
 import io.agentscope.core.middleware.AgentInput;
 import io.agentscope.core.middleware.MiddlewareBase;
 import org.slf4j.Logger;
@@ -85,9 +86,10 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
                 ctx.getSessionId(),
                 tracker.parentRunId(ctx),
                 tracker.isChildContext(ctx));
+        Flux<AgentEvent> source = next.apply(input);
         return tracker.isChildContext(ctx)
-                ? observeChild(agent, ctx, next.apply(input))
-                : observeParentDispatches(agent, ctx, next.apply(input));
+                ? observeChild(agent, ctx, input, source)
+                : observeParentDispatches(agent, ctx, source);
     }
 
     private Flux<AgentEvent> observeParentDispatches(
@@ -147,10 +149,25 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
     }
 
     private Flux<AgentEvent> observeChild(
-            Agent agent, RuntimeContext ctx, Flux<AgentEvent> source) {
+            Agent agent, RuntimeContext ctx, AgentInput input, Flux<AgentEvent> source) {
         String parentRunId = tracker.parentRunId(ctx);
         String childSession = ctx.getSessionId();
         if (parentRunId == null || parentRunId.isBlank()) {
+            return source;
+        }
+        /*
+         * 父 Agent 在子 Agent 已停到 ASKING 后可能继续 agent_send/task_output。
+         * 框架会为这类辅助调用再进一次子 Agent，但它既没有 ConfirmResult，也不会重新发出
+         * RequireUserConfirmEvent，最后会直接返回 "Agent is paused..."。如果这里按普通调用
+         * 重置为 RUNNING 并在结束时记 SUCCESS，父屏障就会误以为子任务已结束。
+         *
+         * 只有带有确认恢复元数据的调用才是真正的审批恢复；其他调用不得改变等待态。
+         */
+        boolean approvalResume = isApprovalResume(input);
+        if (tracker.isWaiting(parentRunId, childSession) && !approvalResume) {
+            log.debug(
+                    "[SubagentLifecycle] 子 Agent 仍在等待确认，忽略辅助调用 parentRun={} child={} session={}",
+                    parentRunId, agent == null ? null : agent.getName(), childSession);
             return source;
         }
         String childAgent = agent == null ? null : agent.getName();
@@ -261,5 +278,20 @@ public class SubagentLifecycleMiddleware implements MiddlewareBase {
 
     private static boolean forwarded(AgentEvent event) {
         return event.getSource() != null && !event.getSource().isBlank();
+    }
+
+    private static boolean isApprovalResume(AgentInput input) {
+        if (input == null || input.msgs() == null) {
+            return false;
+        }
+        for (Msg message : input.msgs()) {
+            Map<String, Object> metadata = message == null ? null : message.getMetadata();
+            if (metadata != null
+                    && (metadata.containsKey(Msg.METADATA_CONFIRM_RESULTS)
+                    || metadata.containsKey(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

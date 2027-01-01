@@ -127,6 +127,11 @@ class SubagentLifecycleMiddlewareTest {
                 .sessionId("sub-child")
                 .put(AgentTraceRegistry.RUN_ID_ATTR, "run-child-resume")
                 .build();
+        Msg resume = Msg.builder()
+                .role(MsgRole.USER)
+                .textContent("用户已处理待确认的工具调用。")
+                .metadata(Map.of(Msg.METADATA_CONFIRM_REQUEST_REPLY_ID, "reply-sql"))
+                .build();
         Msg done = Msg.builder()
                 .role(MsgRole.ASSISTANT)
                 .textContent("SQL 执行结果：1")
@@ -135,12 +140,52 @@ class SubagentLifecycleMiddlewareTest {
         middleware.onAgent(
                         childAgent,
                         resumed,
-                        new AgentInput(List.of()),
+                        new AgentInput(List.of(resume)),
                         ignored -> Flux.just(new AgentResultEvent(done)))
                 .blockLast();
 
         assertFalse(tracker.hasActiveChildren("run-parent"));
         assertEquals("SQL 执行结果：1",
                 tracker.outcomes("run-parent").get(0).result());
+    }
+
+    @Test
+    void auxiliaryInvocationOfPausedChildCannotClearWaitingState() {
+        SubagentRunTracker tracker = new SubagentRunTracker();
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        SubagentLifecycleMiddleware middleware =
+                new SubagentLifecycleMiddleware(tracker, store, mock(ApprovalPolicyResolver.class));
+        RuntimeContext root = RuntimeContext.builder()
+                .userId("admin")
+                .sessionId("console-parent")
+                .put(AgentTraceRegistry.RUN_ID_ATTR, "run-parent")
+                .build();
+        tracker.bindRootContext(root, "parent_agent", "console-parent", "turn-1");
+        tracker.markDispatched("run-parent", "sub-child", "nine_data_agent", "task-1");
+        tracker.markWaiting(
+                "run-parent", "sub-child", "nine_data_agent", "cfm-child",
+                System.currentTimeMillis() + 60_000L);
+        RuntimeContext child = RuntimeContext.builder(root)
+                .sessionId("sub-child")
+                .put(AgentTraceRegistry.RUN_ID_ATTR, "run-aux-send")
+                .build();
+        Agent childAgent = mock(Agent.class);
+        when(childAgent.getName()).thenReturn("nine_data_agent");
+        Msg pausedError = Msg.builder()
+                .role(MsgRole.ASSISTANT)
+                .textContent("Agent is paused for human-in-the-loop confirmation")
+                .generateReason(GenerateReason.MODEL_STOP)
+                .build();
+
+        middleware.onAgent(
+                        childAgent,
+                        child,
+                        new AgentInput(List.of()),
+                        ignored -> Flux.just(new AgentResultEvent(pausedError)))
+                .blockLast();
+
+        assertTrue(tracker.isWaiting("run-parent", "sub-child"));
+        assertTrue(tracker.hasActiveChildren("run-parent"),
+                "父 Agent 的 agent_send/task_output 辅助调用不得把等待审批的子任务记成终态");
     }
 }

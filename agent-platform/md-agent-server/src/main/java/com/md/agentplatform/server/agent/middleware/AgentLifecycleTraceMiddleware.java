@@ -65,7 +65,11 @@ public class AgentLifecycleTraceMiddleware implements MiddlewareBase {
         }
         boolean reuseOpenTrace = continuation && existing != null && !existing.finished.get();
         boolean owner = existing == null || existing.finished.get() || reuseOpenTrace;
-        String parentRunId = existing == null ? null : existing.traceRun.getRunId();
+        String parentRunId = existing == null
+                ? (subagentRunTracker != null
+                        && subagentRunTracker.isChildContext(ctx)
+                        ? subagentRunTracker.parentRunId(ctx) : null)
+                : existing.traceRun.getRunId();
         String asyncTaskId = existing == null ? null : existing.asyncTaskOf(ctx.getSessionId());
         String suggestedRunId = existing == null ? AgentTraceRegistry.peekRunId(ctx) : null;
         AgentTraceRun preRegistered = existing == null
