@@ -9,6 +9,7 @@ import com.md.agentplatform.model.chat.model.ApprovalMode;
 import com.md.agentplatform.model.chat.request.ChatContentPart;
 import com.md.agentplatform.model.runtime.entity.AgentRunExecutionEntity;
 import com.md.agentplatform.model.runtime.model.AgentRunExecutionStatus;
+import com.md.agentplatform.model.runtime.model.AgentRunSessionKey;
 
 import com.md.agentplatform.server.agent.AgentManager;
 import com.md.agentplatform.server.agent.SubagentRunTracker;
@@ -491,9 +492,10 @@ public class ChatStreamService {
         boolean subagentTarget = pending.hasSubagentTarget();
         String resumeAgent = subagentTarget ? pending.targetAgentName() : pending.agentId();
         String resumeSession = subagentTarget ? pending.targetSessionId() : pending.sessionId();
+        String activeChildRunId = subagentTarget ? waitingSubagentRunId(pending) : null;
         ResumeBinding binding = subagentTarget
                 ? new ResumeBinding(
-                        null, pending.runId(), pending.agentId(), pending.sessionId())
+                        activeChildRunId, pending.runId(), pending.agentId(), pending.sessionId())
                 : new ResumeBinding(pending.runId(), null, null, null);
         return executeDetached(
                 resumeAgent,
@@ -915,15 +917,36 @@ public class ChatStreamService {
                                     ? ApprovalMode.SELF
                                     : approvalPolicyResolver.resolve(
                                             agentId, confirm.getToolCalls());
-                            PendingConfirmation pending = confirmationStore.create(
-                                    agentId,
-                                    sessionId,
-                                    userId,
-                                    approvalMode,
-                                    turnId,
-                                    runId,
-                                    confirm.getReplyId(),
-                                    confirm.getToolCalls());
+                            /*
+                             * 审批恢复后的子 Agent 自己也会走 ChatStreamService.execute。
+                             * 它再次 Ask 时，SubagentLifecycleMiddleware 已经先建了一张带父会话
+                             * 和子目标的工单；这里必须按 replyId 复用，不能把它当顶层会话再建一张
+                             * 无父上下文的重复工单，否则后续从重复工单恢复会丢掉 rootRunId。
+                             */
+                            PendingConfirmation pending =
+                                    confirmationStore.findPendingByReplyId(confirm.getReplyId());
+                            if (pending == null && isSubagentRun(sessionId, ctx)) {
+                                String parentAgent = firstNonBlank(
+                                        ctx.get(SubagentRunTracker.ROOT_AGENT_ATTR), agentId);
+                                String parentSession = firstNonBlank(
+                                        ctx.get(SubagentRunTracker.ROOT_SESSION_ATTR), sessionId);
+                                String parentRunId = firstNonBlank(
+                                        ctx.get(SubagentRunTracker.ROOT_RUN_ID_ATTR), runId);
+                                pending = confirmationStore.create(
+                                        parentAgent, parentSession, userId, approvalMode,
+                                        turnId, parentRunId, confirm.getReplyId(),
+                                        confirm.getToolCalls(), agentId, sessionId);
+                            } else if (pending == null) {
+                                pending = confirmationStore.create(
+                                        agentId,
+                                        sessionId,
+                                        userId,
+                                        approvalMode,
+                                        turnId,
+                                        runId,
+                                        confirm.getReplyId(),
+                                        confirm.getToolCalls());
+                            }
                             status.set(ChatStreamEvent.STATUS_WAITING);
                             if (archive != null) {
                                 archive.markWaiting(turnId, runId);
@@ -1069,6 +1092,39 @@ public class ChatStreamService {
             }
             return detachRun(runId, agentId, userId, sourceFrames, observer);
         });
+    }
+
+    /**
+     * 子 Agent 审批恢复时，如果它已有处于 WAITING_APPROVAL 的执行记录，就原地恢复该 run，
+     * 不能再抢占同会话的新 runId（唯一活跃键会拒绝）。初次后台派发还没有执行记录时返回 null，
+     * 由恢复流程新建一条子 run。
+     */
+    private String waitingSubagentRunId(PendingConfirmation pending) {
+        if (executionStore == null || pending == null || !pending.hasSubagentTarget()) {
+            return null;
+        }
+        try {
+            String key = AgentRunSessionKey.hash(
+                    pending.targetAgentName(), pending.userId(), pending.targetSessionId());
+            AgentRunExecutionEntity active = executionStore.findActiveBySessionKey(key);
+            if (active != null
+                    && active.statusAsEnum() == AgentRunExecutionStatus.WAITING_APPROVAL) {
+                return active.getRunId();
+            }
+        } catch (RuntimeException error) {
+            log.warn("[Approval] 查询子 Agent 等待中执行记录失败 confirmation={} err={}",
+                    pending.confirmationId(), error.toString());
+        }
+        return null;
+    }
+
+    private static boolean isSubagentRun(String sessionId, RuntimeContext ctx) {
+        return (sessionId != null && sessionId.startsWith("sub-"))
+                || (ctx != null && ctx.get(SubagentRunTracker.ROOT_RUN_ID_ATTR) != null);
+    }
+
+    private static String firstNonBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     /**

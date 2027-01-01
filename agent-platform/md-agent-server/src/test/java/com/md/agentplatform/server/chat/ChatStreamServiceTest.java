@@ -627,6 +627,89 @@ class ChatStreamServiceTest {
     }
 
     @Test
+    void confirmingSubagentWorkOrderResumesWaitingChildRunInPlace() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "child-call", "ninedata-sql-execute", Map.of("sql", "SELECT 1"));
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        PendingConfirmation pending = store.create(
+                AGENT, "s-parent", "admin", ApprovalMode.SELF,
+                "turn-parent", "run-parent", "child-reply", List.of(toolCall),
+                "nine_data_agent", "sub-child");
+        long now = System.currentTimeMillis();
+        AgentRunExecutionEntity active = AgentRunExecutionEntity.start(
+                "run-child-active", "nine_data_agent", "admin", "sub-child",
+                "owner", null, now, now + 60_000L);
+        active.waitForApproval(now, now + 600_000L);
+        AgentRunExecutionStore executionStore = mock(AgentRunExecutionStore.class);
+        when(executionStore.findActiveBySessionKey(active.getSessionHash())).thenReturn(active);
+        AtomicReference<String> resumedRunId = new AtomicReference<>();
+        AtomicReference<String> rootRunId = new AtomicReference<>();
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return AGENT.equals(name) || "nine_data_agent".equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                resumedRunId.set(ctx.get(AgentRunCoordinator.RESUME_RUN_ID_ATTR));
+                rootRunId.set(ctx.get(com.md.agentplatform.server.agent.SubagentRunTracker.ROOT_RUN_ID_ATTR));
+                return Flux.just(new AgentResultEvent(msg("子 Agent 已继续完成")));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager, store, executionStore);
+
+        service.confirm(
+                        AGENT,
+                        pending.confirmationId(),
+                        "s-parent",
+                        "admin",
+                        List.of(new ToolConfirmationDecision("child-call", true, false)))
+                .collectList()
+                .block();
+
+        assertEquals("run-child-active", resumedRunId.get(),
+                "子 Agent 已有 WAITING_APPROVAL 执行时必须原地恢复，不能另起新 run 撞活跃键");
+        assertEquals("run-parent", rootRunId.get(),
+                "原地恢复仍要保留父 rootRunId，供父屏障和 trace 子树使用");
+    }
+
+    @Test
+    void resumedChildConfirmationReusesExistingWorkOrder() {
+        ToolUseBlock toolCall = new ToolUseBlock(
+                "child-call", "ninedata-sql-execute", Map.of("sql", "SELECT 1"));
+        PendingConfirmationStore store = PendingConfirmationStore.inMemory();
+        PendingConfirmation existing = store.create(
+                AGENT, "s-parent", "admin", ApprovalMode.SELF,
+                "turn-parent", "run-parent", "child-reply", List.of(toolCall),
+                "nine_data_agent", "sub-child");
+        AgentManager manager = new AgentManager() {
+            @Override
+            public boolean exists(String name) {
+                return "nine_data_agent".equals(name);
+            }
+
+            @Override
+            public Flux<AgentEvent> stream(String name, List<Msg> msgs, RuntimeContext ctx) {
+                return Flux.just(new RequireUserConfirmEvent(
+                        "child-reply", List.of(toolCall)));
+            }
+        };
+        ChatStreamService service = new ChatStreamService(manager, store);
+
+        List<ChatStreamEvent> frames = service.chat(
+                        "nine_data_agent", "hi", "sub-child", "admin")
+                .collectList()
+                .block();
+
+        assertEquals(1, store.list().size(),
+                "审批恢复后的子 run 再次 Ask 不能复制一张无父上下文的顶层确认单");
+        assertEquals(existing.confirmationId(), store.list().get(0).confirmationId());
+        assertTrue(frames.stream().anyMatch(frame -> "confirm".equals(frame.type())
+                && existing.confirmationId().equals(frame.data().get("confirmationId"))));
+    }
+
+    @Test
     void pendingInboxOnlyReturnsCurrentUsersConfirmations() {
         PendingConfirmationStore store = PendingConfirmationStore.inMemory();
         ToolUseBlock toolCall = new ToolUseBlock("c1", "ninedata-list-datasource", Map.of());

@@ -113,4 +113,24 @@ class SubagentTraceContinuationTest {
                 "审批恢复出来的子 run 必须挂回原父链路，不能成为独立顶层链路");
         assertEquals(AgentTraceRun.STATUS_SUCCESS, childRun.getStatus());
     }
+
+    @Test
+    void earlyRegistrationOfResumedChildKeepsParentRunId() {
+        AgentTraceRegistry registry = new AgentTraceRegistry();
+        AgentTraceRuntime runtime =
+                new AgentTraceRuntime(registry, new PlatformRuntimeProperties());
+        Agent childAgent = mock(Agent.class);
+        when(childAgent.getName()).thenReturn("nine_data_agent");
+        RuntimeContext childCtx = RuntimeContext.builder()
+                .userId("admin")
+                .sessionId("sub-child")
+                .put(SubagentRunTracker.ROOT_RUN_ID_ATTR, "run-parent")
+                .build();
+
+        runtime.startRunEarly(
+                childAgent, childCtx, List.of(), "run-child-early", "subagent");
+
+        assertEquals("run-parent", registry.get("run-child-early").getParentRunId(),
+                "ChatStreamService 提前登记子 run 时也必须挂回父链路");
+    }
 }

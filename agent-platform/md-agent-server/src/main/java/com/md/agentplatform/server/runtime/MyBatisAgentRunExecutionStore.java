@@ -84,6 +84,12 @@ public class MyBatisAgentRunExecutionStore implements AgentRunExecutionStore {
     }
 
     @Override
+    public AgentRunExecutionEntity findActiveBySessionKey(String activeSessionKey) {
+        return activeSessionKey == null || activeSessionKey.isBlank()
+                ? null : mapper.findActiveBySessionKey(activeSessionKey.trim());
+    }
+
+    @Override
     public boolean requestCancel(String runId, String requestedBy, String reason, long nowMs) {
         return mapper.requestCancel(runId, requestedBy, reason, nowMs) == 1;
     }

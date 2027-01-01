@@ -2,6 +2,7 @@ package com.md.agentplatform.server.agent.middleware;
 
 import com.md.agentplatform.model.trace.model.AgentTraceRun;
 import com.md.agentplatform.server.analytics.AnalyticsTelemetryService;
+import com.md.agentplatform.server.agent.SubagentRunTracker;
 import com.md.agentplatform.server.chat.SubagentProgressBroker;
 import com.md.agentplatform.server.config.PlatformRuntimeProperties;
 import com.md.agentplatform.server.trace.AgentTraceRegistry;
@@ -139,10 +140,19 @@ public class AgentTraceRuntime {
                         source,
                         null,
                         null,
-                        null,
+                        childParentRunId(ctx),
                         null);
         AgentTraceRegistry.attachTraceRun(ctx, run);
         return run;
+    }
+
+    private static String childParentRunId(RuntimeContext ctx) {
+        String sessionId = ctx == null ? null : ctx.getSessionId();
+        if (sessionId == null || !sessionId.startsWith("sub-")) {
+            return null;
+        }
+        String parentRunId = ctx.get(SubagentRunTracker.ROOT_RUN_ID_ATTR);
+        return parentRunId == null || parentRunId.isBlank() ? null : parentRunId;
     }
 
     String agentKind(Agent agent) {

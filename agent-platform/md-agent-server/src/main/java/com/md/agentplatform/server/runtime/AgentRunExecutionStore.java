@@ -20,6 +20,9 @@ public interface AgentRunExecutionStore {
     /** 按 runId 读取执行记录；不存在返回 null。 */
     AgentRunExecutionEntity find(String runId);
 
+    /** 按 agent + user + session 的活跃键查找当前执行；终态返回 null。 */
+    AgentRunExecutionEntity findActiveBySessionKey(String activeSessionKey);
+
     /**
      * 持久化取消请求。
      *

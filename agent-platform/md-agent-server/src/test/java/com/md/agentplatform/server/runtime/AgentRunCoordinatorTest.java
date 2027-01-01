@@ -316,6 +316,12 @@ class AgentRunCoordinatorTest {
         }
 
         @Override
+        public AgentRunExecutionEntity findActiveBySessionKey(String activeSessionKey) {
+            String runId = activeBySession.get(activeSessionKey);
+            return runId == null ? null : byRunId.get(runId);
+        }
+
+        @Override
         public boolean requestCancel(String runId, String requestedBy, String reason, long nowMs) {
             AgentRunExecutionEntity current = byRunId.get(runId);
             if (current == null || current.terminal()
